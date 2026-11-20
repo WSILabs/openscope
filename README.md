@@ -1,0 +1,71 @@
+# openscope-qt
+
+A native whole-slide image viewer prototype in C++ with Qt 6, by WSILabs.
+Its sibling, [openscope-native](https://github.com/WSILabs/openscope-native),
+is the Rust prototype; both read slides through **libopentile** (opentile-go
+plus codecs, built there as a self-contained DLL with a C API).
+
+Goals: maximum viewing performance, and annotations that don't fight us.
+
+## What's here
+
+- **Canvas** (`SlideView`): a `QWindow` with its own QRhi swapchain (Direct3D 11
+  by default; `OPENSCOPE_RHI=d3d12|opengl`), embedded in the widget UI. One
+  textured quad per tile, coarser levels drawn first as fallback, tiles
+  decoded on worker threads, LRU GPU cache. A small QPainter HUD (scale bar,
+  in-progress shapes) is composited in the same pass.
+- **Annotations** (`Annotations`, `AnnotationTools`): GeoJSON features in
+  level-0 pixels, in layers, with a uniform-grid spatial index and undo
+  (QUndoStack). Formats: QuPath GeoJSON (FeatureCollection or array;
+  classification, objectType, unknown properties kept) and wsi-viewer's layer
+  file, both read and written. Tools match wsi-viewer's: point, line, arrow,
+  polygon, rectangle, circle, freehand, plus select/delete.
+  Annotations are painted with QPainter into slide-anchored 256-px tiles at
+  quarter-octave zoom steps on worker threads (`SlideLayerPainter`), so the
+  frame rate doesn't depend on how many there are.
+- Navigator, slide info, ICC colour management (lcms2 inside libopentile),
+  built-in benchmarks, a crash handler that writes a symbolized stack.
+
+## Numbers (Iris 540 laptop GPU, 1380×790 @2x, scan_616_.svs)
+
+| | pan fps | frames > 50 ms | tour settle |
+|---|---|---|---|
+| no annotations | 60 | 0 | 2.8 s |
+| 1k polygons | 59 | 0 | 3.3 s |
+| 10k polygons | 59 | 0 | 6.2 s |
+| 100k polygons | 60 | 0 | 34 s (annotation tiles lag ~0.3 s after a pan) |
+
+The tour and pan benchmarks are the same as openscope-tauri/bench and
+openscope-native's `--bench` (Rust: tour ~3.7 s, pan 60 fps).
+
+## Building (Windows)
+
+Needs Visual Studio 2022 (MSVC, CMake, Ninja), Qt 6.7+ for MSVC 2022 x64
+(tested with 6.10.3 from aqtinstall), and libopentile built in a sibling
+`openscope-native` checkout (`libopentile/build-dll.sh`, then
+`lib /def:libopentile.def /machine:x64 /out:libopentile.lib`).
+
+```
+set QT_DIR=C:\path\to\Qt\6.10.3\msvc2022_64
+build.cmd                      :: Release build in build\
+package.sh                     :: (bash) portable folder + zip in build\
+```
+
+`LIBOPENTILE_DIR` (CMake cache) points elsewhere if needed.
+
+## Running
+
+```
+openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
+             [--bench tour|pan] [--out results.json]
+```
+
+Drag (or middle-drag) to pan, wheel to zoom, Home to fit. Annotation tools
+are on the toolbar (keys 1–8); Esc cancels, Delete removes the selection.
+
+## Tests
+
+```
+set OPENSCOPE_TEST_SLIDE=path\to\any.svs   :: for the tool tests
+build\test_annotations.exe
+```
