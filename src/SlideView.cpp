@@ -25,6 +25,8 @@ constexpr qint64 kUploadBudget = 24ll << 20;
 // GPU memory for cached tiles before least-recently-used eviction.
 constexpr quint64 kGpuBudget = 1536ull << 20;
 constexpr int kMaxDraws = 8192;
+// Room after the slide tiles for annotation tiles, navigator and HUD quads.
+constexpr int kExtraInstances = 2048;
 // Slide layer tile edge, logical px; and how many to keep.
 constexpr int kAnnTile = 256;
 constexpr size_t kAnnTileCache = 256;
@@ -291,7 +293,7 @@ void SlideView::initRhi() {
     // uniforms in one big buffer would exceed D3D11's 64 KB limit.)
     m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
     mustCreate(m_ubuf.get(), "uniform buffer");
-    m_instBuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, sizeof(TileInstance) * (kMaxDraws + 1024)));
+    m_instBuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, sizeof(TileInstance) * (kMaxDraws + kExtraInstances)));
     mustCreate(m_instBuf.get(), "instance buffer");
     m_sampler.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
@@ -334,6 +336,18 @@ void SlideView::initRhi() {
     };
     m_pipeline = makePipeline(false);
     m_overlayPipeline = makePipeline(true);
+
+    for (Solid* sol : {&m_solidBox, &m_solidTint, &m_solidEdge}) {
+        sol->tex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
+        mustCreate(sol->tex.get(), "texture");
+        sol->srb.reset(m_rhi->newShaderResourceBindings());
+        sol->srb->setBindings({
+            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, sol->tex.get(), m_sampler.get()),
+        });
+        mustCreate(sol->srb.get(), "bindings");
+    }
+    m_solidsUploaded = false;
 }
 
 void SlideView::releaseRhi() {
@@ -343,6 +357,13 @@ void SlideView::releaseRhi() {
     m_gpuBytes = 0;
     m_overlaySrb.reset();
     m_overlayTex.reset();
+    m_navSrb.reset();
+    m_navTex.reset();
+    m_navImgDirty = !m_navImg.isNull();
+    for (Solid* sol : {&m_solidBox, &m_solidTint, &m_solidEdge}) {
+        sol->srb.reset();
+        sol->tex.reset();
+    }
     m_overlayPipeline.reset();
     m_pipeline.reset();
     m_layoutSrb.reset();
@@ -572,22 +593,30 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
 
     m_annDrawStart = draws.size();
     if (m_slide) updateSlideLayer(u, &draws);
+
+    // Blended quads over everything: navigator, then the HUD.
+    std::vector<Quad> quads;
+    appendNavigator(u, &quads);
     updateOverlay(u);
+    if (m_overlaySrb) quads.push_back({m_overlayRect, m_overlaySrb.get()});
+    if (draws.size() + quads.size() > size_t(kMaxDraws + kExtraInstances))
+        draws.resize(kMaxDraws + kExtraInstances - quads.size());
 
     // Frame uniform and per-quad instance data (tiles, then the overlay).
     const QMatrix4x4 corr = m_rhi->clipSpaceCorrMatrix();
     u->updateDynamicBuffer(m_ubuf.get(), 0, 64, corr.constData());
-    std::vector<TileInstance> inst(draws.size() + 1);
+    std::vector<TileInstance> inst(draws.size() + quads.size());
     for (size_t i = 0; i < draws.size(); ++i) {
         std::copy(draws[i].rect, draws[i].rect + 4, inst[i].rect);
         inst[i].uv[0] = draws[i].uv[0];
         inst[i].uv[1] = draws[i].uv[1];
     }
     {
-        // Overlay quad over m_overlayRect.
         const double cw = width(), ch = height();
-        const QRectF r = m_overlayRect;
-        inst.back() = {{float(r.left() / cw * 2 - 1), float(1 - r.top() / ch * 2), float(r.right() / cw * 2 - 1), float(1 - r.bottom() / ch * 2)}, {1, 1, 0, 0}};
+        for (size_t i = 0; i < quads.size(); ++i) {
+            const QRectF r = quads[i].rect;
+            inst[draws.size() + i] = {{float(r.left() / cw * 2 - 1), float(1 - r.top() / ch * 2), float(r.right() / cw * 2 - 1), float(1 - r.bottom() / ch * 2)}, {1, 1, 0, 0}};
+        }
     }
     u->updateDynamicBuffer(m_instBuf.get(), 0, quint32(inst.size() * sizeof(TileInstance)), inst.data());
 
@@ -604,11 +633,11 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
             cb->draw(6);
         }
     }
-    if (m_overlaySrb) {
-        cb->setGraphicsPipeline(m_overlayPipeline.get());
-        const QRhiCommandBuffer::VertexInput vi(m_instBuf.get(), quint32(draws.size() * sizeof(TileInstance)));
+    if (!quads.empty()) cb->setGraphicsPipeline(m_overlayPipeline.get());
+    for (size_t i = 0; i < quads.size(); ++i) {
+        const QRhiCommandBuffer::VertexInput vi(m_instBuf.get(), quint32((draws.size() + i) * sizeof(TileInstance)));
         cb->setVertexInput(0, 1, &vi);
-        cb->setShaderResources(m_overlaySrb.get());
+        cb->setShaderResources(quads[i].srb);
         cb->draw(6);
     }
     cb->endPass();
@@ -726,9 +755,115 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
     if (m_annEmpty.size() > 200000) m_annEmpty.clear();
 }
 
+// ---- navigator ------------------------------------------------------------
+
+void SlideView::setNavigatorImage(const QImage& img) {
+    m_navImg = img.isNull() ? QImage() : img.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
+    m_navImgDirty = true;
+    requestUpdate();
+}
+
+void SlideView::setNavigatorVisible(bool on) {
+    m_navVisible = on;
+    if (!on && m_navHover) {
+        m_navHover = false;
+        setCursor(m_cursorBeforeNav);
+    }
+    m_navDragging = m_navDragging && on;
+    requestUpdate();
+}
+
+QRectF SlideView::navigatorRect() const {
+    if (!m_navVisible || !m_slide || m_navImg.isNull()) return {};
+    QSizeF s = m_navImg.size();
+    s.scale(navigatorSize, navigatorSize, Qt::KeepAspectRatio);
+    s = QSizeF(std::round(s.width()), std::round(s.height()));
+    return QRectF(QPointF(width() - navigatorMargin - s.width(), navigatorMargin), s);
+}
+
+QPointF SlideView::navToSlide(QPointF p) const {
+    const QRectF r = navigatorRect();
+    const QSizeF size = m_slide->size();
+    const double nx = std::clamp((p.x() - r.left()) / r.width(), 0.0, 1.0);
+    const double ny = std::clamp((p.y() - r.top()) / r.height(), 0.0, 1.0);
+    return {nx * size.width(), ny * size.height()};
+}
+
+void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* quads) {
+    if (!m_solidsUploaded) {
+        // Premultiplied: QImage::fill premultiplies the QColor.
+        const std::pair<Solid*, QColor> colours[] = {
+            {&m_solidBox, QColor(40, 200, 90)},       // view outline (wsi-viewer's green)
+            {&m_solidTint, QColor(40, 200, 90, 20)},  // view fill, ~8%
+            {&m_solidEdge, QColor(0, 0, 0, 110)},     // hairline around the thumbnail
+        };
+        for (const auto& [sol, c] : colours) {
+            QImage px(1, 1, QImage::Format_RGBA8888_Premultiplied);
+            px.fill(c);
+            u->uploadTexture(sol->tex.get(), px);
+        }
+        m_solidsUploaded = true;
+    }
+    if (m_navImgDirty) {
+        // Not yet referenced this frame (quads are recorded after this), so
+        // replacing the texture here is safe.
+        m_navSrb.reset();
+        m_navTex.reset();
+        if (!m_navImg.isNull()) {
+            m_navTex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, m_navImg.size()));
+            mustCreate(m_navTex.get(), "navigator texture");
+            u->uploadTexture(m_navTex.get(), m_navImg);
+            m_navSrb.reset(m_rhi->newShaderResourceBindings());
+            m_navSrb->setBindings({
+                QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+                QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_navTex.get(), m_sampler.get()),
+            });
+            mustCreate(m_navSrb.get(), "navigator bindings");
+        }
+        m_navImgDirty = false;
+    }
+    const QRectF r = navigatorRect();
+    if (r.isEmpty() || !m_navSrb) return;
+
+    // A one-px hairline outside the thumbnail, so it separates from a white
+    // slide background without being a frame.
+    const QRectF o = r.adjusted(-1, -1, 1, 1);
+    quads->push_back({QRectF(o.left(), o.top(), o.width(), 1), m_solidEdge.srb.get()});
+    quads->push_back({QRectF(o.left(), o.bottom() - 1, o.width(), 1), m_solidEdge.srb.get()});
+    quads->push_back({QRectF(o.left(), r.top(), 1, r.height()), m_solidEdge.srb.get()});
+    quads->push_back({QRectF(o.right() - 1, r.top(), 1, r.height()), m_solidEdge.srb.get()});
+    quads->push_back({r, m_navSrb.get()});
+
+    // Visible region, as wsi-viewer draws it: light tint, 2 px outline,
+    // small crosshair at the centre. Clipped to the thumbnail.
+    const QSizeF size = m_slide->size();
+    const double kx = r.width() / size.width(), ky = r.height() / size.height();
+    const double hw = width() / 2.0 / m_view.scale, hh = height() / 2.0 / m_view.scale;
+    const QRectF v(r.left() + (m_view.cx - hw) * kx, r.top() + (m_view.cy - hh) * ky, 2 * hw * kx, 2 * hh * ky);
+    auto add = [&](const QRectF& q, Solid& sol) {
+        const QRectF c = q.intersected(r);
+        if (!c.isEmpty()) quads->push_back({c, sol.srb.get()});
+    };
+    add(v, m_solidTint);
+    const double lw = 2;
+    add(QRectF(v.left(), v.top(), v.width(), lw), m_solidBox);
+    add(QRectF(v.left(), v.bottom() - lw, v.width(), lw), m_solidBox);
+    add(QRectF(v.left(), v.top(), lw, v.height()), m_solidBox);
+    add(QRectF(v.right() - lw, v.top(), lw, v.height()), m_solidBox);
+    const QPointF c = v.center();
+    add(QRectF(c.x() - 5, c.y() - 0.5, 10, 1), m_solidBox);
+    add(QRectF(c.x() - 0.5, c.y() - 5, 1, 10), m_solidBox);
+}
+
 // ---- input ----------------------------------------------------------------
 
 void SlideView::mousePressEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton && navigatorRect().contains(e->position())) {
+        m_navDragging = true;
+        const QPointF p = navToSlide(e->position());
+        centerOn(p.x(), p.y());
+        return;
+    }
     if (m_tool && m_tool->mousePress(e)) return;
     if ((e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && m_slide) {
         m_dragging = true;
@@ -737,6 +872,22 @@ void SlideView::mousePressEvent(QMouseEvent* e) {
 }
 
 void SlideView::mouseMoveEvent(QMouseEvent* e) {
+    if (m_navDragging) {
+        const QPointF p = navToSlide(e->position());
+        centerOn(p.x(), p.y());
+        return;
+    }
+    const bool overNav = !m_dragging && navigatorRect().contains(e->position());
+    if (overNav != m_navHover) {
+        m_navHover = overNav;
+        if (overNav) {
+            m_cursorBeforeNav = cursor();
+            setCursor(Qt::PointingHandCursor);
+        } else {
+            setCursor(m_cursorBeforeNav);
+        }
+    }
+    if (overNav) return;
     if (m_slide) emit cursorMoved(toSlide(e->position()));
     if (!m_dragging && m_tool && m_tool->mouseMove(e)) return;
     if (m_dragging) {
@@ -747,19 +898,29 @@ void SlideView::mouseMoveEvent(QMouseEvent* e) {
 }
 
 void SlideView::mouseReleaseEvent(QMouseEvent* e) {
+    if (m_navDragging && e->button() == Qt::LeftButton) {
+        m_navDragging = false;
+        return;
+    }
     if (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) m_dragging = false;
     if (m_tool) m_tool->mouseRelease(e);
 }
 
 void SlideView::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (navigatorRect().contains(e->position())) {
+        mousePressEvent(e);
+        return;
+    }
     if (m_tool && m_tool->mouseDoubleClick(e)) return;
     mousePressEvent(e);
 }
 
 void SlideView::wheelEvent(QWheelEvent* e) {
     if (!m_slide) return;
-    // 120 units per notch; 1.2x per notch.
-    zoomAt(std::pow(1.2, e->angleDelta().y() / 120.0), e->position());
+    // 120 units per notch; 1.2x per notch. Over the navigator, zoom about
+    // the view centre.
+    const QPointF at = navigatorRect().contains(e->position()) ? QPointF(width() / 2.0, height() / 2.0) : e->position();
+    zoomAt(std::pow(1.2, e->angleDelta().y() / 120.0), at);
 }
 
 void SlideView::keyPressEvent(QKeyEvent* e) {

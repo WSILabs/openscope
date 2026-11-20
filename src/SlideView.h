@@ -14,6 +14,7 @@
 // level whose downsample is <= 1/scale (with a 0.15 deadband).
 #pragma once
 
+#include <QCursor>
 #include <QImage>
 #include <QOffscreenSurface>
 #include <QPointF>
@@ -107,6 +108,19 @@ public:
     double slideLayerMargin = 16;
 
     void setTool(ViewTool* tool) { m_tool = tool; invalidateOverlay(); }
+
+    // Navigator: a chrome-less slide thumbnail in the top-right corner with
+    // the visible region outlined; click or drag on it to move the view.
+    // Drawn on the GPU (the thumbnail is uploaded once; the outline is a few
+    // solid quads), so it costs nothing per frame. Layout matches
+    // wsi-viewer's overview navigator (200 px, 20 px margin).
+    void setNavigatorImage(const QImage& img);  // null clears
+    void setNavigatorVisible(bool on);
+    bool navigatorVisible() const { return m_navVisible; }
+    // Where the navigator is drawn (logical px); empty when hidden.
+    QRectF navigatorRect() const;
+    int navigatorSize = 200;
+    int navigatorMargin = 20;
 
     // Called after every rendered frame (benchmarks drive the view from it).
     std::function<void()> onFrame;
@@ -209,6 +223,28 @@ private:
     std::set<TileKey> m_annEmpty;
     std::optional<int> m_annShownStep;
     size_t m_annDrawStart = 0;  // index in draws where slide-layer tiles begin
+
+    // Navigator
+    struct Quad {
+        QRectF rect;  // logical window px
+        QRhiShaderResourceBindings* srb;
+    };
+    void appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* quads);
+    QPointF navToSlide(QPointF logicalPos) const;
+    QImage m_navImg;
+    bool m_navImgDirty = false;
+    bool m_navVisible = true;
+    std::unique_ptr<QRhiTexture> m_navTex;
+    std::unique_ptr<QRhiShaderResourceBindings> m_navSrb;
+    struct Solid {
+        std::unique_ptr<QRhiTexture> tex;
+        std::unique_ptr<QRhiShaderResourceBindings> srb;
+    };
+    Solid m_solidBox, m_solidTint, m_solidEdge;  // 1x1 premultiplied colours
+    bool m_solidsUploaded = false;
+    bool m_navDragging = false;
+    bool m_navHover = false;
+    QCursor m_cursorBeforeNav;
 
     // Input
     ViewTool* m_tool = nullptr;

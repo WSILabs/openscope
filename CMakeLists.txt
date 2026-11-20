@@ -26,8 +26,7 @@ qt_add_library(openscope_core STATIC
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/MainWindow.cpp src/MainWindow.h
-    src/Navigator.cpp src/Navigator.h
-    src/Slide.cpp src/Slide.h
+       src/Slide.cpp src/Slide.h
     src/SlideLayerPainter.cpp src/SlideLayerPainter.h
     src/SlideView.cpp src/SlideView.h
     src/TileLoader.cpp src/TileLoader.h

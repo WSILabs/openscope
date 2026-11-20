@@ -10,7 +10,6 @@
 #include <thread>
 
 class SlideView;
-class Navigator;
 class AnnotationModel;
 class AnnotationTool;
 class QAction;
@@ -51,8 +50,7 @@ private:
 
     SlideView* m_view;
     QWidget* m_canvas;  // window container hosting m_view
-    Navigator* m_nav;
-    QDockWidget* m_navDock;
+    QAction* m_navAct;
     QAction* m_closeAct;
     QAction* m_colorAct;
     QAction* m_infoAct;

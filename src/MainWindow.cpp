@@ -11,6 +11,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QSettings>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -30,7 +31,6 @@
 
 #include "AnnotationTools.h"
 #include "Annotations.h"
-#include "Navigator.h"
 #include "Slide.h"
 #include "SlideView.h"
 
@@ -70,12 +70,6 @@ MainWindow::MainWindow() {
     m_view->overlayRect = [](const SlideView& v) { return QRect(0, v.height() - 64, 420, 64); };
     connect(m_view, &SlideView::fileDropped, this, [this](const QString& path) { openSlide(path); });
 
-    m_nav = new Navigator;
-    m_navDock = new QDockWidget(tr("Navigator"), this);
-    m_navDock->setObjectName("navigator");
-    m_navDock->setWidget(m_nav);
-    addDockWidget(Qt::RightDockWidgetArea, m_navDock);
-
     // File
     QMenu* file = menuBar()->addMenu(tr("&File"));
     QAction* openAct = file->addAction(tr("&Open…"), this, &MainWindow::openDialog);
@@ -90,7 +84,16 @@ MainWindow::MainWindow() {
     QMenu* view = menuBar()->addMenu(tr("&View"));
     QAction* fitAct = view->addAction(tr("&Fit to Window"), m_view, &SlideView::fitToWindow);
     fitAct->setShortcut(Qt::Key_Home);
-    view->addAction(m_navDock->toggleViewAction());
+    // Navigator overlay (top-right of the canvas); N toggles, as in wsi-viewer.
+    m_navAct = view->addAction(tr("&Navigator"));
+    m_navAct->setCheckable(true);
+    m_navAct->setShortcut(Qt::Key_N);
+    m_navAct->setChecked(QSettings().value("view/navigator", true).toBool());
+    m_view->setNavigatorVisible(m_navAct->isChecked());
+    connect(m_navAct, &QAction::toggled, this, [this](bool on) {
+        m_view->setNavigatorVisible(on);
+        QSettings().setValue("view/navigator", on);
+    });
     m_infoAct = view->addAction(tr("Slide &Info…"), this, &MainWindow::showInfo);
     m_infoAct->setShortcut(Qt::CTRL | Qt::Key_I);
     view->addSeparator();
@@ -126,7 +129,6 @@ MainWindow::MainWindow() {
         m_cursor = p;
         updateStatus();
     });
-    connect(m_nav, &Navigator::navigate, m_view, &SlideView::centerOn);
     m_view->onFrame = [this] { updateStatus(); };
 
     resize(1400, 900);
@@ -140,7 +142,7 @@ MainWindow::~MainWindow() {
 void MainWindow::setBenchLayout(QSize canvas) {
     menuBar()->hide();
     statusBar()->hide();
-    m_navDock->hide();
+    m_view->setNavigatorVisible(false);  // benchmarks match the other viewers' layout
     m_canvas->setFixedSize(canvas);
     adjustSize();
 }
@@ -169,7 +171,7 @@ void MainWindow::closeSlide() {
     m_ann->clear();
     stopThumbnail();
     m_view->setSlide(nullptr);
-    m_nav->clear();
+    m_view->setNavigatorImage({});
     setWindowTitle(tr("OpenScope (Qt prototype)"));
     updateStatus();
 }
@@ -256,14 +258,12 @@ void MainWindow::updateStatus() {
     const size_t b = m_view->backlog();
     m_loadLabel->setText(b ? tr("loading %1 tiles").arg(b) : QString());
     m_iccLabel->setText(s->colorManaged() ? tr("ICC on") : QString());
-    const double hw = m_view->width() / 2.0 / v.scale, hh = m_view->height() / 2.0 / v.scale;
-    m_nav->setViewRect(QRectF(v.cx - hw, v.cy - hh, 2 * hw, 2 * hh));
 }
 
 void MainWindow::startThumbnail() {
     Slide* s = m_view->slide();
     if (!s) return;
-    m_nav->setThumbnail({}, s->size());
+    m_view->setNavigatorImage({});
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     m_thumbCancel = cancel;
     QPointer<MainWindow> self(this);
@@ -283,9 +283,8 @@ void MainWindow::startThumbnail() {
         }
         if (*cancel) return;
         QImage thumb = img.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        const QSizeF size = s->size();
-        QMetaObject::invokeMethod(self, [self, thumb, size, cancel] {
-            if (self && !*cancel) self->m_nav->setThumbnail(thumb, size);
+        QMetaObject::invokeMethod(self, [self, thumb, cancel] {
+            if (self && !*cancel) self->m_view->setNavigatorImage(thumb);
         }, Qt::QueuedConnection);
     });
 }
