@@ -59,8 +59,8 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* ep) {
     char path[MAX_PATH];
     if (GetModuleFileNameA(nullptr, path, MAX_PATH)) {
         if (char* slash = std::strrchr(path, '\\')) {
-            std::strcpy(slash + 1, "openscope-crash.txt");
-            if (FILE* f = std::fopen(path, "w")) {
+            FILE* f = nullptr;
+            if (strcpy_s(slash + 1, size_t(path + MAX_PATH - (slash + 1)), "openscope-crash.txt") == 0 && fopen_s(&f, path, "w") == 0 && f) {
                 writeTrace(f, ep);
                 std::fclose(f);
             }

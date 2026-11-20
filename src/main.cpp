@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <memory>
 
+#include "Annotations.h"
 #include "Bench.h"
 #include "CrashHandler.h"
 #include "MainWindow.h"
@@ -28,7 +29,8 @@ int main(int argc, char** argv) {
     QCommandLineOption outOpt(QStringLiteral("out"), QStringLiteral("Write benchmark JSON to a file"), QStringLiteral("path"));
     QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("Initial view: x,y as fractions of the slide, and scale"), QStringLiteral("x,y,scale"));
     QCommandLineOption iccOpt(QStringLiteral("icc"), QStringLiteral("Start with ICC colour management on"));
-    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt});
+    QCommandLineOption annOpt(QStringLiteral("annotations"), QStringLiteral("Load a GeoJSON/wsi-viewer file, or N synthetic polygons"), QStringLiteral("file|N"));
+    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt, annOpt});
     cli.process(app);
 
     const QStringList pos = cli.positionalArguments();
@@ -61,7 +63,15 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "%s\n", qPrintable(err));
                 return 1;
             }
-        } else if (cli.isSet(viewOpt)) {
+        } else {
+          if (cli.isSet(annOpt)) {
+            bool isNum = false;
+            const int n = cli.value(annOpt).toInt(&isNum);
+            QString aerr;
+            if (isNum) w.annotations()->addSynthetic(n, QRectF(QPointF(0, 0), w.view()->slide()->size()));
+            else if (!w.annotations()->importFile(cli.value(annOpt), &aerr)) std::fprintf(stderr, "annotations: %s\n", qPrintable(aerr));
+          }
+          if (cli.isSet(viewOpt)) {
             const QStringList v = cli.value(viewOpt).split(QLatin1Char(','));
             if (v.size() == 3) {
                 const QSizeF s = w.view()->slide()->size();
@@ -69,9 +79,11 @@ int main(int argc, char** argv) {
                 // After the first layout pass, so fit-to-window doesn't override it.
                 QTimer::singleShot(0, &w, [&w, vp] { w.view()->setViewport(vp); });
             }
+          }
         }
         if (!bench.isEmpty()) {
             runner = std::make_unique<Bench>(w.view(), bench == QLatin1String("tour") ? Bench::Tour : Bench::Pan, cli.value(outOpt));
+            runner->extra[QStringLiteral("annotations")] = double(w.annotations()->featureCount());
             Bench* b = runner.get();
             w.view()->onFrame = [b] { b->step(); };
         }

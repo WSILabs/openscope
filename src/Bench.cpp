@@ -183,6 +183,7 @@ void Bench::finish() {
         if (!rs.empty())
             o["renderCpuMs"] = QJsonObject{{"p50", rs[rs.size() / 2]}, {"p95", rs[size_t(rs.size() * 0.95)]}, {"max", rs.back()}};
     }
+    for (auto it = extra.begin(); it != extra.end(); ++it) o[it.key()] = it.value();
     const QByteArray json = QJsonDocument(o).toJson(QJsonDocument::Compact);
     std::fwrite(json.constData(), 1, size_t(json.size()), stdout);
     std::fputc('\n', stdout);

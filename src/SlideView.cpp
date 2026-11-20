@@ -25,6 +25,11 @@ constexpr qint64 kUploadBudget = 24ll << 20;
 // GPU memory for cached tiles before least-recently-used eviction.
 constexpr quint64 kGpuBudget = 1536ull << 20;
 constexpr int kMaxDraws = 8192;
+// Slide layer tile edge, logical px; and how many to keep.
+constexpr int kAnnTile = 256;
+constexpr size_t kAnnTileCache = 256;
+
+double annStepScale(int step) { return std::pow(2.0, step / 4.0); }
 
 // Per-instance vertex data for one quad (see shaders/tile.vert).
 struct TileInstance {
@@ -75,6 +80,7 @@ SlideView::SlideView() {
 
 SlideView::~SlideView() {
     m_loader.reset();  // join workers before the slide goes away
+    m_annPainter.reset();
     releaseRhi();
 }
 
@@ -83,6 +89,10 @@ SlideView::~SlideView() {
 void SlideView::setSlide(std::unique_ptr<Slide> slide) {
     m_loader.reset();
     clearTiles();
+    m_annTiles.clear();
+    m_annEmpty.clear();
+    m_annShownStep.reset();
+    ++m_annGen;
     m_slide = std::move(slide);
     m_lastTarget.reset();
     m_overview.clear();
@@ -162,6 +172,23 @@ size_t SlideView::backlog() const {
 
 void SlideView::invalidateOverlay() {
     m_overlayDirty = true;
+    requestUpdate();
+}
+
+void SlideView::invalidateSlideLayer(const QRectF& area) {
+    ++m_annGen;
+    if (area.isNull()) {
+        m_annEmpty.clear();
+        for (auto& [k, t] : m_annTiles) t.stale = true;
+    } else {
+        auto touches = [&](const TileKey& k) {
+            const double s = annStepScale(k.level), T = kAnnTile / s, m = slideLayerMargin / s;
+            return QRectF(k.x * T - m, k.y * T - m, T + 2 * m, T + 2 * m).intersects(area.adjusted(-1, -1, 1, 1));
+        };
+        for (auto it = m_annEmpty.begin(); it != m_annEmpty.end();) it = touches(*it) ? m_annEmpty.erase(it) : std::next(it);
+        for (auto& [k, t] : m_annTiles)
+            if (touches(k)) t.stale = true;
+    }
     requestUpdate();
 }
 
@@ -264,7 +291,7 @@ void SlideView::initRhi() {
     // uniforms in one big buffer would exceed D3D11's 64 KB limit.)
     m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
     mustCreate(m_ubuf.get(), "uniform buffer");
-    m_instBuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, sizeof(TileInstance) * (kMaxDraws + 1)));
+    m_instBuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, sizeof(TileInstance) * (kMaxDraws + 1024)));
     mustCreate(m_instBuf.get(), "instance buffer");
     m_sampler.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
                                       QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
@@ -312,6 +339,7 @@ void SlideView::initRhi() {
 void SlideView::releaseRhi() {
     // Resources must go before the QRhi that created them.
     m_tiles.clear();
+    m_annTiles.clear();
     m_gpuBytes = 0;
     m_overlaySrb.reset();
     m_overlayTex.reset();
@@ -397,9 +425,15 @@ void SlideView::renderFrame() {
     if (m_continuous || m_workPending || m_settledFrames < 3) requestUpdate();
 }
 
+QRect SlideView::hudRect() const {
+    QRect r = paintOverlay ? (overlayRect ? overlayRect(*this) : QRect(0, 0, width(), height())) : QRect();
+    if (m_tool) r = r.united(m_tool->previewRect());
+    return r.intersected(QRect(0, 0, width(), height()));
+}
+
 void SlideView::updateOverlay(QRhiResourceUpdateBatch* u) {
-    const QRect rect = (overlayRect ? overlayRect(*this) : QRect(0, 0, width(), height())).intersected(QRect(0, 0, width(), height()));
-    if (!paintOverlay || rect.isEmpty()) {
+    const QRect rect = hudRect();
+    if (rect.isEmpty()) {
         m_overlaySrb.reset();
         m_overlayTex.reset();
         return;
@@ -414,7 +448,8 @@ void SlideView::updateOverlay(QRhiResourceUpdateBatch* u) {
         QPainter p(&img);
         p.setRenderHint(QPainter::Antialiasing);
         p.translate(-rect.topLeft());
-        paintOverlay(p, *this);
+        if (paintOverlay) paintOverlay(p, *this);
+        if (m_tool) m_tool->paintPreview(p);
     }
     if (!m_overlayTex || m_overlayTex->pixelSize() != px) {
         m_overlayTex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, px));
@@ -535,6 +570,8 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         }
     }
 
+    m_annDrawStart = draws.size();
+    if (m_slide) updateSlideLayer(u, &draws);
     updateOverlay(u);
 
     // Frame uniform and per-quad instance data (tiles, then the overlay).
@@ -559,10 +596,11 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
     if (!draws.empty()) {
         cb->setGraphicsPipeline(m_pipeline.get());
         for (size_t i = 0; i < draws.size(); ++i) {
+            if (i == m_annDrawStart) cb->setGraphicsPipeline(m_overlayPipeline.get());
             // Point the instance stream at this quad's entry; one instance.
             const QRhiCommandBuffer::VertexInput vi(m_instBuf.get(), quint32(i * sizeof(TileInstance)));
             cb->setVertexInput(0, 1, &vi);
-            cb->setShaderResources(m_tiles[draws[i].key].srb.get());
+            cb->setShaderResources(i < m_annDrawStart ? m_tiles[draws[i].key].srb.get() : m_annTiles[draws[i].key].srb.get());
             cb->draw(6);
         }
     }
@@ -579,26 +617,143 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
     m_settledFrames = settledNow ? m_settledFrames + 1 : 0;
 }
 
+void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* draws) {
+    if (!paintSlideLayer) {
+        m_annPainter.reset();
+        m_annTiles.clear();
+        return;
+    }
+    if (!m_annPainter) {
+        QPointer<SlideView> self(this);
+        const int threads = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 4);
+        m_annPainter = std::make_unique<SlideLayerPainter>(paintSlideLayer, slideLayerHasContent, threads, [self] {
+            QMetaObject::invokeMethod(self, [self] { if (self) self->requestUpdate(); }, Qt::QueuedConnection);
+        });
+    }
+
+    auto makeTile = [&](const QImage& img) {
+        AnnTile t;
+        t.tex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, img.size()));
+        mustCreate(t.tex.get(), "annotation texture");
+        u->uploadTexture(t.tex.get(), img);
+        t.srb.reset(m_rhi->newShaderResourceBindings());
+        t.srb->setBindings({
+            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, t.tex.get(), m_sampler.get()),
+        });
+        mustCreate(t.srb.get(), "annotation bindings");
+        // Stamp it so eviction below can't destroy it while its upload is
+        // still queued in this frame's batch.
+        t.lastUsed = m_frame;
+        return t;
+    };
+
+    // Collect painted tiles. One painted before the latest invalidation is
+    // still shown (better than a hole) but stays stale, so it's redone.
+    for (auto& r : m_annPainter->take()) {
+        // Never replace a tile created this frame: its upload is still queued.
+        auto cur = m_annTiles.find(r.key);
+        if (cur != m_annTiles.end() && cur->second.lastUsed == m_frame) continue;
+        const bool fresh = r.gen == m_annGen;
+        if (r.image.isNull()) {
+            if (fresh) {
+                m_annEmpty.insert(r.key);
+                m_annTiles.erase(r.key);  // nothing recorded this frame yet
+            }
+            continue;
+        }
+        AnnTile t = makeTile(r.image);
+        t.stale = !fresh;
+        m_annTiles[r.key] = std::move(t);
+    }
+
+    const int step = int(std::ceil(4 * std::log2(m_view.scale) - 1e-9));
+    const double cw = width(), ch = height();
+    auto tilesAt = [&](int k) {
+        const double T = kAnnTile / annStepScale(k);
+        const double hw = cw / 2 / m_view.scale, hh = ch / 2 / m_view.scale;
+        const int x0 = int(std::floor((m_view.cx - hw) / T)), x1 = int(std::floor((m_view.cx + hw) / T));
+        const int y0 = int(std::floor((m_view.cy - hh) / T)), y1 = int(std::floor((m_view.cy + hh) / T));
+        std::vector<TileKey> out;
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) out.push_back({k, x, y});
+        auto dist = [&](const TileKey& t) { return std::hypot((t.x + 0.5) * T - m_view.cx, (t.y + 0.5) * T - m_view.cy); };
+        std::sort(out.begin(), out.end(), [&](const TileKey& a, const TileKey& b) { return dist(a) < dist(b); });
+        return out;
+    };
+
+    // Ask for missing or stale tiles at the current step.
+    const qreal dpr = devicePixelRatio();
+    const double s = annStepScale(step), T = kAnnTile / s;
+    std::vector<SlideLayerPainter::Request> wanted;
+    bool complete = true;
+    for (const TileKey& k : tilesAt(step)) {
+        if (m_annEmpty.count(k)) continue;
+        auto it = m_annTiles.find(k);
+        if (it == m_annTiles.end()) complete = false;
+        else if (!it->second.stale) continue;
+        wanted.push_back({k, QRectF(k.x * T, k.y * T, T, T), s, slideLayerMargin / s, int(std::lround(kAnnTile * dpr)), dpr, m_annGen});
+    }
+    m_annPainter->setWanted(std::move(wanted));
+    if (m_annPainter->busy()) m_workPending = true;
+    // Switch to a new zoom step only once all of its visible tiles are ready,
+    // so annotations never vanish or double up while zooming.
+    if (complete || !m_annShownStep) m_annShownStep = step;
+
+    const int shown = *m_annShownStep;
+    const double ss = annStepScale(shown), TT = kAnnTile / ss;
+    auto clipX = [&](double x) { return float(((x - m_view.cx) * m_view.scale + cw / 2) / cw * 2 - 1); };
+    auto clipY = [&](double y) { return float(1 - ((y - m_view.cy) * m_view.scale + ch / 2) / ch * 2); };
+    for (const TileKey& k : tilesAt(shown)) {
+        auto it = m_annTiles.find(k);
+        if (it == m_annTiles.end() || int(draws->size()) >= kMaxDraws + 1000) continue;
+        it->second.lastUsed = m_frame;
+        const double x0 = k.x * TT, y0 = k.y * TT;
+        draws->push_back({k, {clipX(x0), clipY(y0), clipX(x0 + TT), clipY(y0 + TT)}, {1, 1}});
+    }
+
+    // Bound the caches.
+    if (m_annTiles.size() > kAnnTileCache) {
+        std::vector<std::pair<quint64, TileKey>> lru;
+        for (const auto& [k, t] : m_annTiles)
+            if (t.lastUsed < m_frame) lru.push_back({t.lastUsed, k});
+        std::sort(lru.begin(), lru.end());
+        for (const auto& [_, k] : lru) {
+            if (m_annTiles.size() <= kAnnTileCache * 3 / 4) break;
+            m_annTiles.erase(k);
+        }
+    }
+    if (m_annEmpty.size() > 200000) m_annEmpty.clear();
+}
+
 // ---- input ----------------------------------------------------------------
 
 void SlideView::mousePressEvent(QMouseEvent* e) {
-    if (e->button() == Qt::LeftButton && m_slide) {
+    if (m_tool && m_tool->mousePress(e)) return;
+    if ((e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && m_slide) {
         m_dragging = true;
         m_lastPos = e->position();
     }
 }
 
 void SlideView::mouseMoveEvent(QMouseEvent* e) {
+    if (m_slide) emit cursorMoved(toSlide(e->position()));
+    if (!m_dragging && m_tool && m_tool->mouseMove(e)) return;
     if (m_dragging) {
         const QPointF d = e->position() - m_lastPos;
         m_lastPos = e->position();
         setViewport({m_view.cx - d.x() / m_view.scale, m_view.cy - d.y() / m_view.scale, m_view.scale});
     }
-    if (m_slide) emit cursorMoved(toSlide(e->position()));
 }
 
 void SlideView::mouseReleaseEvent(QMouseEvent* e) {
-    if (e->button() == Qt::LeftButton) m_dragging = false;
+    if (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) m_dragging = false;
+    if (m_tool) m_tool->mouseRelease(e);
+}
+
+void SlideView::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (m_tool && m_tool->mouseDoubleClick(e)) return;
+    mousePressEvent(e);
 }
 
 void SlideView::wheelEvent(QWheelEvent* e) {
@@ -608,6 +763,7 @@ void SlideView::wheelEvent(QWheelEvent* e) {
 }
 
 void SlideView::keyPressEvent(QKeyEvent* e) {
+    if (m_tool && m_tool->keyPress(e)) return;
     if (!m_slide) return;
     const double step = 100.0 / m_view.scale;
     const QPointF c(width() / 2.0, height() / 2.0);

@@ -1,0 +1,348 @@
+#include "AnnotationTools.h"
+
+#include <QJsonArray>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+
+#include <cmath>
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+const QColor kSelected(0x00, 0xFF, 0x00);  // wsi-viewer's selection colour
+
+void arrowHead(QPainter& p, QPointF a, QPointF b, double len) {
+    const double ang = std::atan2(b.y() - a.y(), b.x() - a.x());
+    p.drawLine(b, b - QPointF(len * std::cos(ang - kPi / 6), len * std::sin(ang - kPi / 6)));
+    p.drawLine(b, b - QPointF(len * std::cos(ang + kPi / 6), len * std::sin(ang + kPi / 6)));
+}
+
+// Douglas-Peucker, as wsi-viewer's simplifyPath.
+void simplify(const QPolygonF& in, int a, int b, double tol, QPolygonF* out) {
+    double maxD = 0;
+    int idx = a;
+    const QPointF d = in[b] - in[a];
+    const double len = std::hypot(d.x(), d.y());
+    for (int i = a + 1; i < b; ++i) {
+        const QPointF v = in[i] - in[a];
+        const double dist = len > 0 ? std::abs(d.x() * v.y() - d.y() * v.x()) / len : std::hypot(v.x(), v.y());
+        if (dist > maxD) maxD = dist, idx = i;
+    }
+    if (maxD > tol) {
+        simplify(in, a, idx, tol, out);
+        simplify(in, idx, b, tol, out);
+    } else {
+        out->append(in[b]);
+    }
+}
+
+QPolygonF simplified(const QPolygonF& in, double tol) {
+    if (in.size() < 3) return in;
+    QPolygonF out{in[0]};
+    simplify(in, 0, int(in.size()) - 1, tol, &out);
+    return out;
+}
+
+}  // namespace
+
+void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale) {
+    // Look a little beyond the rect so strokes and markers that cross into it
+    // from outside are drawn too.
+    QReadLocker lock(&m.lock());
+    const double margin = 16 / scale;
+    const std::vector<FeatureId> ids = m.visibleIn(slideRect.adjusted(-margin, -margin, margin, margin));
+    if (ids.empty()) return;
+    const QPointF o = slideRect.topLeft();
+    auto map = [&](QPointF q) { return (q - o) * scale; };
+    p.setRenderHint(QPainter::Antialiasing);
+    LayerId cur = 0;
+    const Layer* layer = nullptr;
+    for (FeatureId id : ids) {
+        const Feature& f = *m.feature(id);
+        if (f.layer != cur) {
+            cur = f.layer;
+            layer = m.layer(cur);
+            p.setOpacity(layer ? layer->opacity : 1.0);
+        }
+        QColor c = f.ownColor();
+        if (!c.isValid()) c = layer ? layer->color : Qt::red;
+        const bool sel = id == m.selected();
+        const double w = (layer ? layer->strokeWidth : 2) * (sel ? 1.5 : 1);
+        QPen pen(sel ? kSelected : c, w);
+        pen.setJoinStyle(Qt::RoundJoin);
+        pen.setCapStyle(Qt::RoundCap);
+        p.setPen(pen);
+        QColor fill = c;
+        fill.setAlphaF(float(layer ? layer->fillOpacity : 0.3));
+
+        // Tiny on screen: a dot is all that would be visible anyway.
+        const QRectF sb(map(f.bounds.topLeft()), map(f.bounds.bottomRight()));
+        if (f.kind() != Feature::Kind::Point && sb.width() < 2 && sb.height() < 2) {
+            p.setBrush(Qt::NoBrush);
+            p.drawPoint(sb.center());
+            continue;
+        }
+        for (const auto& part : f.parts) {
+            switch (f.kind()) {
+            case Feature::Kind::Point:
+                p.setBrush(fill);
+                p.drawEllipse(map(part[0][0]), 5, 5);
+                break;
+            case Feature::Kind::Line: {
+                QPolygonF line;
+                line.reserve(part[0].size());
+                for (const QPointF& q : part[0]) line.append(map(q));
+                p.setBrush(Qt::NoBrush);
+                p.drawPolyline(line);
+                if (f.isArrow() && line.size() >= 2) arrowHead(p, line[line.size() - 2], line.last(), 15);
+                break;
+            }
+            case Feature::Kind::Area: {
+                QPainterPath path;
+                path.setFillRule(Qt::OddEvenFill);
+                for (const QPolygonF& ring : part) {
+                    QPolygonF r;
+                    r.reserve(ring.size());
+                    for (const QPointF& q : ring) r.append(map(q));
+                    path.addPolygon(r);
+                    path.closeSubpath();
+                }
+                p.setBrush(fill);
+                p.drawPath(path);
+                break;
+            }
+            }
+        }
+    }
+    p.setOpacity(1);
+}
+
+// ---- tools ----------------------------------------------------------------
+
+AnnotationTool::AnnotationTool(SlideView* view, AnnotationModel* model) : m_view(view), m_model(model) {}
+
+void AnnotationTool::setMode(Mode m) {
+    cancel();
+    m_mode = m;
+    m_view->setCursor(m == Select ? Qt::ArrowCursor : Qt::CrossCursor);
+    if (m != Select) m_model->setSelected(0);
+}
+
+QPointF AnnotationTool::toWin(QPointF s) const {
+    const Viewport v = m_view->viewport();
+    return {(s.x() - v.cx) * v.scale + m_view->width() / 2.0, (s.y() - v.cy) * v.scale + m_view->height() / 2.0};
+}
+
+void AnnotationTool::cancel() {
+    m_drawing = false;
+    m_pts.clear();
+    m_view->invalidateOverlay();
+}
+
+void AnnotationTool::commit(const QString& tool, const QString& geomType, std::vector<QPolygonF> rings, const QString& name, QJsonObject extra) {
+    Feature f;
+    f.geomType = geomType;
+    f.parts = {std::move(rings)};
+    f.id = newFeatureId(tool);
+    extra[QStringLiteral("name")] = name;
+    f.properties = extra;
+    m_model->add(std::move(f), tr("Add %1").arg(name.toLower()));
+}
+
+bool AnnotationTool::mousePress(QMouseEvent* e) {
+    if (e->button() != Qt::LeftButton || !m_view->slide()) return false;
+    const QPointF p = m_view->toSlide(e->position());
+    m_pressWin = e->position();
+    switch (m_mode) {
+    case Select:
+        return false;  // the view pans; a click without drag selects on release
+    case Point:
+        commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"));
+        return true;
+    case Polygon:
+        if (!m_drawing) {
+            m_drawing = true;
+            m_pts = {p};
+        } else if (m_pts.size() >= 3 && QLineF(toWin(m_pts[0]), e->position()).length() < 8) {
+            finishPolygon();  // clicked the first vertex
+        } else {
+            m_pts.append(p);
+        }
+        m_hover = p;
+        m_view->invalidateOverlay();
+        return true;
+    default:  // drag tools
+        m_drawing = true;
+        m_pts = {p};
+        m_hover = p;
+        m_view->invalidateOverlay();
+        return true;
+    }
+}
+
+bool AnnotationTool::mouseMove(QMouseEvent* e) {
+    if (!m_drawing) return false;
+    const QPointF p = m_view->toSlide(e->position());
+    m_hover = p;
+    if (m_mode == Freehand && QLineF(toWin(m_pts.last()), e->position()).length() >= 2) m_pts.append(p);
+    m_view->invalidateOverlay();
+    return true;
+}
+
+bool AnnotationTool::mouseRelease(QMouseEvent* e) {
+    if (e->button() != Qt::LeftButton) return false;
+    if (m_mode == Select) {
+        if (QLineF(m_pressWin, e->position()).length() < 4 && m_view->slide())
+            m_model->setSelected(m_model->hitTest(m_view->toSlide(e->position()), 6 / scale()));
+        return false;
+    }
+    if (!m_drawing || m_mode == Polygon) return m_drawing;
+    const QPointF a = m_pts[0], b = m_view->toSlide(e->position());
+    const double dragPx = QLineF(toWin(a), e->position()).length();
+    m_drawing = false;
+    switch (m_mode) {
+    case Line:
+    case Arrow:
+        if (dragPx >= 3) {
+            const bool arrow = m_mode == Arrow;
+            commit(arrow ? QStringLiteral("arrow") : QStringLiteral("line"), QStringLiteral("LineString"), {QPolygonF{a, b}},
+                   arrow ? tr("Arrow") : tr("Line"), QJsonObject{{QStringLiteral("type"), arrow ? QStringLiteral("arrow") : QStringLiteral("line")}});
+        }
+        break;
+    case Rectangle:
+        if (dragPx >= 3) {
+            const QRectF r = QRectF(a, b).normalized();
+            commit(QStringLiteral("rectangle"), QStringLiteral("Polygon"),
+                   {QPolygonF{r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()}}, tr("Rectangle"));
+        }
+        break;
+    case Circle: {
+        const double radius = QLineF(a, b).length();
+        if (radius * scale() >= 1) {
+            QPolygonF ring;
+            for (int i = 0; i <= 32; ++i) {
+                const double t = 2 * kPi * (i % 32) / 32;
+                ring.append(a + QPointF(std::cos(t), std::sin(t)) * radius);
+            }
+            commit(QStringLiteral("circle"), QStringLiteral("Polygon"), {ring}, tr("Circle"), QJsonObject{{QStringLiteral("radius"), radius}});
+        }
+        break;
+    }
+    case Freehand: {
+        m_pts.append(b);
+        const QPolygonF s = simplified(m_pts, 2 / scale());
+        if (s.size() >= 2) {
+            if (s.size() >= 3 && QLineF(s.first(), s.last()).length() < 20 / scale()) {
+                QPolygonF ring = s;
+                ring.append(ring.first());
+                commit(QStringLiteral("freehand"), QStringLiteral("Polygon"), {ring}, tr("Freehand Polygon"));
+            } else {
+                commit(QStringLiteral("freehand"), QStringLiteral("LineString"), {s}, tr("Freehand Line"));
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    cancel();
+    return true;
+}
+
+bool AnnotationTool::mouseDoubleClick(QMouseEvent* e) {
+    if (m_mode != Polygon || !m_drawing || e->button() != Qt::LeftButton) return m_mode != Select;
+    finishPolygon();
+    return true;
+}
+
+void AnnotationTool::finishPolygon() {
+    QPolygonF ring = m_pts;
+    // A double-click adds the same vertex twice.
+    while (ring.size() >= 2 && QLineF(toWin(ring[ring.size() - 1]), toWin(ring[ring.size() - 2])).length() < 3) ring.removeLast();
+    if (ring.size() >= 3) {
+        ring.append(ring.first());
+        commit(QStringLiteral("polygon"), QStringLiteral("Polygon"), {ring}, tr("Polygon"));
+    }
+    cancel();
+}
+
+bool AnnotationTool::keyPress(QKeyEvent* e) {
+    switch (e->key()) {
+    case Qt::Key_Escape:
+        if (m_drawing) cancel();
+        else m_model->setSelected(0);
+        return true;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        if (m_mode == Polygon && m_drawing) {
+            finishPolygon();
+            return true;
+        }
+        return false;
+    case Qt::Key_Backspace:
+        if (m_mode == Polygon && m_drawing) {
+            m_pts.removeLast();
+            if (m_pts.isEmpty()) cancel();
+            m_view->invalidateOverlay();
+            return true;
+        }
+        [[fallthrough]];
+    case Qt::Key_Delete:
+        if (m_model->selected()) {
+            m_model->remove({m_model->selected()}, tr("Delete annotation"));
+            return true;
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
+QRect AnnotationTool::previewRect() const {
+    if (!m_drawing) return {};
+    QPolygonF w;
+    for (const QPointF& p : m_pts) w.append(toWin(p));
+    w.append(toWin(m_hover));
+    QRectF r = w.boundingRect();
+    if (m_mode == Circle) {
+        const double rad = QLineF(w.first(), w.last()).length();
+        r = QRectF(w.first() - QPointF(rad, rad), w.first() + QPointF(rad, rad));
+    }
+    return r.toAlignedRect().adjusted(-24, -24, 24, 24);
+}
+
+void AnnotationTool::paintPreview(QPainter& p) {
+    if (!m_drawing) return;
+    QPen pen(QColor(0xFF, 0xD0, 0x00), 2);
+    pen.setCosmetic(true);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    const QPointF a = toWin(m_pts[0]), h = toWin(m_hover);
+    switch (m_mode) {
+    case Line: p.drawLine(a, h); break;
+    case Arrow:
+        p.drawLine(a, h);
+        if (QLineF(a, h).length() > 1) arrowHead(p, a, h, 15);
+        break;
+    case Rectangle: p.drawRect(QRectF(a, h).normalized()); break;
+    case Circle: {
+        const double r = QLineF(a, h).length();
+        p.drawEllipse(a, r, r);
+        break;
+    }
+    case Polygon:
+    case Freehand: {
+        QPolygonF w;
+        for (const QPointF& q : m_pts) w.append(toWin(q));
+        if (m_mode == Polygon) {
+            w.append(h);
+            for (const QPointF& q : m_pts) p.drawEllipse(toWin(q), 3, 3);
+        }
+        p.drawPolyline(w);
+        break;
+    }
+    default: break;
+    }
+}

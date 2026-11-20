@@ -29,9 +29,27 @@
 #include <vector>
 
 #include "Slide.h"
+#include "SlideLayerPainter.h"
 #include "TileLoader.h"
 
 class QPainter;
+class QKeyEvent;
+class QMouseEvent;
+
+// Interactive tool given first refusal of input (annotation drawing). Return
+// true to consume an event; the view pans and zooms with what's left.
+class ViewTool {
+public:
+    virtual ~ViewTool() = default;
+    virtual bool mousePress(QMouseEvent*) { return false; }
+    virtual bool mouseMove(QMouseEvent*) { return false; }
+    virtual bool mouseRelease(QMouseEvent*) { return false; }
+    virtual bool mouseDoubleClick(QMouseEvent*) { return false; }
+    virtual bool keyPress(QKeyEvent*) { return false; }
+    // In-progress shape, painted in window coordinates into the HUD overlay.
+    virtual void paintPreview(QPainter&) {}
+    virtual QRect previewRect() const { return {}; }
+};
 
 struct Viewport {
     double cx = 0, cy = 0;   // view centre, level-0 pixels
@@ -74,6 +92,22 @@ public:
     std::function<QRect(const SlideView&)> overlayRect;
     void invalidateOverlay();
 
+    // Slide-anchored layer (annotations): painted with QPainter into cached
+    // 256-px tiles at quarter-octave zoom steps, on worker threads, so
+    // panning only paints newly exposed tiles and never waits for them.
+    // paintSlideLayer paints slideRect (level-0 px) with the painter's origin
+    // at its top-left, `scale` logical px per level-0 px; slideLayerHasContent
+    // lets empty tiles be skipped. Both run on worker threads (set them
+    // before the first frame; they must be thread-safe).
+    std::function<void(QPainter&, const QRectF& slideRect, double scale)> paintSlideLayer;
+    std::function<bool(const QRectF& slideRect)> slideLayerHasContent;
+    // Repaint tiles touching `area` (level-0 px; null = everything). Content
+    // may reach slideLayerMargin logical px beyond a feature's bounds.
+    void invalidateSlideLayer(const QRectF& area = {});
+    double slideLayerMargin = 16;
+
+    void setTool(ViewTool* tool) { m_tool = tool; invalidateOverlay(); }
+
     // Called after every rendered frame (benchmarks drive the view from it).
     std::function<void()> onFrame;
     // Keep rendering continuously (benchmarks).
@@ -91,6 +125,7 @@ protected:
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
     void mouseReleaseEvent(QMouseEvent* e) override;
+    void mouseDoubleClickEvent(QMouseEvent* e) override;
     void wheelEvent(QWheelEvent* e) override;
     void keyPressEvent(QKeyEvent* e) override;
 
@@ -112,6 +147,9 @@ private:
     void renderFrame();
     void record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u);
     void updateOverlay(QRhiResourceUpdateBatch* u);
+    // Paints/uploads missing annotation tiles; appends visible ones to draws.
+    void updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* draws);
+    QRect hudRect() const;
     int chooseLevel();
     std::vector<TileKey> visibleTiles(int level) const;
     void restartLoader();
@@ -157,7 +195,23 @@ private:
     double m_overlayScale = 0;
     QRect m_overlayRect;  // logical
 
+    // Slide layer tiles, keyed by (zoom step, tile x, tile y) in TileKey's
+    // (level, x, y) fields; step k renders at scale 2^(k/4).
+    struct AnnTile {
+        std::unique_ptr<QRhiTexture> tex;
+        std::unique_ptr<QRhiShaderResourceBindings> srb;
+        bool stale = false;
+        quint64 lastUsed = 0;
+    };
+    std::unique_ptr<SlideLayerPainter> m_annPainter;
+    quint64 m_annGen = 0;  // bumped by every invalidation
+    std::map<TileKey, AnnTile> m_annTiles;
+    std::set<TileKey> m_annEmpty;
+    std::optional<int> m_annShownStep;
+    size_t m_annDrawStart = 0;  // index in draws where slide-layer tiles begin
+
     // Input
+    ViewTool* m_tool = nullptr;
     bool m_dragging = false;
     QPointF m_lastPos;
 };

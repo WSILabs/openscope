@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QString>
 
 #include <vector>
@@ -15,6 +16,7 @@ public:
     Bench(SlideView* view, Kind kind, QString outPath);
     // Called after every rendered frame.
     void step();
+    QJsonObject extra;  // merged into the result
 
 private:
     enum State { Warmup, TourStop, TourPause, PanPrep, Panning, PanCatchUp, Done };

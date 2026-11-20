@@ -19,29 +19,45 @@ set_target_properties(opentile PROPERTIES
     IMPORTED_LOCATION "${LIBOPENTILE_DIR}/libopentile.dll"
     INTERFACE_INCLUDE_DIRECTORIES "${LIBOPENTILE_DIR}")
 
-qt_add_executable(openscope-qt WIN32
-    src/main.cpp
-    src/MainWindow.cpp src/MainWindow.h
-    src/Slide.cpp src/Slide.h
-    src/TileLoader.cpp src/TileLoader.h
-    src/SlideView.cpp src/SlideView.h
-    src/Navigator.cpp src/Navigator.h
+# Everything but main() goes in a static library shared with the tests.
+qt_add_library(openscope_core STATIC
+    src/Annotations.cpp src/Annotations.h
+    src/AnnotationTools.cpp src/AnnotationTools.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
+    src/MainWindow.cpp src/MainWindow.h
+    src/Navigator.cpp src/Navigator.h
+    src/Slide.cpp src/Slide.h
+    src/SlideLayerPainter.cpp src/SlideLayerPainter.h
+    src/SlideView.cpp src/SlideView.h
+    src/TileLoader.cpp src/TileLoader.h
 )
-
-qt_add_shaders(openscope-qt "shaders"
+target_include_directories(openscope_core PUBLIC src)
+qt_add_shaders(openscope_core "shaders"
     PREFIX "/shaders"
     FILES shaders/tile.vert shaders/tile.frag
 )
-
-target_link_libraries(openscope-qt PRIVATE Qt6::Widgets Qt6::Gui Qt6::GuiPrivate opentile)
+target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate opentile)
 if(MSVC)
-    target_compile_options(openscope-qt PRIVATE /W4 /permissive- /utf-8 /Zi)
+    target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
+    target_link_libraries(openscope_core PUBLIC dbghelp)
+endif()
+
+qt_add_executable(openscope-qt WIN32 src/main.cpp)
+target_link_libraries(openscope-qt PRIVATE openscope_core)
+if(MSVC)
     # Keep a PDB for Release builds so crash traces have names and lines.
     target_link_options(openscope-qt PRIVATE /DEBUG /OPT:REF /OPT:ICF)
-    target_link_libraries(openscope-qt PRIVATE dbghelp)
 endif()
+
+# Tests (ctest). The tool tests need a slide: set OPENSCOPE_TEST_SLIDE.
+find_package(Qt6 REQUIRED COMPONENTS Test)
+enable_testing()
+qt_add_executable(test_annotations tests/test_annotations.cpp)
+target_link_libraries(test_annotations PRIVATE openscope_core Qt6::Test)
+add_test(NAME annotations COMMAND test_annotations)
+add_custom_command(TARGET test_annotations POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DIR}/libopentile.dll" "$<TARGET_FILE_DIR:test_annotations>")
 
 # Copy libopentile.dll next to the exe.
 add_custom_command(TARGET openscope-qt POST_BUILD
