@@ -1,0 +1,625 @@
+#include "SlideView.h"
+
+#include <QDropEvent>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QKeyEvent>
+#include <QMetaObject>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPlatformSurfaceEvent>
+#include <QPointer>
+#include <QWheelEvent>
+#include <rhi/qshader.h>
+
+#include <algorithm>
+#include <cmath>
+#include <thread>
+
+namespace {
+
+// Bytes of decoded tiles uploaded to the GPU per frame, at most
+// (OPENSCOPE_UPLOAD_MB overrides).
+constexpr qint64 kUploadBudget = 24ll << 20;
+// GPU memory for cached tiles before least-recently-used eviction.
+constexpr quint64 kGpuBudget = 1536ull << 20;
+constexpr int kMaxDraws = 8192;
+
+// Per-instance vertex data for one quad (see shaders/tile.vert).
+struct TileInstance {
+    float rect[4];
+    float uv[4];
+};
+
+enum class Backend { D3D11, D3D12, OpenGL };
+
+// OPENSCOPE_RHI=d3d11|d3d12|opengl (default: D3D11 on Windows).
+Backend chosenBackend() {
+    const QByteArray api = qgetenv("OPENSCOPE_RHI");
+    if (api == "d3d12") return Backend::D3D12;
+    if (api == "opengl") return Backend::OpenGL;
+#ifdef Q_OS_WIN
+    return Backend::D3D11;
+#else
+    return Backend::OpenGL;
+#endif
+}
+
+QShader loadShader(const QString& name) {
+    QFile f(name);
+    QShader sh = f.open(QIODevice::ReadOnly) ? QShader::fromSerialized(f.readAll()) : QShader();
+    if (!sh.isValid()) qFatal("couldn't load shader %s", qPrintable(name));
+    return sh;
+}
+
+template <typename T>
+void mustCreate(T* r, const char* what) {
+    if (!r->create()) qFatal("couldn't create %s", what);
+}
+
+int decodeThreads() {
+    int n = int(std::thread::hardware_concurrency()) - 1;
+    return std::clamp(n, 2, 16);
+}
+
+}  // namespace
+
+SlideView::SlideView() {
+    switch (chosenBackend()) {
+    case Backend::D3D11:
+    case Backend::D3D12: setSurfaceType(QSurface::Direct3DSurface); break;
+    case Backend::OpenGL: setSurfaceType(QSurface::OpenGLSurface); break;
+    }
+}
+
+SlideView::~SlideView() {
+    m_loader.reset();  // join workers before the slide goes away
+    releaseRhi();
+}
+
+// ---- slide and view state -------------------------------------------------
+
+void SlideView::setSlide(std::unique_ptr<Slide> slide) {
+    m_loader.reset();
+    clearTiles();
+    m_slide = std::move(slide);
+    m_lastTarget.reset();
+    m_overview.clear();
+    m_tilesLoaded = 0;
+    if (m_slide) {
+        const int top = int(m_slide->levels().size()) - 1;
+        const LevelInfo& l = m_slide->levels()[top];
+        for (int y = 0; y < l.gridH; ++y)
+            for (int x = 0; x < l.gridW; ++x) m_overview.push_back({top, x, y});
+        restartLoader();
+        fitToWindow();
+    }
+    invalidateOverlay();
+    emit viewChanged();
+}
+
+void SlideView::restartLoader() {
+    m_loader.reset();
+    if (!m_slide) return;
+    QPointer<SlideView> self(this);
+    m_loader = std::make_unique<TileLoader>(m_slide.get(), decodeThreads(), [self] {
+        QMetaObject::invokeMethod(self, [self] { if (self) self->requestUpdate(); }, Qt::QueuedConnection);
+    });
+}
+
+void SlideView::clearTiles() {
+    m_tiles.clear();
+    m_gpuBytes = 0;
+    m_pendingUploads.clear();
+    m_pendingKeys.clear();
+    m_failed.clear();
+}
+
+bool SlideView::setColorManagement(bool on) {
+    if (!m_slide) return false;
+    // Stop the workers first so no tile decoded with the old setting arrives.
+    m_loader.reset();
+    const bool active = m_slide->setColorManagement(on);
+    clearTiles();
+    restartLoader();
+    requestUpdate();
+    return active;
+}
+
+void SlideView::setViewport(const Viewport& v) {
+    m_view = v;
+    requestUpdate();
+    emit viewChanged();
+}
+
+void SlideView::fitToWindow() {
+    if (!m_slide) return;
+    const QSizeF s = m_slide->size();
+    const double w = qMax(1, width()), h = qMax(1, height());
+    setViewport({s.width() / 2, s.height() / 2, std::min(w / s.width(), h / s.height())});
+}
+
+void SlideView::zoomAt(double factor, QPointF p) {
+    const double w = width(), h = height();
+    const double wx = m_view.cx + (p.x() - w / 2) / m_view.scale;
+    const double wy = m_view.cy + (p.y() - h / 2) / m_view.scale;
+    const double s = std::clamp(m_view.scale * factor, 0.002, 8.0);
+    setViewport({wx - (p.x() - w / 2) / s, wy - (p.y() - h / 2) / s, s});
+}
+
+void SlideView::centerOn(double x, double y) { setViewport({x, y, m_view.scale}); }
+
+QPointF SlideView::toSlide(QPointF p) const {
+    return {m_view.cx + (p.x() - width() / 2.0) / m_view.scale, m_view.cy + (p.y() - height() / 2.0) / m_view.scale};
+}
+
+size_t SlideView::backlog() const {
+    if (!m_loader) return 0;
+    auto [q, f] = m_loader->backlog();
+    return q + f + m_pendingUploads.size();
+}
+
+void SlideView::invalidateOverlay() {
+    m_overlayDirty = true;
+    requestUpdate();
+}
+
+void SlideView::setContinuous(bool on) {
+    m_continuous = on;
+    requestUpdate();
+}
+
+int SlideView::chooseLevel() {
+    const auto& levels = m_slide->levels();
+    const int max = int(levels.size()) - 1;
+    const double desired = 1.0 / m_view.scale;
+    double cont = max;
+    if (desired <= levels[0].downsample) {
+        cont = 0;
+    } else {
+        for (int l = 0; l < max; ++l) {
+            const double d0 = levels[l].downsample, d1 = levels[l + 1].downsample;
+            if (desired <= d1) {
+                const double t = (std::log2(desired) - std::log2(d0)) / (std::log2(d1) - std::log2(d0));
+                cont = l + std::clamp(t, 0.0, 1.0);
+                break;
+            }
+        }
+    }
+    const double clamped = std::clamp(cont, 0.0, double(max));
+    const double deadband = 0.15;
+    int next;
+    if (!m_lastTarget) {
+        next = int(std::floor(clamped));
+    } else {
+        const int last = *m_lastTarget;
+        next = (clamped > last + 1 + deadband || (clamped >= max && last < max) || clamped < last - deadband) ? int(std::floor(clamped)) : last;
+    }
+    m_lastTarget = next;
+    return next;
+}
+
+std::vector<TileKey> SlideView::visibleTiles(int level) const {
+    const LevelInfo& l = m_slide->levels()[level];
+    const double halfW = width() / 2.0 / m_view.scale, halfH = height() / 2.0 / m_view.scale;
+    const double tw = l.tileW * l.downsample, th = l.tileH * l.downsample;
+    const int x0 = std::max(0, int(std::floor((m_view.cx - halfW) / tw)));
+    const int x1 = std::min(l.gridW - 1, int(std::ceil((m_view.cx + halfW) / tw)) - 1);
+    const int y0 = std::max(0, int(std::floor((m_view.cy - halfH) / th)));
+    const int y1 = std::min(l.gridH - 1, int(std::ceil((m_view.cy + halfH) / th)) - 1);
+    std::vector<TileKey> out;
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) out.push_back({level, x, y});
+    auto dist = [&](const TileKey& k) {
+        const double dx = (k.x + 0.5) * tw - m_view.cx, dy = (k.y + 0.5) * th - m_view.cy;
+        return dx * dx + dy * dy;
+    };
+    std::sort(out.begin(), out.end(), [&](const TileKey& a, const TileKey& b) { return dist(a) < dist(b); });
+    return out;
+}
+
+// ---- RHI setup ------------------------------------------------------------
+
+void SlideView::initRhi() {
+    const Backend be = chosenBackend();
+    QRhi::Flags flags;
+    switch (be) {
+#ifdef Q_OS_WIN
+    case Backend::D3D11: {
+        QRhiD3D11InitParams params;
+        params.enableDebugLayer = qEnvironmentVariableIntValue("OPENSCOPE_RHI_DEBUG");
+        m_rhi.reset(QRhi::create(QRhi::D3D11, &params, flags));
+        break;
+    }
+    case Backend::D3D12: {
+        QRhiD3D12InitParams params;
+        params.enableDebugLayer = qEnvironmentVariableIntValue("OPENSCOPE_RHI_DEBUG");
+        m_rhi.reset(QRhi::create(QRhi::D3D12, &params, flags));
+        break;
+    }
+#else
+    case Backend::D3D11:
+    case Backend::D3D12:
+#endif
+    case Backend::OpenGL: {
+        m_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface());
+        QRhiGles2InitParams params;
+        params.fallbackSurface = m_fallbackSurface.get();
+        params.window = this;
+        m_rhi.reset(QRhi::create(QRhi::OpenGLES2, &params, flags));
+        break;
+    }
+    }
+    if (!m_rhi) qFatal("couldn't create the GPU device (QRhi)");
+    m_adapterInfo = QString::fromLatin1(m_rhi->backendName()) + QStringLiteral(" / ") + QString::fromUtf8(m_rhi->driverInfo().deviceName);
+
+    m_sc.reset(m_rhi->newSwapChain());
+    m_sc->setWindow(this);
+    m_rp.reset(m_sc->newCompatibleRenderPassDescriptor());
+    m_sc->setRenderPassDescriptor(m_rp.get());
+
+    // One small uniform buffer (the clip-space correction matrix) and a
+    // per-instance vertex buffer with each quad's rect and uv. (Per-draw
+    // uniforms in one big buffer would exceed D3D11's 64 KB limit.)
+    m_ubuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
+    mustCreate(m_ubuf.get(), "uniform buffer");
+    m_instBuf.reset(m_rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, sizeof(TileInstance) * (kMaxDraws + 1)));
+    mustCreate(m_instBuf.get(), "instance buffer");
+    m_sampler.reset(m_rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
+                                      QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+    mustCreate(m_sampler.get(), "sampler");
+    m_dummyTex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
+    mustCreate(m_dummyTex.get(), "texture");
+    m_layoutSrb.reset(m_rhi->newShaderResourceBindings());
+    m_layoutSrb->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dummyTex.get(), m_sampler.get()),
+    });
+    mustCreate(m_layoutSrb.get(), "shader resource bindings");
+
+    QRhiVertexInputLayout input;
+    input.setBindings({QRhiVertexInputBinding(sizeof(TileInstance), QRhiVertexInputBinding::PerInstance)});
+    input.setAttributes({
+        QRhiVertexInputAttribute(0, 0, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, rect)),
+        QRhiVertexInputAttribute(0, 1, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, uv)),
+    });
+    const QShader vs = loadShader(QStringLiteral(":/shaders/shaders/tile.vert.qsb"));
+    const QShader fs = loadShader(QStringLiteral(":/shaders/shaders/tile.frag.qsb"));
+    auto makePipeline = [&](bool blend) {
+        std::unique_ptr<QRhiGraphicsPipeline> p(m_rhi->newGraphicsPipeline());
+        p->setShaderStages({{QRhiShaderStage::Vertex, vs}, {QRhiShaderStage::Fragment, fs}});
+        p->setVertexInputLayout(input);
+        p->setShaderResourceBindings(m_layoutSrb.get());
+        p->setRenderPassDescriptor(m_rp.get());
+        if (blend) {
+            // Premultiplied alpha (QImage::Format_RGBA8888_Premultiplied).
+            QRhiGraphicsPipeline::TargetBlend b;
+            b.enable = true;
+            b.srcColor = QRhiGraphicsPipeline::One;
+            b.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+            b.srcAlpha = QRhiGraphicsPipeline::One;
+            b.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
+            p->setTargetBlends({b});
+        }
+        mustCreate(p.get(), "graphics pipeline");
+        return p;
+    };
+    m_pipeline = makePipeline(false);
+    m_overlayPipeline = makePipeline(true);
+}
+
+void SlideView::releaseRhi() {
+    // Resources must go before the QRhi that created them.
+    m_tiles.clear();
+    m_gpuBytes = 0;
+    m_overlaySrb.reset();
+    m_overlayTex.reset();
+    m_overlayPipeline.reset();
+    m_pipeline.reset();
+    m_layoutSrb.reset();
+    m_dummyTex.reset();
+    m_sampler.reset();
+    m_instBuf.reset();
+    m_ubuf.reset();
+    m_rp.reset();
+    m_sc.reset();
+    m_hasSwapChain = false;
+    m_rhi.reset();
+    m_fallbackSurface.reset();
+}
+
+void SlideView::exposeEvent(QExposeEvent*) {
+    if (isExposed() && !m_rhi) initRhi();
+    if (isExposed() && m_rhi && (!m_hasSwapChain || m_sc->currentPixelSize() != m_sc->surfacePixelSize())) {
+        m_hasSwapChain = m_sc->createOrResize();
+        m_overlayDirty = true;
+    }
+    if (isExposed()) renderFrame();
+}
+
+bool SlideView::event(QEvent* e) {
+    switch (e->type()) {
+    case QEvent::UpdateRequest:
+        renderFrame();
+        return true;
+    case QEvent::PlatformSurface:
+        // The native window is going away: release the swapchain first.
+        if (static_cast<QPlatformSurfaceEvent*>(e)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+            m_sc.reset();
+            m_hasSwapChain = false;
+        }
+        break;
+    case QEvent::DragEnter: {
+        auto* de = static_cast<QDragEnterEvent*>(e);
+        if (de->mimeData()->hasUrls()) de->acceptProposedAction();
+        return true;
+    }
+    case QEvent::Drop: {
+        auto* de = static_cast<QDropEvent*>(e);
+        const auto urls = de->mimeData()->urls();
+        if (!urls.isEmpty() && urls.first().isLocalFile()) emit fileDropped(urls.first().toLocalFile());
+        return true;
+    }
+    default:
+        break;
+    }
+    return QWindow::event(e);
+}
+
+// ---- frame ----------------------------------------------------------------
+
+void SlideView::renderFrame() {
+    if (!m_rhi || !m_sc || !isExposed()) return;
+    if (!m_hasSwapChain || m_sc->currentPixelSize() != m_sc->surfacePixelSize()) {
+        m_hasSwapChain = m_sc->createOrResize();
+        m_overlayDirty = true;
+        if (!m_hasSwapChain) return;
+    }
+    QRhi::FrameOpResult r = m_rhi->beginFrame(m_sc.get());
+    if (r == QRhi::FrameOpSwapChainOutOfDate) {
+        m_hasSwapChain = m_sc->createOrResize();
+        if (!m_hasSwapChain) return;
+        r = m_rhi->beginFrame(m_sc.get());
+    }
+    if (r != QRhi::FrameOpSuccess) {
+        requestUpdate();
+        return;
+    }
+    QElapsedTimer cpu;
+    cpu.start();
+    QRhiResourceUpdateBatch* u = m_rhi->nextResourceUpdateBatch();
+    record(m_sc->currentFrameCommandBuffer(), u);
+    m_lastRenderMs = double(cpu.nsecsElapsed()) / 1e6;
+    m_rhi->endFrame(m_sc.get());  // presents; blocks on vsync when the queue is full
+
+    if (onFrame) onFrame();
+    if (m_continuous || m_workPending || m_settledFrames < 3) requestUpdate();
+}
+
+void SlideView::updateOverlay(QRhiResourceUpdateBatch* u) {
+    const QRect rect = (overlayRect ? overlayRect(*this) : QRect(0, 0, width(), height())).intersected(QRect(0, 0, width(), height()));
+    if (!paintOverlay || rect.isEmpty()) {
+        m_overlaySrb.reset();
+        m_overlayTex.reset();
+        return;
+    }
+    if (!m_overlayDirty && m_overlayScale == m_view.scale && m_overlayRect == rect && m_overlayTex) return;
+    const qreal dpr = devicePixelRatio();
+    const QSize px = (QSizeF(rect.size()) * dpr).toSize();
+    QImage img(px, QImage::Format_RGBA8888_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(Qt::transparent);
+    {
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.translate(-rect.topLeft());
+        paintOverlay(p, *this);
+    }
+    if (!m_overlayTex || m_overlayTex->pixelSize() != px) {
+        m_overlayTex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, px));
+        mustCreate(m_overlayTex.get(), "overlay texture");
+        m_overlaySrb.reset(m_rhi->newShaderResourceBindings());
+        m_overlaySrb->setBindings({
+            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_overlayTex.get(), m_sampler.get()),
+        });
+        mustCreate(m_overlaySrb.get(), "overlay bindings");
+    }
+    u->uploadTexture(m_overlayTex.get(), img);
+    m_overlayDirty = false;
+    m_overlayScale = m_view.scale;
+    m_overlayRect = rect;
+}
+
+void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
+    ++m_frame;
+    const QSize px = m_sc->currentPixelSize();
+    std::vector<Draw> draws;
+    bool wantedEmpty = true;
+    m_workPending = false;
+
+    if (m_slide) {
+        // Take decoded tiles; upload within the per-frame budget.
+        for (auto& t : m_loader->takeResults()) {
+            if (t.image.isNull()) {
+                if (m_failed.empty()) qWarning("tile %d/%d/%d: %s", t.key.level, t.key.x, t.key.y, qPrintable(t.error));
+                m_failed.insert(t.key);
+            } else {
+                m_pendingKeys.insert(t.key);
+                m_pendingUploads.push_back(std::move(t));
+            }
+        }
+        static const qint64 uploadBudget = qEnvironmentVariableIsSet("OPENSCOPE_UPLOAD_MB")
+                                               ? qint64(qEnvironmentVariableIntValue("OPENSCOPE_UPLOAD_MB")) << 20
+                                               : kUploadBudget;
+        qint64 budget = uploadBudget;
+        while (budget > 0 && !m_pendingUploads.empty()) {
+            LoadedTile t = std::move(m_pendingUploads.front());
+            m_pendingUploads.pop_front();
+            m_pendingKeys.erase(t.key);
+            // Never replace an existing texture: it may already be referenced
+            // by commands recorded this frame (D3D11 and Vulkan replay them at
+            // the end of the frame, so destroying it here is a use-after-free).
+            if (m_tiles.count(t.key)) continue;
+            GpuTile g;
+            g.tex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, t.image.size(), 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
+            mustCreate(g.tex.get(), "tile texture");
+            u->uploadTexture(g.tex.get(), t.image);
+            u->generateMips(g.tex.get());
+            g.srb.reset(m_rhi->newShaderResourceBindings());
+            g.srb->setBindings({
+                QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+                QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, g.tex.get(), m_sampler.get()),
+            });
+            mustCreate(g.srb.get(), "tile bindings");
+            g.bytes = quint64(t.image.sizeInBytes()) * 4 / 3;
+            g.lastUsed = m_frame;
+            m_gpuBytes += g.bytes;
+            budget -= t.image.sizeInBytes();
+            m_tiles[t.key] = std::move(g);
+            ++m_tilesLoaded;
+        }
+
+        // Schedule: overview, target level, one level coarser.
+        const int target = chooseLevel();
+        m_shownTarget = target;
+        const int max = int(m_slide->levels().size()) - 1;
+        auto have = [&](const TileKey& k) { return m_tiles.count(k) || m_pendingKeys.count(k) || m_failed.count(k); };
+        std::vector<TileKey> wanted;
+        std::set<TileKey> seen;
+        auto want = [&](const TileKey& k) {
+            if (!have(k) && seen.insert(k).second) wanted.push_back(k);
+        };
+        for (const auto& k : m_overview) want(k);
+        for (const auto& k : visibleTiles(target)) want(k);
+        if (target < max)
+            for (const auto& k : visibleTiles(target + 1)) want(k);
+        m_loader->setWanted(wanted);
+        wantedEmpty = wanted.empty();
+        auto [q, f] = m_loader->backlog();
+        m_workPending = q + f + m_pendingUploads.size() > 0;
+
+        // Draw coarse to fine so finer tiles cover their fallback.
+        const double cw = width(), ch = height();
+        for (int level = max; level >= target && int(draws.size()) < kMaxDraws; --level) {
+            const LevelInfo& l = m_slide->levels()[level];
+            for (const auto& k : visibleTiles(level)) {
+                auto it = m_tiles.find(k);
+                if (it == m_tiles.end()) continue;
+                it->second.lastUsed = m_frame;
+                const double tw = l.tileW * l.downsample, th = l.tileH * l.downsample;
+                const int contentW = std::min(l.tileW, l.width - k.x * l.tileW);
+                const int contentH = std::min(l.tileH, l.height - k.y * l.tileH);
+                const double x0 = k.x * tw, y0 = k.y * th;
+                const double x1 = x0 + contentW * l.downsample, y1 = y0 + contentH * l.downsample;
+                auto clipX = [&](double x) { return float(((x - m_view.cx) * m_view.scale + cw / 2) / cw * 2 - 1); };
+                auto clipY = [&](double y) { return float(1 - ((y - m_view.cy) * m_view.scale + ch / 2) / ch * 2); };
+                draws.push_back({k, {clipX(x0), clipY(y0), clipX(x1), clipY(y1)}, {float(contentW) / l.tileW, float(contentH) / l.tileH}});
+                if (int(draws.size()) == kMaxDraws) break;
+            }
+        }
+
+        // Evict least recently used tiles (never the overview) over budget.
+        if (m_gpuBytes > kGpuBudget) {
+            const std::set<TileKey> pinned(m_overview.begin(), m_overview.end());
+            std::vector<std::pair<quint64, TileKey>> lru;
+            for (const auto& [k, t] : m_tiles)
+                if (!pinned.count(k) && t.lastUsed < m_frame) lru.push_back({t.lastUsed, k});
+            std::sort(lru.begin(), lru.end());
+            for (const auto& [_, k] : lru) {
+                if (m_gpuBytes <= kGpuBudget * 9 / 10) break;
+                m_gpuBytes -= m_tiles[k].bytes;
+                m_tiles.erase(k);
+            }
+        }
+    }
+
+    updateOverlay(u);
+
+    // Frame uniform and per-quad instance data (tiles, then the overlay).
+    const QMatrix4x4 corr = m_rhi->clipSpaceCorrMatrix();
+    u->updateDynamicBuffer(m_ubuf.get(), 0, 64, corr.constData());
+    std::vector<TileInstance> inst(draws.size() + 1);
+    for (size_t i = 0; i < draws.size(); ++i) {
+        std::copy(draws[i].rect, draws[i].rect + 4, inst[i].rect);
+        inst[i].uv[0] = draws[i].uv[0];
+        inst[i].uv[1] = draws[i].uv[1];
+    }
+    {
+        // Overlay quad over m_overlayRect.
+        const double cw = width(), ch = height();
+        const QRectF r = m_overlayRect;
+        inst.back() = {{float(r.left() / cw * 2 - 1), float(1 - r.top() / ch * 2), float(r.right() / cw * 2 - 1), float(1 - r.bottom() / ch * 2)}, {1, 1, 0, 0}};
+    }
+    u->updateDynamicBuffer(m_instBuf.get(), 0, quint32(inst.size() * sizeof(TileInstance)), inst.data());
+
+    cb->beginPass(m_sc->currentFrameRenderTarget(), QColor(28, 28, 28), {1.0f, 0}, u);
+    cb->setViewport({0, 0, float(px.width()), float(px.height())});
+    if (!draws.empty()) {
+        cb->setGraphicsPipeline(m_pipeline.get());
+        for (size_t i = 0; i < draws.size(); ++i) {
+            // Point the instance stream at this quad's entry; one instance.
+            const QRhiCommandBuffer::VertexInput vi(m_instBuf.get(), quint32(i * sizeof(TileInstance)));
+            cb->setVertexInput(0, 1, &vi);
+            cb->setShaderResources(m_tiles[draws[i].key].srb.get());
+            cb->draw(6);
+        }
+    }
+    if (m_overlaySrb) {
+        cb->setGraphicsPipeline(m_overlayPipeline.get());
+        const QRhiCommandBuffer::VertexInput vi(m_instBuf.get(), quint32(draws.size() * sizeof(TileInstance)));
+        cb->setVertexInput(0, 1, &vi);
+        cb->setShaderResources(m_overlaySrb.get());
+        cb->draw(6);
+    }
+    cb->endPass();
+
+    const bool settledNow = !m_workPending && wantedEmpty;
+    m_settledFrames = settledNow ? m_settledFrames + 1 : 0;
+}
+
+// ---- input ----------------------------------------------------------------
+
+void SlideView::mousePressEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton && m_slide) {
+        m_dragging = true;
+        m_lastPos = e->position();
+    }
+}
+
+void SlideView::mouseMoveEvent(QMouseEvent* e) {
+    if (m_dragging) {
+        const QPointF d = e->position() - m_lastPos;
+        m_lastPos = e->position();
+        setViewport({m_view.cx - d.x() / m_view.scale, m_view.cy - d.y() / m_view.scale, m_view.scale});
+    }
+    if (m_slide) emit cursorMoved(toSlide(e->position()));
+}
+
+void SlideView::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() == Qt::LeftButton) m_dragging = false;
+}
+
+void SlideView::wheelEvent(QWheelEvent* e) {
+    if (!m_slide) return;
+    // 120 units per notch; 1.2x per notch.
+    zoomAt(std::pow(1.2, e->angleDelta().y() / 120.0), e->position());
+}
+
+void SlideView::keyPressEvent(QKeyEvent* e) {
+    if (!m_slide) return;
+    const double step = 100.0 / m_view.scale;
+    const QPointF c(width() / 2.0, height() / 2.0);
+    switch (e->key()) {
+    case Qt::Key_Plus:
+    case Qt::Key_Equal: zoomAt(1.5, c); break;
+    case Qt::Key_Minus: zoomAt(1 / 1.5, c); break;
+    case Qt::Key_Home: fitToWindow(); break;
+    case Qt::Key_Left: centerOn(m_view.cx - step, m_view.cy); break;
+    case Qt::Key_Right: centerOn(m_view.cx + step, m_view.cy); break;
+    case Qt::Key_Up: centerOn(m_view.cx, m_view.cy - step); break;
+    case Qt::Key_Down: centerOn(m_view.cx, m_view.cy + step); break;
+    default: break;
+    }
+}

@@ -1,0 +1,80 @@
+// OpenScope (Qt prototype): a native whole-slide-image viewer.
+//
+// usage: openscope-qt [slide] [--view x,y,scale] [--icc]
+//                     [--bench tour|pan] [--out results.json]
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QTimer>
+
+#include <cstdio>
+#include <memory>
+
+#include "Bench.h"
+#include "CrashHandler.h"
+#include "MainWindow.h"
+#include "SlideView.h"
+
+int main(int argc, char** argv) {
+    installCrashHandler();
+    QApplication app(argc, argv);
+    QApplication::setApplicationName(QStringLiteral("OpenScope"));
+    QApplication::setOrganizationName(QStringLiteral("WSILabs"));
+
+    QCommandLineParser cli;
+    cli.setApplicationDescription(QStringLiteral("OpenScope whole-slide image viewer (Qt prototype)"));
+    cli.addHelpOption();
+    cli.addPositionalArgument(QStringLiteral("slide"), QStringLiteral("Slide to open"));
+    QCommandLineOption benchOpt(QStringLiteral("bench"), QStringLiteral("Run a benchmark: tour or pan"), QStringLiteral("kind"));
+    QCommandLineOption outOpt(QStringLiteral("out"), QStringLiteral("Write benchmark JSON to a file"), QStringLiteral("path"));
+    QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("Initial view: x,y as fractions of the slide, and scale"), QStringLiteral("x,y,scale"));
+    QCommandLineOption iccOpt(QStringLiteral("icc"), QStringLiteral("Start with ICC colour management on"));
+    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt});
+    cli.process(app);
+
+    const QStringList pos = cli.positionalArguments();
+    const QString slide = pos.isEmpty() ? QString() : pos.first();
+    const QString bench = cli.value(benchOpt);
+    if (!bench.isEmpty() && bench != QLatin1String("tour") && bench != QLatin1String("pan")) {
+        std::fprintf(stderr, "--bench tour|pan\n");
+        return 2;
+    }
+    if (!bench.isEmpty() && slide.isEmpty()) {
+        std::fprintf(stderr, "--bench needs a slide\n");
+        return 2;
+    }
+
+    MainWindow w;
+    if (cli.isSet(iccOpt)) w.setColorManagement(true);
+    std::unique_ptr<Bench> runner;
+    if (!bench.isEmpty()) {
+        // Same logical canvas as the web and Rust benchmarks.
+        w.setBenchLayout(QSize(1380, 790));
+        w.show();
+    } else {
+        w.showMaximized();
+    }
+
+    if (!slide.isEmpty()) {
+        QString err;
+        if (!w.openSlide(slide, bench.isEmpty() ? nullptr : &err)) {
+            if (!bench.isEmpty()) {
+                std::fprintf(stderr, "%s\n", qPrintable(err));
+                return 1;
+            }
+        } else if (cli.isSet(viewOpt)) {
+            const QStringList v = cli.value(viewOpt).split(QLatin1Char(','));
+            if (v.size() == 3) {
+                const QSizeF s = w.view()->slide()->size();
+                const Viewport vp{v[0].toDouble() * s.width(), v[1].toDouble() * s.height(), v[2].toDouble()};
+                // After the first layout pass, so fit-to-window doesn't override it.
+                QTimer::singleShot(0, &w, [&w, vp] { w.view()->setViewport(vp); });
+            }
+        }
+        if (!bench.isEmpty()) {
+            runner = std::make_unique<Bench>(w.view(), bench == QLatin1String("tour") ? Bench::Tour : Bench::Pan, cli.value(outOpt));
+            Bench* b = runner.get();
+            w.view()->onFrame = [b] { b->step(); };
+        }
+    }
+    return app.exec();
+}

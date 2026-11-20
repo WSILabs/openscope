@@ -1,0 +1,54 @@
+// Slide: an open whole-slide image, read through libopentile (opentile-go).
+#pragma once
+
+#include <QByteArray>
+#include <QImage>
+#include <QString>
+#include <QVector>
+
+#include <cstdint>
+#include <memory>
+
+struct LevelInfo {
+    int width = 0, height = 0;    // level size in pixels
+    int tileW = 0, tileH = 0;     // tile size
+    int gridW = 0, gridH = 0;     // tiles per axis
+    double downsample = 1.0;      // level-0 width / this level's width
+};
+
+class Slide {
+public:
+    // Opens `path`; returns nullptr and sets `error` on failure.
+    static std::unique_ptr<Slide> open(const QString& path, QString* error);
+    ~Slide();
+    Slide(const Slide&) = delete;
+    Slide& operator=(const Slide&) = delete;
+
+    const QString& path() const { return m_path; }
+    const QVector<LevelInfo>& levels() const { return m_levels; }
+    QSizeF size() const { return QSizeF(m_levels[0].width, m_levels[0].height); }
+    double magnification() const { return m_magnification; }
+    double mppX() const { return m_mppX; }
+    double mppY() const { return m_mppY; }
+    const QByteArray& iccProfile() const { return m_icc; }
+
+    // Decodes tile (x, y) of `level` to RGBA8 at the level's full tile size.
+    // Thread-safe. Returns a null image and sets `error` on failure.
+    QImage decodeTile(int level, int x, int y, QString* error = nullptr) const;
+
+    // ICC colour management (slide profile -> sRGB, lcms2) for subsequent
+    // decodes. Returns true if it is now active.
+    bool setColorManagement(bool enable);
+    bool colorManaged() const { return m_colorManaged; }
+
+private:
+    Slide() = default;
+    int64_t m_handle = 0;
+    QString m_path;
+    QVector<LevelInfo> m_levels;
+    double m_magnification = 0, m_mppX = 0, m_mppY = 0;
+    QByteArray m_icc;
+    bool m_colorManaged = false;
+};
+
+QString lastOpentileError();
