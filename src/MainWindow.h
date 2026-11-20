@@ -58,6 +58,7 @@ private:
     AnnotationTool* m_tool;
     QDockWidget* m_layerDock;
     QListWidget* m_layerList;
+    QAction* m_delAct = nullptr;
     QList<QAction*> m_annActs;  // enabled only with a slide open
     QLabel *m_fileLabel, *m_zoomLabel, *m_levelLabel, *m_posLabel, *m_loadLabel, *m_iccLabel;
     QPointF m_cursor;

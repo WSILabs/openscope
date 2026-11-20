@@ -23,7 +23,8 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   Annotations are painted with QPainter into slide-anchored 256-px tiles at
   quarter-octave zoom steps on worker threads (`SlideLayerPainter`), so the
   frame rate doesn't depend on how many there are.
-- Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
+- Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
+  at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
   toggles it, as in wsi-viewer), slide info, ICC colour management (lcms2 inside libopentile),
   built-in benchmarks, a crash handler that writes a symbolized stack.
 
@@ -63,7 +64,8 @@ openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
 
 Drag (or middle-drag) to pan, wheel to zoom, Home to fit, N to toggle the
 navigator (click or drag on it to move). Annotation tools
-are on the toolbar (keys 1–8); Esc cancels, Delete removes the selection.
+are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8); Esc cancels,
+Delete removes the selection.
 
 ## Tests
 

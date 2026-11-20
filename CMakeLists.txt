@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # QRhi (Qt's GPU abstraction) is semi-public: its headers come with GuiPrivate,
 # and its API may change between Qt minor versions.
-find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets ShaderTools)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Svg ShaderTools)
 qt_standard_project_setup()
 
 # libopentile: opentile-go + codecs + lcms2 as a self-contained DLL with a C
@@ -25,8 +25,9 @@ qt_add_library(openscope_core STATIC
     src/AnnotationTools.cpp src/AnnotationTools.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
+    src/Icons.cpp src/Icons.h
     src/MainWindow.cpp src/MainWindow.h
-       src/Slide.cpp src/Slide.h
+    src/Slide.cpp src/Slide.h
     src/SlideLayerPainter.cpp src/SlideLayerPainter.h
     src/SlideView.cpp src/SlideView.h
     src/TileLoader.cpp src/TileLoader.h
@@ -36,7 +37,14 @@ qt_add_shaders(openscope_core "shaders"
     PREFIX "/shaders"
     FILES shaders/tile.vert shaders/tile.frag
 )
-target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate opentile)
+# Toolbar icons: Font Awesome Free 7.3.1 SVGs (CC BY 4.0), as in wsi-viewer.
+file(GLOB ICON_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" resources/icons/*.svg)
+qt_add_resources(openscope_core "icons"
+    PREFIX "/icons"
+    BASE "resources/icons"
+    FILES ${ICON_FILES}
+)
+target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg opentile)
 if(MSVC)
     target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
     target_link_libraries(openscope_core PUBLIC dbghelp)

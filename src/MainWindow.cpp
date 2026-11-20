@@ -30,6 +30,7 @@
 #include <cmath>
 
 #include "AnnotationTools.h"
+#include "Icons.h"
 #include "Annotations.h"
 #include "Slide.h"
 #include "SlideView.h"
@@ -57,6 +58,18 @@ static void paintScaleBar(QPainter& g, const SlideView& v) {
     g.drawText(QRectF(box.left() + 8, box.top() + 2, 200, 18), Qt::AlignLeft | Qt::AlignVCenter, label);
 }
 
+namespace {
+// "Zoom In (+)": the action's text without mnemonics, plus its first shortcut
+// (or `keys` when the shortcut is handled by the canvas itself).
+void setTip(QAction* a, const QString& keys = {}) {
+    QString t = a->text();
+    t.remove(QLatin1Char('&'));
+    if (t.endsWith(QStringLiteral("…"))) t.chop(1);
+    const QString k = !keys.isEmpty() ? keys : a->shortcut().toString(QKeySequence::NativeText);
+    a->setToolTip(k.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, k));
+}
+}  // namespace
+
 MainWindow::MainWindow() {
     setWindowTitle(tr("OpenScope (Qt prototype)"));
     setAcceptDrops(true);
@@ -72,7 +85,7 @@ MainWindow::MainWindow() {
 
     // File
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    QAction* openAct = file->addAction(tr("&Open…"), this, &MainWindow::openDialog);
+    QAction* openAct = file->addAction(faIcon(QStringLiteral("folder-open")), tr("&Open…"), this, &MainWindow::openDialog);
     openAct->setShortcut(QKeySequence::Open);
     m_closeAct = file->addAction(tr("&Close"), this, &MainWindow::closeSlide);
     m_closeAct->setShortcut(QKeySequence::Close);
@@ -82,10 +95,23 @@ MainWindow::MainWindow() {
 
     // View
     QMenu* view = menuBar()->addMenu(tr("&View"));
-    QAction* fitAct = view->addAction(tr("&Fit to Window"), m_view, &SlideView::fitToWindow);
+    auto zoomBy = [this](double f) {
+        if (m_view->slide()) m_view->zoomAt(f, QPointF(m_view->width() / 2.0, m_view->height() / 2.0));
+    };
+    QAction* zoomInAct = view->addAction(faIcon(QStringLiteral("magnifying-glass-plus")), tr("Zoom &In"), this, [zoomBy] { zoomBy(1.5); });
+    QAction* zoomOutAct = view->addAction(faIcon(QStringLiteral("magnifying-glass-minus")), tr("Zoom &Out"), this, [zoomBy] { zoomBy(1 / 1.5); });
+    // + and - are handled by the canvas (it also takes = and the keypad).
+    setTip(zoomInAct, QStringLiteral("+"));
+    setTip(zoomOutAct, QStringLiteral("-"));
+    QAction* fitAct = view->addAction(faIcon(QStringLiteral("arrows-rotate")), tr("&Fit to Window"), m_view, &SlideView::fitToWindow);
     fitAct->setShortcut(Qt::Key_Home);
+    QAction* centerAct = view->addAction(faIcon(QStringLiteral("crosshairs")), tr("&Center Slide"), this, [this] {
+        if (Slide* s = m_view->slide()) m_view->centerOn(s->size().width() / 2, s->size().height() / 2);
+    });
+    m_annActs << zoomInAct << zoomOutAct << fitAct << centerAct;
+    view->addSeparator();
     // Navigator overlay (top-right of the canvas); N toggles, as in wsi-viewer.
-    m_navAct = view->addAction(tr("&Navigator"));
+    m_navAct = view->addAction(faIcon(QStringLiteral("map")), tr("&Navigator"));
     m_navAct->setCheckable(true);
     m_navAct->setShortcut(Qt::Key_N);
     m_navAct->setChecked(QSettings().value("view/navigator", true).toBool());
@@ -97,9 +123,20 @@ MainWindow::MainWindow() {
     m_infoAct = view->addAction(tr("Slide &Info…"), this, &MainWindow::showInfo);
     m_infoAct->setShortcut(Qt::CTRL | Qt::Key_I);
     view->addSeparator();
-    m_colorAct = view->addAction(tr("&Color Management (ICC)"));
+    m_colorAct = view->addAction(faIcon(QStringLiteral("palette")), tr("&Color Management (ICC)"));
     m_colorAct->setCheckable(true);
     connect(m_colorAct, &QAction::toggled, this, &MainWindow::setColorManagement);
+
+    // Main toolbar: the same buttons as wsi-viewer's, icons only.
+    QToolBar* mainBar = addToolBar(tr("Main toolbar"));
+    mainBar->setObjectName("mainToolbar");
+    mainBar->setIconSize(QSize(18, 18));
+    for (QAction* a : {openAct, fitAct, centerAct, m_navAct, m_colorAct}) setTip(a);
+    mainBar->addAction(openAct);
+    mainBar->addSeparator();
+    mainBar->addActions({zoomInAct, zoomOutAct, fitAct, centerAct});
+    mainBar->addSeparator();
+    mainBar->addActions({m_navAct, m_colorAct});
 
     buildAnnotationUi();
 
@@ -109,9 +146,10 @@ MainWindow::MainWindow() {
         QMessageBox::about(this, tr("About OpenScope"),
                            tr("<b>OpenScope</b> (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
                               "Drag to pan, wheel to zoom, Home to fit. Open slides with Ctrl+O or drag and drop.<br>"
-                              "Annotations: pick a tool (keys 1–8); the middle button always pans. Polygon: click vertices, "
+                              "Annotations: pick a tool on the left toolbar (V P L A G R C F, as in wsi-viewer, or 1–8); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
-                              "Select, then Delete removes. Esc cancels."));
+                              "Select, then Delete removes. Esc cancels.<br><br>"
+                              "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0."));
     });
 
     // Status bar
@@ -142,6 +180,7 @@ MainWindow::~MainWindow() {
 void MainWindow::setBenchLayout(QSize canvas) {
     menuBar()->hide();
     statusBar()->hide();
+    for (QToolBar* t : findChildren<QToolBar*>()) t->hide();
     m_view->setNavigatorVisible(false);  // benchmarks match the other viewers' layout
     m_canvas->setFixedSize(canvas);
     adjustSize();
@@ -242,6 +281,7 @@ void MainWindow::updateStatus() {
     m_closeAct->setEnabled(s);
     m_infoAct->setEnabled(s);
     for (QAction* a : m_annActs) a->setEnabled(s);
+    if (m_delAct) m_delAct->setEnabled(s && m_ann->selected());
     if (!s) {
         m_fileLabel->setText(tr("No slide open — File > Open (Ctrl+O) or drag a slide here"));
         for (QLabel* l : {m_zoomLabel, m_levelLabel, m_posLabel, m_loadLabel, m_iccLabel}) l->clear();
@@ -317,32 +357,43 @@ void MainWindow::buildAnnotationUi() {
     undoAct->setShortcut(QKeySequence::Undo);
     QAction* redoAct = undo->createRedoAction(this, tr("&Redo"));
     redoAct->setShortcut(QKeySequence::Redo);
+    undoAct->setIcon(faIcon(QStringLiteral("rotate-left")));
+    redoAct->setIcon(faIcon(QStringLiteral("rotate-right")));
     edit->addAction(undoAct);
     edit->addAction(redoAct);
     edit->addSeparator();
-    QAction* delAct = edit->addAction(tr("&Delete Annotation"), this, [this] {
+    QAction* delAct = m_delAct = edit->addAction(faIcon(QStringLiteral("trash")), tr("&Delete Annotation"), this, [this] {
         if (m_ann->selected()) m_ann->remove({m_ann->selected()}, tr("Delete annotation"));
     });
     delAct->setShortcut(QKeySequence::Delete);
     delAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);  // the view handles its own Delete
-    m_annActs << delAct;
+    delAct->setEnabled(false);
+    // Selection changes repaint, so `changed` covers them.
+    connect(m_ann, &AnnotationModel::changed, delAct, [this] { m_delAct->setEnabled(m_view->slide() && m_ann->selected()); });
 
     // Annotations menu + toolbar
     QMenu* menu = menuBar()->addMenu(tr("&Annotations"));
-    QToolBar* bar = addToolBar(tr("Annotation tools"));
+    QToolBar* bar = new QToolBar(tr("Annotation tools"), this);
     bar->setObjectName("annotationTools");
+    bar->setIconSize(QSize(18, 18));
+    addToolBar(Qt::LeftToolBarArea, bar);
     auto* group = new QActionGroup(this);
-    const struct { AnnotationTool::Mode mode; const char* label; } tools[] = {
-        {AnnotationTool::Select, QT_TR_NOOP("Select")},     {AnnotationTool::Point, QT_TR_NOOP("Point")},
-        {AnnotationTool::Line, QT_TR_NOOP("Line")},         {AnnotationTool::Arrow, QT_TR_NOOP("Arrow")},
-        {AnnotationTool::Polygon, QT_TR_NOOP("Polygon")},   {AnnotationTool::Rectangle, QT_TR_NOOP("Rectangle")},
-        {AnnotationTool::Circle, QT_TR_NOOP("Circle")},     {AnnotationTool::Freehand, QT_TR_NOOP("Freehand")},
+    const struct { AnnotationTool::Mode mode; const char* label; const char* icon; Qt::Key key; } tools[] = {
+        {AnnotationTool::Select, QT_TR_NOOP("Select / Pan"), "hand-pointer", Qt::Key_V},
+        {AnnotationTool::Point, QT_TR_NOOP("Point"), "location-dot", Qt::Key_P},
+        {AnnotationTool::Line, QT_TR_NOOP("Line"), "minus", Qt::Key_L},
+        {AnnotationTool::Arrow, QT_TR_NOOP("Arrow"), "arrow-right", Qt::Key_A},
+        {AnnotationTool::Polygon, QT_TR_NOOP("Polygon"), "draw-polygon", Qt::Key_G},
+        {AnnotationTool::Rectangle, QT_TR_NOOP("Rectangle"), "square", Qt::Key_R},
+        {AnnotationTool::Circle, QT_TR_NOOP("Circle"), "circle", Qt::Key_C},
+        {AnnotationTool::Freehand, QT_TR_NOOP("Freehand"), "pen", Qt::Key_F},
     };
     int n = 0;
     for (const auto& t : tools) {
-        QAction* a = group->addAction(tr(t.label));
+        QAction* a = group->addAction(faIcon(QLatin1String(t.icon)), tr(t.label));
         a->setCheckable(true);
-        a->setShortcut(QKeySequence(Qt::Key_1 + n++));
+        a->setShortcuts({QKeySequence(t.key), QKeySequence(Qt::Key_1 + n++)});
+        setTip(a);
         a->setChecked(t.mode == AnnotationTool::Select);
         const AnnotationTool::Mode mode = t.mode;
         connect(a, &QAction::triggered, this, [this, mode] { m_tool->setMode(mode); });
@@ -350,6 +401,9 @@ void MainWindow::buildAnnotationUi() {
         menu->addAction(a);
         m_annActs << a;
     }
+    bar->addSeparator();
+    for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
+    bar->addActions({undoAct, redoAct, delAct});
     menu->addSeparator();
     m_annActs << menu->addAction(tr("&Import…"), this, &MainWindow::importAnnotations);
     m_annActs << menu->addAction(tr("&Export GeoJSON (QuPath)…"), this, [this] { exportAnnotations(false); });
