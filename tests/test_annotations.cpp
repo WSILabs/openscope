@@ -78,10 +78,14 @@ private slots:
     void multiSelect();
     void pointRepaintArea();
     void invertSelection();
+    void classes();
+    void classListPerSlide();
+    void layerEdits();
+    void currentClassOnNewShapes();
     void locking();
     void autosaveRoundTrip();
     void vertexEdits();
-    void cancelledEditLeavesNoUndo();
+    void canceledEditLeavesNoUndo();
 
     void tools_data();
     void tools();
@@ -168,7 +172,7 @@ void TestAnnotations::wsiViewerRoundTrip() {
                       {"id", "point_1700000000001"},
                       {"geometry", QJsonObject{{"type", "Point"}, {"coordinates", QJsonArray{10, 20}}}},
                       {"properties", QJsonObject{{"name", "Point"}}}};
-    QJsonObject layerA{{"id", "layer_a"}, {"name", "Tumour"}, {"color", "#00ff00"}, {"fillOpacity", 0.5}, {"strokeWidth", 3},
+    QJsonObject layerA{{"id", "layer_a"}, {"name", "Tumor"}, {"color", "#00ff00"}, {"fillOpacity", 0.5}, {"strokeWidth", 3},
                        {"visible", true}, {"opacity", 0.8}, {"type", "canvas"},
                        {"features", QJsonObject{{"type", "FeatureCollection"}, {"features", QJsonArray{arrow, point}}}}};
     QJsonObject layerB{{"id", "layer_b"}, {"name", "Hidden"}, {"color", "#0000ff"}, {"fillOpacity", 0.3}, {"strokeWidth", 2},
@@ -181,7 +185,7 @@ void TestAnnotations::wsiViewerRoundTrip() {
     QVERIFY2(m.importFile(in, &err), qPrintable(err));
     QCOMPARE(m.layers().size(), size_t(2));
     const Layer& a = m.layers()[0];
-    QCOMPARE(a.name, QString("Tumour"));
+    QCOMPARE(a.name, QString("Tumor"));
     QCOMPARE(a.color, QColor("#00ff00"));
     QCOMPARE(a.fillOpacity, 0.5);
     QCOMPARE(a.strokeWidth, 3.0);
@@ -460,7 +464,7 @@ void TestAnnotations::operationsShape() {
     QCOMPARE(m.feature(bits)->parts.size(), size_t(1));
     QCOMPARE(fArea(m, bits), 10000.0);
 
-    // Expand and contract; mitred corners make the areas exact.
+    // Expand and contract; mitered corners make the areas exact.
     ops::Params grow;
     grow.distance = 10;
     grow.join = geom::Join::Miter;
@@ -692,6 +696,162 @@ void TestAnnotations::invertSelection() {
     QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b, c}));
 }
 
+static std::vector<PathClass> testClasses() {
+    return {{"Tumor", QColor(200, 0, 0)}, {"Stroma", QColor(150, 200, 150)}, {"Necrosis", QColor(50, 50, 50)}};
+}
+
+void TestAnnotations::classes() {
+    AnnotationModel m;
+    m.setClasses(testClasses());
+    const FeatureId a = m.add(makeSquare(0, 0, 10), "a");
+    const FeatureId b = m.add(makeSquare(20, 0, 10), "b");
+    QCOMPARE(m.colorOf(*m.feature(a)), m.layer(m.feature(a)->layer)->color);  // unclassified: the layer's
+
+    // Setting a class: one undo step; the color comes from the list.
+    m.setClassOf({a, b}, "Tumor", "set");
+    QCOMPARE(m.feature(a)->className(), QString("Tumor"));
+    QCOMPARE(m.colorOf(*m.feature(a)), QColor(200, 0, 0));
+    m.undoStack()->undo();
+    QVERIFY(m.feature(a)->className().isEmpty());
+    m.undoStack()->redo();
+    // An own color wins.
+    Feature own = *m.feature(b);
+    own.properties["color"] = QJsonArray{1, 2, 3};
+    m.modify(b, own, "own");
+    QCOMPARE(m.colorOf(*m.feature(b)), QColor(1, 2, 3));
+
+    // Recoloring a class changes its shapes, stored color included (exports match).
+    m.setClassColor("Tumor", QColor(0, 0, 255));
+    QCOMPARE(m.colorOf(*m.feature(a)), QColor(0, 0, 255));
+    QCOMPARE(m.feature(a)->properties["classification"].toObject()["color"].toArray()[2].toInt(), 255);
+
+    // Shapes that bring a new class add it, with their color.
+    Feature c = makeSquare(40, 0, 10);
+    c.properties["classification"] = QJsonObject{{"name", "Mitosis"}, {"color", QJsonArray{0, 200, 0}}};
+    m.add(c, "c");
+    QVERIFY(m.pathClass("Mitosis"));
+    QCOMPARE(m.pathClass("Mitosis")->color, QColor(0, 200, 0));
+    m.ensureClass("Gland");
+    QVERIFY(m.pathClass("Gland") && m.pathClass("Gland")->color.isValid());
+
+    // Hidden classes aren't drawn, picked or selected by Select All.
+    m.setClassVisible("Tumor", false);
+    QVERIFY(m.visibleIn(QRectF(-5, -5, 100, 100)).size() == 1);
+    QCOMPARE(m.hitTest(QPointF(5, 5), 1), FeatureId(0));
+    m.selectAll();
+    QCOMPARE(m.selection().size(), size_t(1));
+    m.setClassVisible("Tumor", true);
+    m.setClassVisible("", false);  // unclassified
+    QCOMPARE(m.visibleIn(QRectF(-5, -5, 100, 100)).size(), size_t(3));
+    m.setClassVisible("", true);
+
+    // Rename carries the shapes along (undoably); remove unclassifies them.
+    m.renameClass("Tumor", "Carcinoma");
+    QVERIFY(!m.pathClass("Tumor"));
+    QCOMPARE(m.feature(a)->className(), QString("Carcinoma"));
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(a)->className(), QString("Tumor"));
+    QVERIFY(m.pathClass("Tumor"));  // back, found on the shapes
+    m.removeClass("Tumor");
+    QVERIFY(!m.pathClass("Tumor"));
+    QVERIFY(m.feature(a)->className().isEmpty());
+
+    // The current class goes to new shapes.
+    m.setCurrentClass("Stroma");
+    Feature d = makeSquare(60, 0, 10);
+    m.applyCurrentClass(d);
+    QCOMPARE(d.className(), QString("Stroma"));
+}
+
+// Each slide's class list (order, colors, hidden ones) is saved with its
+// annotations; a new slide starts with none; remembered colors carry over.
+void TestAnnotations::classListPerSlide() {
+    AnnotationModel m;
+    QVERIFY(m.classes().empty());
+    m.setClasses(testClasses());
+    m.ensureClass("Gland", QColor(1, 2, 3));  // unused, still kept
+    m.moveClass(3, 0);
+    m.setClassVisible("Stroma", false);
+    const FeatureId a = m.add(makeSquare(0, 0, 10), "a");
+    m.setClassOf({a}, "Tumor", "set");
+
+    QTemporaryDir dir;
+    const QString path = writeFile(dir, "slide.json", QJsonDocument(m.layersJson()));
+    AnnotationModel r;
+    QString err;
+    QVERIFY2(r.importFile(path, &err), qPrintable(err));
+    QCOMPARE(r.classes().size(), size_t(4));
+    QCOMPARE(r.classes()[0].name, QString("Gland"));
+    QCOMPARE(r.classes()[0].color, QColor(1, 2, 3));
+    QVERIFY(!r.classVisible("Stroma"));
+    QCOMPARE(r.feature(r.layers()[0].features[0])->className(), QString("Tumor"));
+
+    // A new slide: nothing.
+    r.clear();
+    QVERIFY(r.classes().empty());
+    QVERIFY(r.classVisible("Stroma"));
+    // A name seen before keeps its color.
+    r.setRememberedColors({{"Gland", QColor(1, 2, 3)}});
+    r.ensureClass("Gland");
+    QCOMPARE(r.pathClass("Gland")->color, QColor(1, 2, 3));
+    Feature b = makeSquare(0, 0, 10);
+    b.properties["classification"] = QJsonObject{{"name", "Gland"}};  // no color of its own
+    r.clear();
+    r.setRememberedColors({{"Gland", QColor(1, 2, 3)}});
+    r.add(b, "b");
+    QCOMPARE(r.pathClass("Gland")->color, QColor(1, 2, 3));
+}
+
+void TestAnnotations::layerEdits() {
+    AnnotationModel m;
+    Layer la, lb;
+    la.name = "A";
+    lb.name = "B";
+    const LayerId A = m.addLayer(la), B = m.addLayer(lb);
+    m.setActiveLayer(A);
+    const FeatureId a1 = m.add(makeSquare(0, 0, 10), "a1");
+    const FeatureId a2 = m.add(makeSquare(5, 0, 10), "a2");
+    m.setActiveLayer(B);
+    const FeatureId b1 = m.add(makeSquare(2, 0, 10), "b1");
+    m.setLayerLocked(A, true);
+
+    // Order: B on top, so its shape is drawn last; swap them.
+    QCOMPARE(m.visibleIn(QRectF(0, 0, 20, 20)).back(), b1);
+    m.setLayerOrder({B, A});
+    QCOMPARE(m.layers().back().uid, A);
+    QCOMPARE(m.visibleIn(QRectF(0, 0, 20, 20)).front(), b1);
+
+    m.setLayerName(A, "Tumor");
+    m.setLayerColor(A, QColor(1, 2, 3));
+    m.setLayerOpacity(A, 0.5);
+    QCOMPARE(m.layer(A)->name, QString("Tumor"));
+    QCOMPARE(m.layer(A)->color, QColor(1, 2, 3));
+    QCOMPARE(m.layer(A)->opacity, 0.5);
+
+    // Delete a layer with its shapes; undo brings both back as they were.
+    const int n0 = m.undoStack()->index();
+    m.removeLayer(A, "delete");
+    QCOMPARE(m.layers().size(), size_t(1));
+    QVERIFY(!m.feature(a1) && !m.feature(a2));
+    QCOMPARE(m.undoStack()->index(), n0 + 1);
+    m.undoStack()->undo();
+    QCOMPARE(m.layers().size(), size_t(2));
+    QCOMPARE(m.layers().back().uid, A);
+    QCOMPARE(m.layer(A)->features, (std::vector<FeatureId>{a1, a2}));
+    QVERIFY(m.layer(A)->locked);
+    QCOMPARE(m.layer(A)->name, QString("Tumor"));
+    m.undoStack()->redo();
+    QVERIFY(!m.feature(a1));
+    m.undoStack()->undo();
+
+    // Move shapes to another layer, undoably.
+    m.moveToLayer({b1}, A, "move");
+    QCOMPARE(m.feature(b1)->layer, A);
+    QCOMPARE(m.layer(A)->features.back(), b1);
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(b1)->layer, B);
+}
+
 void TestAnnotations::locking() {
     AnnotationModel m;
     const FeatureId a = m.add(makeSquare(0, 0, 10), "a");
@@ -736,7 +896,7 @@ void TestAnnotations::autosaveRoundTrip() {
 
     AnnotationModel m;
     Layer l;
-    l.name = "Tumour";
+    l.name = "Tumor";
     l.color = QColor(0, 0x80, 0);
     l.locked = true;
     const LayerId uid = m.addLayer(l);
@@ -752,7 +912,7 @@ void TestAnnotations::autosaveRoundTrip() {
     AnnotationModel r;
     QVERIFY2(autosave::restore(r, key, &err), qPrintable(err));
     QCOMPARE(r.featureCount(), size_t(2));
-    QCOMPARE(r.layers()[0].name, QString("Tumour"));
+    QCOMPARE(r.layers()[0].name, QString("Tumor"));
     QCOMPARE(r.layers()[0].color, QColor(0, 0x80, 0));
     QVERIFY(r.layers()[0].locked);
     QCOMPARE(geom::holeCount(geom::fromFeature(*r.feature(r.layers()[0].features[0]))), 1);
@@ -796,7 +956,7 @@ void TestAnnotations::vertexEdits() {
     QCOMPARE(line.parts[0][0][1], QPointF(11, 2));
 }
 
-void TestAnnotations::cancelledEditLeavesNoUndo() {
+void TestAnnotations::canceledEditLeavesNoUndo() {
     AnnotationModel m;
     const FeatureId id = m.add(makeSquare(0, 0, 10), "a");
     const Feature orig = *m.feature(id);
@@ -827,7 +987,7 @@ std::unique_ptr<SlideView> TestAnnotations::makeView() {
     auto v = std::make_unique<SlideView>();
     v->resize(800, 600);
     v->setSlide(std::move(slide));
-    // 1 logical px = 2 level-0 px, window centre at (10000, 10000).
+    // 1 logical px = 2 level-0 px, window center at (10000, 10000).
     v->setViewport({10000, 10000, 0.5});
     return v;
 }
@@ -1368,6 +1528,24 @@ void TestAnnotations::penRedraw() {
     QVERIFY(areaOf(m, a) > 30000);
 }
 
+void TestAnnotations::currentClassOnNewShapes() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    m.setClasses(testClasses());
+    m.setCurrentClass("Necrosis");
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::Rectangle);
+    drag(view.get(), {400, 300}, {450, 350});
+    QCOMPARE(m.feature(m.selected())->className(), QString("Necrosis"));
+    tool.setMode(AnnotationTool::Brush);
+    tool.setBrushSize(20);
+    m.setSelected(0);
+    drag(view.get(), {600, 300}, {620, 300});
+    QCOMPARE(m.feature(m.selected())->className(), QString("Necrosis"));
+}
+
 void TestAnnotations::moveAndNudge() {
     auto view = makeView();
     if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
@@ -1459,7 +1637,7 @@ void TestAnnotations::transformBox() {
     // Scale from the bottom-right corner (top-left stays).
     drag(view.get(), {500, 400}, {550, 450});
     QCOMPARE(m.feature(a)->bounds, QRectF(10000, 10000, 300, 300));
-    // Rotate by a quarter turn about the centre: the square's bounds stay.
+    // Rotate by a quarter turn about the center: the square's bounds stay.
     const QPointF c = m.feature(a)->bounds.center();
     const QPointF top((c.x() - 10000) / 2 + 400, (10000 - 10000) / 2 + 300 - 28);
     drag(view.get(), top.toPoint(), QPoint(int(top.x() + ((c.y() - 10000) / 2 + 300 - top.y()) + 0.5), int((c.y() - 10000) / 2 + 300)));

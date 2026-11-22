@@ -8,7 +8,7 @@
 //  - drag inside the selection to move it; arrow keys nudge it 1 screen px
 //    (Shift: 10).
 //  - Transform (Ctrl+T): a box with scale handles (Shift keeps proportions,
-//    Alt scales about the centre) and a rotate handle (Shift snaps to 15°).
+//    Alt scales about the center) and a rotate handle (Shift snaps to 15°).
 //    Enter or clicking outside keeps the result, Esc puts it back.
 //  - copy, cut, paste and duplicate as GeoJSON on the system clipboard.
 //  - a vertex selection (the box and lasso tools in vertex mode, or

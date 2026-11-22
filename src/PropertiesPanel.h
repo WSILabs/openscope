@@ -1,5 +1,5 @@
 // Properties of the selected annotations (a dock): name, class, layer,
-// colour and lock, which can be edited (undoably), and measurements in µm
+// color and lock, which can be edited (undoably), and measurements in µm
 // when the slide's resolution is known. With several selected, edits apply
 // to all of them and the measurements are totals.
 #pragma once

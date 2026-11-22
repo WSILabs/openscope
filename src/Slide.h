@@ -36,7 +36,7 @@ public:
     // Thread-safe. Returns a null image and sets `error` on failure.
     QImage decodeTile(int level, int x, int y, QString* error = nullptr) const;
 
-    // ICC colour management (slide profile -> sRGB, lcms2) for subsequent
+    // ICC color management (slide profile -> sRGB, lcms2) for subsequent
     // decodes. Returns true if it is now active.
     bool setColorManagement(bool enable);
     bool colorManaged() const { return m_colorManaged; }

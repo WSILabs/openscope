@@ -20,10 +20,6 @@
 
 namespace {
 
-// For classes that don't have a colour yet (QuPath's defaults, roughly).
-const QColor kClassPalette[] = {QColor(200, 0, 0), QColor(150, 200, 150), QColor(160, 90, 160), QColor(0, 0, 180),
-                                QColor(255, 200, 0), QColor(0, 160, 160), QColor(200, 100, 0), QColor(120, 120, 120)};
-
 QJsonArray rgb(const QColor& c) { return QJsonArray{c.red(), c.green(), c.blue()}; }
 
 QIcon swatch(const QColor& c) {
@@ -71,9 +67,9 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     m_class->setToolTip(tr("Classification (as in QuPath). Type a new name to create a class."));
     m_layer = new QComboBox;
     m_color = new QPushButton;
-    m_color->setToolTip(tr("This annotation's own colour (otherwise its class's, else its layer's)"));
+    m_color->setToolTip(tr("This annotation's own color (otherwise its class's, else its layer's)"));
     m_colorReset = new QPushButton(tr("Default"));
-    m_colorReset->setToolTip(tr("Use the class or layer colour"));
+    m_colorReset->setToolTip(tr("Use the class or layer color"));
     auto* colorRow = new QHBoxLayout;
     colorRow->setContentsMargins(0, 0, 0, 0);
     colorRow->addWidget(m_color, 1);
@@ -85,7 +81,7 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     form->addRow(tr("Name:"), m_name);
     form->addRow(tr("Class:"), m_class);
     form->addRow(tr("Layer:"), m_layer);
-    form->addRow(tr("Colour:"), colorRow);
+    form->addRow(tr("Color:"), colorRow);
     form->addRow(QString(), m_locked);
 
     m_measure = new QFormLayout;
@@ -136,15 +132,13 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     });
     connect(m_color, &QPushButton::clicked, this, [this] {
         const Feature* f = m_model->feature(m_model->selected());
-        QColor init = f ? f->ownColor() : QColor();
-        if (!init.isValid() && f)
-            if (const Layer* l = m_model->layer(f->layer)) init = l->color;
-        const QColor c = QColorDialog::getColor(init, this, tr("Annotation Colour"));
+        const QColor init = f ? m_model->colorOf(*f) : QColor();
+        const QColor c = QColorDialog::getColor(init, this, tr("Annotation Color"));
         if (!c.isValid()) return;
-        editSelected(tr("Set colour"), [&](Feature& g) { g.properties[QStringLiteral("color")] = rgb(c); });
+        editSelected(tr("Set color"), [&](Feature& g) { g.properties[QStringLiteral("color")] = rgb(c); });
     });
     connect(m_colorReset, &QPushButton::clicked, this, [this] {
-        editSelected(tr("Reset colour"), [](Feature& f) { f.properties.remove(QStringLiteral("color")); });
+        editSelected(tr("Reset color"), [](Feature& f) { f.properties.remove(QStringLiteral("color")); });
     });
     connect(m_locked, &QCheckBox::clicked, this, [this](bool on) {
         // Applies to locked features too (that's how they get unlocked).
@@ -160,6 +154,7 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
 
     connect(m_model, &AnnotationModel::selectionChanged, this, &PropertiesPanel::refresh);
     connect(m_model, &AnnotationModel::layersChanged, this, &PropertiesPanel::refresh);
+    connect(m_model, &AnnotationModel::classesChanged, this, &PropertiesPanel::refresh);
     refresh();
 }
 
@@ -174,27 +169,8 @@ void PropertiesPanel::editSelected(const QString& text, const std::function<void
 }
 
 void PropertiesPanel::setClass(const QString& name) {
-    // Reuse the class's colour if any annotation already has it.
-    QColor color;
-    QSet<QString> used;
-    if (!name.isEmpty()) {
-        for (const Layer& l : m_model->layers())
-            for (FeatureId id : l.features) {
-                const Feature* f = m_model->feature(id);
-                const QString cn = f->className();
-                if (cn.isEmpty()) continue;
-                used.insert(cn);
-                if (cn == name && !color.isValid()) {
-                    const QJsonArray a = f->properties.value(QStringLiteral("classification")).toObject().value(QStringLiteral("color")).toArray();
-                    if (a.size() >= 3) color = QColor(a[0].toInt(), a[1].toInt(), a[2].toInt());
-                }
-            }
-        if (!color.isValid()) color = kClassPalette[used.size() % std::size(kClassPalette)];
-    }
-    editSelected(name.isEmpty() ? tr("Clear class") : tr("Set class"), [&](Feature& f) {
-        if (name.isEmpty()) f.properties.remove(QStringLiteral("classification"));
-        else f.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("color"), rgb(color)}};
-    });
+    // A new name becomes a class (with the next palette color).
+    m_model->setClassOf(m_model->editableSelection(), name, name.isEmpty() ? tr("Clear class") : tr("Set class"));
 }
 
 void PropertiesPanel::refresh() {
@@ -225,18 +201,17 @@ void PropertiesPanel::refresh() {
     m_name->setPlaceholderText(items.size() > 1 && !name ? tr("(several)") : QString());
     m_name->setModified(false);
 
-    // Classes in use anywhere, for the drop-down.
-    QSet<QString> classes;
-    for (const Layer& l : m_model->layers())
-        for (FeatureId id : l.features) {
-            const QString cn = m_model->feature(id)->className();
-            if (!cn.isEmpty()) classes.insert(cn);
-        }
-    QStringList sorted = classes.values();
-    sorted.sort(Qt::CaseInsensitive);
+    // The class list, for the drop-down.
     m_class->clear();
     m_class->addItem(QString());  // none
-    m_class->addItems(sorted);
+    for (const PathClass& c : m_model->classes()) m_class->addItem(swatch(c.color), c.name);
+    // Then names used on other slides, as suggestions.
+    QStringList others;
+    for (auto it = m_model->rememberedColors().cbegin(); it != m_model->rememberedColors().cend(); ++it)
+        if (!m_model->pathClass(it.key())) others << it.key();
+    others.sort(Qt::CaseInsensitive);
+    if (!others.isEmpty()) m_class->insertSeparator(m_class->count());
+    for (const QString& n : others) m_class->addItem(swatch(m_model->rememberedColors().value(n)), n);
     const auto cls = common<QString>(items, [](const Feature& f) { return f.className(); });
     m_class->setCurrentIndex(-1);
     m_class->setEditText(cls.value_or(QString()));
@@ -248,12 +223,7 @@ void PropertiesPanel::refresh() {
     const auto layer = common<LayerId>(items, [](const Feature& f) { return f.layer; });
     m_layer->setCurrentIndex(layer ? m_layer->findData(QVariant::fromValue<qulonglong>(*layer)) : -1);
 
-    auto effective = [this](const Feature& f) {
-        QColor c = f.ownColor();
-        if (!c.isValid())
-            if (const Layer* l = m_model->layer(f.layer)) c = l->color;
-        return c.rgb();
-    };
+    auto effective = [this](const Feature& f) { return m_model->colorOf(f).rgb(); };
     const auto color = common<QRgb>(items, effective);
     m_color->setIcon(swatch(color ? QColor(*color) : QColor()));
     m_color->setText(items.empty() ? QString() : color ? QColor(*color).name() : tr("(several)"));

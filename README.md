@@ -21,9 +21,9 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   file, both read and written. Tools match wsi-viewer's: point, line, arrow,
   polygon, rectangle, circle, freehand, plus select/delete. Multi-select,
   locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
-  (name, class, layer, colour, lock; area, perimeter and length in µm).
+  (name, class, layer, color, lock; area, perimeter and length in µm).
   Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
-  (Boost licence, vendored in `third_party/`), holes included.
+  (Boost license, vendored in `third_party/`), holes included.
 - **Autosave**: each slide's annotations are saved a moment after every
   change to `%LOCALAPPDATA%\WSILabs\OpenScope\annotations\`, keyed by a hash
   of the slide's content (so renamed, moved and read-only slides work), and
@@ -33,7 +33,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   frame rate doesn't depend on how many there are.
 - Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
   at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
-  toggles it, as in wsi-viewer), slide info, ICC colour management (lcms2 inside libopentile),
+  toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libopentile),
   built-in benchmarks, a crash handler that writes a symbolized stack.
 
 ## Numbers (Iris 540 laptop GPU, 1380×790 @2x, scan_616_.svs)
@@ -85,7 +85,9 @@ Drag (or middle-drag) to pan, and flick to let it coast; wheel to zoom (animated
 about the cursor); Home to fit; `[` / `]` step through the 4/10/20/40×
 objectives (also on the toolbar); N toggles the navigator (click or drag on it
 to move). F11 is full screen, Shift+F11 full screen with only the slide (no
-menus, toolbars or panels), and Esc leaves either. File → Preferences
+menus, toolbars or panels), and Esc leaves either. The window size and the
+arrangement of docks and toolbars (drag a dock onto another to tab them) are
+remembered between runs. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
 direction) and sets the GPU tile cache. Annotation tools
 are on the left toolbar (V P L A G R C F as in wsi-viewer, B for the
@@ -94,7 +96,20 @@ corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Click
 selects, Ctrl+click adds or removes, Shift+drag selects everything inside a
 box (Ctrl+Shift+drag adds), Ctrl+A selects all, Ctrl+Shift+I inverts the selection; Delete removes the selection
-(locked annotations stay); Esc cancels. Right-click a layer to lock it.
+(locked annotations stay); Esc cancels.
+The Layers dock shows each layer's visibility, lock, color, shape count and
+total area: double-click to rename, drag to reorder, right-click for color,
+lock, delete (undoable) and operations; the current (bold) layer gets new
+shapes and has an opacity slider, and Move Here moves the selected shapes
+into it. Classes are optional: each slide has its own class list, empty to
+start, saved with its annotations; a class comes from Set Class → New
+Class…, the Properties panel's Class box, or shapes that bring one in. The
+app remembers each class name's color, so a class keeps its color from one
+slide to the next. The Classes dock has visibility, color, counts and areas
+per class (including the unclassified shapes), and a "New shapes" picker for the class new shapes get. Ctrl+1-9 set the
+selected shapes' class (Ctrl+0 clears it), also under Annotations → Set
+Class and on the right-click menu. A shape is drawn in its own color if it
+has one, else its class's, else its layer's.
 Editing, with the select tool: drag a selected shape to move it (arrow keys
 nudge it 1 px, Shift 10); drag its vertex handles (every ring, holes too;
 they show once you're zoomed in far enough), Shift+drag or double-click an
@@ -102,7 +117,7 @@ edge to add a vertex, Alt+click a vertex (or hover it and press Delete) to
 remove it. Rectangles and circles keep their shape when resized from their
 handles; Ctrl+drag edits a vertex freely. Ctrl+T puts a scale/rotate box
 round the selection (Shift: keep proportions or snap to 15°; Alt: about
-the centre; Enter keeps, Esc puts it back). Cut, copy, paste (under the
+the center; Enter keeps, Esc puts it back). Cut, copy, paste (under the
 cursor) and duplicate (Ctrl+D) use GeoJSON on the clipboard.
 Box select (M) and lasso select (O) pick the shapes entirely inside (Shift
 adds, Alt takes away; a click picks the shape under it). Their vertex
@@ -125,13 +140,14 @@ start inside, in when you start outside. Alt+wheel sizes the circle (in
 screen pixels); Alt while painting swaps brush and eraser. Each stroke is
 one undo step; Esc cancels one in progress.
 Annotations → Operations (also on the slide's right-click menu, and on a
-layer's right-click menu for all of that layer's shapes): merge, subtract,
+layer's right-click menu for all of that layer's shapes; with no shapes
+selected, it acts on the layers selected in the Layers dock): merge, subtract,
 intersect and XOR two or more areas; fill holes; remove holes and pieces
 below a size; expand / contract and ring by a distance; line to area;
 simplify; split a multi-part shape, or split areas along a line; make
 inverse (the slide minus the selection, as a new shape); convex hull.
 Distances are in µm when the slide's resolution is known. Each is one undo
-step; the result keeps the first shape's id and properties. Greyed-out
+step; the result keeps the first shape's id and properties. Grayed-out
 items say why in their tooltip; locked shapes are left alone.
 
 

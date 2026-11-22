@@ -1,7 +1,7 @@
 // Toolbar icons: Font Awesome Free SVGs (CC BY 4.0, see
 // resources/icons/LICENSE-FontAwesome.txt), the same set wsi-viewer uses.
 // Rendered on demand at the exact size and device pixel ratio, tinted with
-// the palette's text colour like CSS currentColor, so they stay sharp on
+// the palette's text color like CSS currentColor, so they stay sharp on
 // high-DPI screens and follow light/dark palettes.
 #pragma once
 

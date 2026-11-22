@@ -1,4 +1,4 @@
-// On an unhandled exception (access violation etc.), print a symbolised stack
+// On an unhandled exception (access violation etc.), print a symbolized stack
 // trace to stderr and to openscope-crash.txt next to the exe, then let
 // Windows terminate the process. Needs the PDB beside the exe for names.
 #include "CrashHandler.h"

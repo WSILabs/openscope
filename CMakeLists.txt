@@ -19,7 +19,7 @@ set_target_properties(opentile PROPERTIES
     IMPORTED_LOCATION "${LIBOPENTILE_DIR}/libopentile.dll"
     INTERFACE_INCLUDE_DIRECTORIES "${LIBOPENTILE_DIR}")
 
-# Clipper2 2.0.1 (Boost licence): polygon booleans and offsetting.
+# Clipper2 2.0.1 (Boost license): polygon booleans and offsetting.
 add_library(clipper2 STATIC
     third_party/clipper2/src/clipper.engine.cpp
     third_party/clipper2/src/clipper.offset.cpp
@@ -40,6 +40,7 @@ qt_add_library(openscope_core STATIC
     src/SelectEdit.cpp src/SelectEdit.h
     src/AreaEdit.cpp src/AreaEdit.h
     src/Operations.cpp src/Operations.h
+    src/LayerClassPanels.cpp src/LayerClassPanels.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/Icons.cpp src/Icons.h

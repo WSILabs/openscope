@@ -18,7 +18,9 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QPolygonF>
+#include <QHash>
 #include <QReadWriteLock>
+#include <QSet>
 #include <QRectF>
 #include <QString>
 #include <QUndoStack>
@@ -47,11 +49,18 @@ struct Feature {
     bool isArrow() const;
     QString name() const;
     QString className() const;
-    // The feature's own colour (properties.color, as QuPath's object
-    // colour), else its classification's colour, else invalid.
+    // The feature's own color (properties.color, as QuPath's object
+    // color), else its classification's color, else invalid.
     QColor ownColor() const;
     // QuPath's properties.isLocked.
     bool locked() const;
+};
+
+// A class (QuPath's PathClass / classification): a shape's meaning, which
+// gives it its color unless the shape has its own.
+struct PathClass {
+    QString name;
+    QColor color;
 };
 
 struct Layer {
@@ -103,8 +112,52 @@ public:
     LayerId addLayer(Layer l);          // not undoable
     void setLayerVisible(LayerId uid, bool on);
     void setLayerLocked(LayerId uid, bool on);
+    void setLayerName(LayerId uid, const QString& name);
+    void setLayerColor(LayerId uid, const QColor& c);
+    void setLayerOpacity(LayerId uid, double opacity);  // 0-1, the whole layer
+    // Reorders the layers (bottom to top); uids not listed keep their place
+    // after the listed ones.
+    void setLayerOrder(const std::vector<LayerId>& bottomToTop);
+    // Removes a layer and its shapes, undoably.
+    void removeLayer(LayerId uid, const QString& text);
+    // Moves shapes to another layer (on top of it), undoably.
+    void moveToLayer(const std::vector<FeatureId>& ids, LayerId uid, const QString& text);
     LayerId activeLayer();              // creates "Annotations" if there are none
     void setActiveLayer(LayerId uid) { m_active = uid; }
+    // The layer new shapes go to, without creating one (0 if there are none).
+    LayerId currentLayerId() const;
+
+    // The slide's classes, in the order the user keeps them: empty to start,
+    // then the classes added by hand and those found on shapes that come in
+    // (files, paste, undo), with the shape's color. Saved with the slide's
+    // annotations (layersJson's "classes"); clear() empties it. Edits to the
+    // list aren't undoable; the shapes they change are.
+    const std::vector<PathClass>& classes() const { return m_classes; }
+    // Colors the app remembers for class names (from other slides): a class
+    // added without a color of its own takes the remembered one.
+    const QHash<QString, QColor>& rememberedColors() const { return m_remembered; }
+    void setRememberedColors(QHash<QString, QColor> colors) { m_remembered = std::move(colors); }
+    const PathClass* pathClass(const QString& name) const;
+    void setClasses(std::vector<PathClass> list);
+    // Adds `name` if it's new (with `color`, else the remembered one, else
+    // the next palette color).
+    void ensureClass(const QString& name, QColor color = {});
+    // Also rewrites the color stored on the class's shapes, so exports match.
+    void setClassColor(const QString& name, const QColor& c);
+    void renameClass(const QString& from, const QString& to);  // and its shapes
+    void removeClass(const QString& name);                     // its shapes become unclassified
+    void moveClass(int from, int to);
+    // Hidden classes aren't drawn or picked; "" is the unclassified shapes.
+    bool classVisible(const QString& name) const { return !m_hiddenClasses.contains(name); }
+    void setClassVisible(const QString& name, bool on);
+    // The class new shapes get ("" for none).
+    QString currentClass() const { return m_currentClass; }
+    void setCurrentClass(const QString& name);
+    void applyCurrentClass(Feature& f) const;
+    // Sets (or with "", clears) the class of these shapes: one undo step.
+    void setClassOf(const std::vector<FeatureId>& ids, const QString& name, const QString& text);
+    // The color a shape is drawn in: its own, else its class's, else its layer's.
+    QColor colorOf(const Feature& f) const;
 
     const Feature* feature(FeatureId id) const;
     size_t featureCount() const { return m_features.size(); }
@@ -163,6 +216,7 @@ signals:
     // Something in `area` (level-0 px; null = everywhere) needs repainting.
     void changed(QRectF area);
     void layersChanged();
+    void classesChanged();
     void selectionChanged();
     // The document changed (features or layers): time to autosave.
     void modified();
@@ -171,6 +225,10 @@ private:
     friend class AddFeaturesCmd;
     friend class RemoveFeaturesCmd;
     friend class ModifyFeaturesCmd;
+    friend class RemoveLayerCmd;
+    void noteClass(const Feature& f);  // adds a shape's class to the list if it's new
+    void layerPropertyChanged(bool repaint);
+    bool shown(const Feature& f) const;  // layer and class visible
     Feature replaceFeature(FeatureId id, Feature f);
     // Undo commands bracket their changes so signals go out once, at the end.
     void beginEdit();
@@ -196,6 +254,13 @@ private:
     int m_editDepth = 0;
     QRectF m_editDirty;
     bool m_editAny = false, m_editLayers = false, m_editSel = false;
+    std::vector<PathClass> m_classes;
+    QHash<QString, int> m_classIndex;  // name -> index in m_classes (read by painters, under the lock)
+    QSet<QString> m_hiddenClasses;
+    QString m_currentClass;
+    QHash<QString, QColor> m_remembered;
+    bool m_classesGrew = false;
+    void reindexClasses();
 
 };
 

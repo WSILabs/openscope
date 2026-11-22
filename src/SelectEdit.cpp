@@ -38,7 +38,7 @@ int nextKey() {
     return ++key;
 }
 
-QPointF ringCentre(const QPolygonF& r) {
+QPointF ringCenter(const QPolygonF& r) {
     QPointF c;
     const int n = geom::distinctCount(r);
     for (int i = 0; i < n; ++i) c += r[i];
@@ -214,7 +214,7 @@ std::vector<QPointF> SelectEditor::transformHandles() const {
     std::vector<QPointF> h;
     for (int i = 0; i < 4; ++i) h.push_back(toWin(box[i]));
     for (int i = 0; i < 4; ++i) h.push_back((h[size_t(i)] + h[size_t((i + 1) % 4)]) / 2);
-    // Rotate: above the top edge's midpoint, away from the centre.
+    // Rotate: above the top edge's midpoint, away from the center.
     const QPointF c = (h[0] + h[2]) / 2;
     QPointF d = h[4] - c;
     const double len = std::hypot(d.x(), d.y());
@@ -389,7 +389,7 @@ void SelectEditor::update(QPointF win, Qt::KeyboardModifiers mods) {
     }
     case Drag::Circle: {
         Feature& f = m_work[0].second;
-        const QPointF c = ringCentre(f.parts[0][0]);
+        const QPointF c = ringCenter(f.parts[0][0]);
         const double radius = std::max(QLineF(c, p).length(), 0.5);
         f.parts = {{circleRing(c, radius)}};
         f.properties[QStringLiteral("radius")] = radius;
@@ -1022,7 +1022,7 @@ int SelectEditor::paste() {
         fs.push_back(std::move(f));
     }
     if (fs.empty()) return 0;
-    // Copied from this slide: under the cursor (or the view centre). From
+    // Copied from this slide: under the cursor (or the view center). From
     // another slide, or from elsewhere: where they were.
     if (!slideKey.isEmpty() && fromSlide == slideKey) {
         const bool inView = QRectF(0, 0, m_view->width(), m_view->height()).contains(m_hoverWin);

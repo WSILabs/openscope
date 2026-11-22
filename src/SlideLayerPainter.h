@@ -1,4 +1,4 @@
-// Paints slide-layer (annotation) tiles on worker threads, so rasterising
+// Paints slide-layer (annotation) tiles on worker threads, so rasterizing
 // many annotations never stalls a frame. Like TileLoader: the view replaces
 // the wanted list every frame and collects finished tiles.
 //

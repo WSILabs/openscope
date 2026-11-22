@@ -2,6 +2,7 @@
 // the SlideView canvas.
 #pragma once
 
+#include <QByteArray>
 #include <QLabel>
 #include <QMainWindow>
 
@@ -21,6 +22,8 @@ class QTimer;
 class QAction;
 class QDockWidget;
 class QListWidget;
+class LayersPanel;
+class ClassesPanel;
 class QMenu;
 
 class MainWindow : public QMainWindow {
@@ -28,6 +31,9 @@ class MainWindow : public QMainWindow {
 public:
     MainWindow();
     ~MainWindow() override;
+    // The window size and dock/toolbar layout saved at the last exit; false
+    // if there's none (first run).
+    bool restoreLayout();
 
     SlideView* view() const { return m_view; }
     AnnotationModel* annotations() const { return m_ann; }
@@ -52,6 +58,7 @@ private:
     // just the canvas (Shift+F11). Esc returns to Normal from either.
     enum class Screen { Normal, Full, ViewerOnly };
     void setScreen(Screen s);
+    void saveLayout();  // window size and dock/toolbar layout, in the settings
     void showPreferences();
     void applySettings();  // QSettings -> view
     // Objective presets ([ and ] step through them).
@@ -71,7 +78,7 @@ private:
     // An Operations menu acting on the shapes `operands` returns when used.
     QMenu* operationsMenu(QWidget* parent, const QString& title, std::function<std::vector<FeatureId>()> operands);
     void runOperation(ops::Op op, const std::vector<FeatureId>& ids);
-    bool askParams(ops::Op op, ops::Params* p);  // the operation's dialog; false = cancelled
+    bool askParams(ops::Op op, ops::Params* p);  // the operation's dialog; false = canceled
     void flushAutosave();  // save now if a save is pending
     void saveNow();
 
@@ -84,7 +91,12 @@ private:
     AnnotationModel* m_ann;
     AnnotationTool* m_tool;
     QDockWidget* m_layerDock;
-    QListWidget* m_layerList;
+    bool m_benchLayout = false;
+    QByteArray m_normalGeometry, m_normalState;  // from before full screen
+    LayersPanel* m_layersPanel;
+    QDockWidget* m_classesDock;
+    ClassesPanel* m_classesPanel;
+    QMenu* m_classMenu;  // Set Class (Ctrl+0-9)
     PropertiesPanel* m_props;
     QDockWidget* m_propsDock;
     QTimer* m_autosaveTimer;

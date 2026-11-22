@@ -36,7 +36,7 @@ public:
         img.fill(Qt::transparent);
         {
             QSvgRenderer svg(QStringLiteral(":/icons/%1.svg").arg(m_name));
-            // Font Awesome glyphs are 512 high with varying widths: fit, centred.
+            // Font Awesome glyphs are 512 high with varying widths: fit, centered.
             QSizeF s = svg.defaultSize();
             s.scale(px, Qt::KeepAspectRatio);
             if (m_minus) s *= 0.85;  // room for the badge

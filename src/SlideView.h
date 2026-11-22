@@ -56,7 +56,7 @@ public:
 };
 
 struct Viewport {
-    double cx = 0, cy = 0;   // view centre, level-0 pixels
+    double cx = 0, cy = 0;   // view center, level-0 pixels
     double scale = 1;        // logical pixels per level-0 pixel
 };
 
@@ -270,7 +270,7 @@ private:
         std::unique_ptr<QRhiTexture> tex;
         std::unique_ptr<QRhiShaderResourceBindings> srb;
     };
-    Solid m_solidBox, m_solidTint, m_solidEdge;  // 1x1 premultiplied colours
+    Solid m_solidBox, m_solidTint, m_solidEdge;  // 1x1 premultiplied colors
     bool m_solidsUploaded = false;
     bool m_navDragging = false;
     bool m_navHover = false;

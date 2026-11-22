@@ -1,3 +1,3 @@
 #pragma once
-// Prints a symbolised stack trace on an unhandled exception (Windows).
+// Prints a symbolized stack trace on an unhandled exception (Windows).
 void installCrashHandler();

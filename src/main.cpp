@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
     QCommandLineOption benchOpt(QStringLiteral("bench"), QStringLiteral("Run a benchmark: tour or pan"), QStringLiteral("kind"));
     QCommandLineOption outOpt(QStringLiteral("out"), QStringLiteral("Write benchmark JSON to a file"), QStringLiteral("path"));
     QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("Initial view: x,y as fractions of the slide, and scale"), QStringLiteral("x,y,scale"));
-    QCommandLineOption iccOpt(QStringLiteral("icc"), QStringLiteral("Start with ICC colour management on"));
+    QCommandLineOption iccOpt(QStringLiteral("icc"), QStringLiteral("Start with ICC color management on"));
     QCommandLineOption annOpt(QStringLiteral("annotations"), QStringLiteral("Load a GeoJSON/wsi-viewer file, or N synthetic polygons"), QStringLiteral("file|N"));
     cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt, annOpt});
     cli.process(app);
@@ -52,6 +52,8 @@ int main(int argc, char** argv) {
         // Same logical canvas as the web and Rust benchmarks.
         w.setBenchLayout(QSize(1380, 790));
         w.show();
+    } else if (w.restoreLayout()) {
+        w.show();  // as it was left (maximized or not)
     } else {
         w.showMaximized();
     }

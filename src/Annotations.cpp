@@ -286,7 +286,7 @@ public:
         const auto* o = static_cast<const ModifyFeaturesCmd*>(other);
         if (o->key != key || o->ids != ids) return false;
         after = o->after;  // keep our `before`
-        // Back where it started (e.g. a cancelled drag): drop the step.
+        // Back where it started (e.g. a canceled drag): drop the step.
         bool same = true;
         for (size_t i = 0; i < ids.size() && same; ++i) same = sameFeature(after[i], before[i]);
         setObsolete(same);
@@ -299,6 +299,43 @@ public:
     int key;
     std::vector<FeatureId> ids;
     std::vector<Feature> after, before;
+};
+
+class RemoveLayerCmd : public QUndoCommand {
+public:
+    RemoveLayerCmd(AnnotationModel* m, LayerId uid, const QString& text) : QUndoCommand(text), m(m), uid(uid) {}
+    void redo() override {
+        m->beginEdit();
+        const auto& layers = m->m_layers;
+        index = size_t(std::find_if(layers.begin(), layers.end(), [this](const Layer& l) { return l.uid == uid; }) - layers.begin());
+        saved = layers[index];
+        fs.clear();
+        for (FeatureId id : saved.features) fs.push_back(m->takeFeature(id));
+        {
+            QWriteLocker lock(&m->m_lock);
+            m->m_layers.erase(m->m_layers.begin() + qsizetype(index));
+            if (m->m_active == uid) m->m_active = 0;
+        }
+        m->notify({}, true, false);
+        m->endEdit();
+    }
+    void undo() override {
+        m->beginEdit();
+        {
+            QWriteLocker lock(&m->m_lock);
+            Layer l = saved;
+            l.features.clear();
+            m->m_layers.insert(m->m_layers.begin() + qsizetype(index), std::move(l));
+        }
+        for (size_t i = 0; i < fs.size(); ++i) m->insertFeature(fs[i], saved.features[i]);
+        m->notify({}, true, false);
+        m->endEdit();
+    }
+    AnnotationModel* m;
+    LayerId uid;
+    size_t index = 0;
+    Layer saved;
+    std::vector<Feature> fs;
 };
 
 // ---- model ----------------------------------------------------------------
@@ -315,6 +352,10 @@ void AnnotationModel::beginEdit() { ++m_editDepth; }
 
 void AnnotationModel::endEdit() {
     if (--m_editDepth > 0) return;
+    if (m_classesGrew) {
+        m_classesGrew = false;
+        emit classesChanged();
+    }
     const QRectF dirty = m_editDirty;
     const bool layers = m_editLayers, sel = m_editSel, any = m_editAny;
     m_editDirty = {};
@@ -390,11 +431,285 @@ void AnnotationModel::setLayerLocked(LayerId uid, bool on) {
     emit selectionChanged();  // what can be edited changed
 }
 
+void AnnotationModel::layerPropertyChanged(bool repaint) {
+    if (repaint) emit changed({});
+    emit layersChanged();
+    emit modified();
+}
+
+void AnnotationModel::setLayerName(LayerId uid, const QString& name) {
+    {
+        QWriteLocker lock(&m_lock);
+        Layer* l = layerMut(uid);
+        if (!l || l->name == name) return;
+        l->name = name;
+    }
+    layerPropertyChanged(false);
+}
+
+void AnnotationModel::setLayerColor(LayerId uid, const QColor& c) {
+    {
+        QWriteLocker lock(&m_lock);
+        Layer* l = layerMut(uid);
+        if (!l || !c.isValid() || l->color == c) return;
+        l->color = c;
+    }
+    layerPropertyChanged(true);
+}
+
+void AnnotationModel::setLayerOpacity(LayerId uid, double opacity) {
+    opacity = std::clamp(opacity, 0.0, 1.0);
+    {
+        QWriteLocker lock(&m_lock);
+        Layer* l = layerMut(uid);
+        if (!l || l->opacity == opacity) return;
+        l->opacity = opacity;
+    }
+    layerPropertyChanged(true);
+}
+
+void AnnotationModel::setLayerOrder(const std::vector<LayerId>& bottomToTop) {
+    {
+        QWriteLocker lock(&m_lock);
+        std::vector<Layer> out;
+        for (LayerId uid : bottomToTop)
+            if (Layer* l = layerMut(uid)) out.push_back(std::move(*l)), l->uid = 0;
+        for (Layer& l : m_layers)
+            if (l.uid) out.push_back(std::move(l));
+        if (out.size() != m_layers.size()) return;
+        m_layers = std::move(out);
+    }
+    layerPropertyChanged(true);
+}
+
+void AnnotationModel::removeLayer(LayerId uid, const QString& text) {
+    if (!layer(uid)) return;
+    m_undo.push(new RemoveLayerCmd(this, uid, text));
+}
+
+void AnnotationModel::moveToLayer(const std::vector<FeatureId>& ids, LayerId uid, const QString& text) {
+    if (!layer(uid)) return;
+    std::vector<std::pair<FeatureId, Feature>> edits;
+    for (FeatureId id : ids) {
+        const Feature* f = feature(id);
+        if (!f || f->layer == uid) continue;
+        Feature g = *f;
+        g.layer = uid;
+        edits.emplace_back(id, std::move(g));
+    }
+    modify(std::move(edits), text);
+}
+
+// ---- classes --------------------------------------------------------------
+
+static QJsonArray rgbJson(const QColor& c) { return QJsonArray{c.red(), c.green(), c.blue()}; }
+
+void AnnotationModel::reindexClasses() {
+    m_classIndex.clear();
+    for (size_t i = 0; i < m_classes.size(); ++i) m_classIndex.insert(m_classes[i].name, int(i));
+}
+
+const PathClass* AnnotationModel::pathClass(const QString& name) const {
+    auto it = m_classIndex.constFind(name);
+    return it == m_classIndex.cend() ? nullptr : &m_classes[size_t(*it)];
+}
+
+void AnnotationModel::setClasses(std::vector<PathClass> list) {
+    {
+        QWriteLocker lock(&m_lock);
+        std::vector<PathClass> out;
+        QSet<QString> seen;
+        for (PathClass& c : list)
+            if (!c.name.isEmpty() && !seen.contains(c.name)) {
+                seen.insert(c.name);
+                out.push_back(std::move(c));
+            }
+        // Classes the shapes use stay listed.
+        for (const PathClass& c : m_classes)
+            if (!seen.contains(c.name)) {
+                bool used = false;
+                for (const auto& [id, f] : m_features)
+                    if (f.className() == c.name) {
+                        used = true;
+                        break;
+                    }
+                if (used) out.push_back(c);
+            }
+        m_classes = std::move(out);
+        reindexClasses();
+    }
+    emit changed({});
+    emit classesChanged();
+}
+
+void AnnotationModel::noteClass(const Feature& f) {
+    const QString name = f.className();
+    if (name.isEmpty() || m_classIndex.contains(name)) return;
+    QColor c = colorFromJson(f.properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
+    if (!c.isValid()) c = m_remembered.value(name);
+    if (!c.isValid()) {
+        static const QColor palette[] = {QColor(200, 0, 0), QColor(150, 200, 150), QColor(160, 90, 160), QColor(0, 0, 180),
+                                         QColor(255, 200, 0), QColor(0, 160, 160), QColor(200, 100, 0), QColor(120, 120, 120)};
+        c = palette[m_classes.size() % std::size(palette)];
+    }
+    m_classes.push_back({name, c});
+    m_classIndex.insert(name, int(m_classes.size()) - 1);
+    m_classesGrew = true;
+}
+
+void AnnotationModel::ensureClass(const QString& name, QColor color) {
+    if (name.isEmpty() || pathClass(name)) return;
+    Feature probe;
+    if (color.isValid())
+        probe.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("color"), rgbJson(color)}};
+    else probe.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), name}};
+    {
+        QWriteLocker lock(&m_lock);
+        noteClass(probe);
+    }
+    m_classesGrew = false;
+    emit classesChanged();
+}
+
+// Rewrites the stored classification of the shapes with class `name`
+// (not undoable: it goes with an edit to the class list).
+static void rewriteClass(std::unordered_map<FeatureId, Feature>& features, const QString& name, const QJsonValue& to) {
+    for (auto& [id, f] : features)
+        if (f.className() == name) {
+            if (to.isNull()) f.properties.remove(QStringLiteral("classification"));
+            else f.properties[QStringLiteral("classification")] = to;
+        }
+}
+
+void AnnotationModel::setClassColor(const QString& name, const QColor& c) {
+    {
+        QWriteLocker lock(&m_lock);
+        auto it = m_classIndex.constFind(name);
+        if (it == m_classIndex.cend() || !c.isValid()) return;
+        m_classes[size_t(*it)].color = c;
+        rewriteClass(m_features, name, QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("color"), rgbJson(c)}});
+    }
+    emit changed({});
+    emit classesChanged();
+    emit modified();
+}
+
+void AnnotationModel::renameClass(const QString& from, const QString& to) {
+    const PathClass* pc = pathClass(from);
+    if (!pc || to.isEmpty() || from == to) return;
+    std::vector<FeatureId> ids;
+    for (const auto& [id, f] : m_features)
+        if (f.className() == from) ids.push_back(id);
+    {
+        QWriteLocker lock(&m_lock);
+        if (m_classIndex.contains(to)) {  // merging into an existing class
+            m_classes.erase(m_classes.begin() + m_classIndex.value(from));
+        } else {
+            m_classes[size_t(m_classIndex.value(from))].name = to;
+        }
+        reindexClasses();
+        if (m_hiddenClasses.remove(from)) m_hiddenClasses.insert(to);
+        if (m_currentClass == from) m_currentClass = to;
+    }
+    if (!ids.empty()) setClassOf(ids, to, tr("Rename class"));
+    else emit classesChanged();
+}
+
+void AnnotationModel::removeClass(const QString& name) {
+    if (!pathClass(name)) return;
+    std::vector<FeatureId> ids;
+    for (const auto& [id, f] : m_features)
+        if (f.className() == name) ids.push_back(id);
+    {
+        QWriteLocker lock(&m_lock);
+        m_classes.erase(m_classes.begin() + m_classIndex.value(name));
+        reindexClasses();
+        m_hiddenClasses.remove(name);
+        if (m_currentClass == name) m_currentClass.clear();
+    }
+    if (!ids.empty()) setClassOf(ids, QString(), tr("Remove class"));
+    emit changed({});
+    emit classesChanged();
+}
+
+void AnnotationModel::moveClass(int from, int to) {
+    const int n = int(m_classes.size());
+    if (from < 0 || from >= n || to < 0 || to >= n || from == to) return;
+    {
+        QWriteLocker lock(&m_lock);
+        PathClass c = std::move(m_classes[size_t(from)]);
+        m_classes.erase(m_classes.begin() + from);
+        m_classes.insert(m_classes.begin() + to, std::move(c));
+        reindexClasses();
+    }
+    emit classesChanged();
+}
+
+void AnnotationModel::setClassVisible(const QString& name, bool on) {
+    {
+        QWriteLocker lock(&m_lock);
+        if (on == !m_hiddenClasses.contains(name)) return;
+        if (on) m_hiddenClasses.remove(name);
+        else m_hiddenClasses.insert(name);
+    }
+    emit changed({});
+    emit classesChanged();
+}
+
+void AnnotationModel::setCurrentClass(const QString& name) {
+    if (m_currentClass == name) return;
+    m_currentClass = name;
+    emit classesChanged();
+}
+
+void AnnotationModel::applyCurrentClass(Feature& f) const {
+    const PathClass* pc = pathClass(m_currentClass);
+    if (!pc) return;
+    f.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), pc->name}, {QStringLiteral("color"), rgbJson(pc->color)}};
+}
+
+void AnnotationModel::setClassOf(const std::vector<FeatureId>& ids, const QString& name, const QString& text) {
+    if (!name.isEmpty()) ensureClass(name);
+    const PathClass* pc = pathClass(name);
+    std::vector<std::pair<FeatureId, Feature>> edits;
+    for (FeatureId id : ids) {
+        const Feature* f = feature(id);
+        if (!f) continue;
+        Feature g = *f;
+        if (pc) g.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), pc->name}, {QStringLiteral("color"), rgbJson(pc->color)}};
+        else g.properties.remove(QStringLiteral("classification"));
+        if (g.properties != f->properties) edits.emplace_back(id, std::move(g));
+    }
+    modify(std::move(edits), text);
+}
+
+QColor AnnotationModel::colorOf(const Feature& f) const {
+    QColor c = colorFromJson(f.properties.value(QLatin1String("color")));
+    if (c.isValid()) return c;
+    const QString name = f.className();
+    if (!name.isEmpty()) {
+        if (const PathClass* pc = pathClass(name)) return pc->color;
+        c = colorFromJson(f.properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
+        if (c.isValid()) return c;
+    }
+    const Layer* l = layer(f.layer);
+    return l ? l->color : QColor(Qt::red);
+}
+
+bool AnnotationModel::shown(const Feature& f) const {
+    return m_hiddenClasses.isEmpty() || !m_hiddenClasses.contains(f.className());
+}
+
 bool AnnotationModel::isLocked(FeatureId id) const {
     const Feature* f = feature(id);
     if (!f) return false;
     const Layer* l = layer(f->layer);
     return f->locked() || (l && l->locked);
+}
+
+LayerId AnnotationModel::currentLayerId() const {
+    if (layer(m_active)) return m_active;
+    return m_layers.empty() ? 0 : m_layers.back().uid;
 }
 
 LayerId AnnotationModel::activeLayer() {
@@ -420,6 +735,7 @@ FeatureId AnnotationModel::insertFeature(Feature f, FeatureId id, size_t order) 
     if (!l) l = layerMut(f.layer = activeLayer());
     if (!id) id = m_nextFeature++;
     f.bounds = boundsOf(f);
+    noteClass(f);
     const QRectF b = f.bounds;
     m_grid.insert(id, b);
     m_features.emplace(id, std::move(f));
@@ -454,6 +770,7 @@ Feature AnnotationModel::replaceFeature(FeatureId id, Feature f) {
     Feature old = std::move(it->second);
     if (!layer(f.layer)) f.layer = old.layer;
     f.bounds = boundsOf(f);
+    noteClass(f);
     m_grid.remove(id, old.bounds);
     m_grid.insert(id, f.bounds);
     const bool moved = f.layer != old.layer;
@@ -518,10 +835,15 @@ void AnnotationModel::clear() {
         m_active = 0;
         m_selection.clear();
         m_selSet.clear();
+        m_classes.clear();
+        m_classIndex.clear();
+        m_hiddenClasses.clear();
+        m_currentClass.clear();
     }
     emit changed({});
     emit layersChanged();
     emit selectionChanged();
+    emit classesChanged();
 }
 
 void AnnotationModel::setSelection(std::vector<FeatureId> ids) {
@@ -566,7 +888,9 @@ void AnnotationModel::toggleSelected(FeatureId id) {
 void AnnotationModel::selectAll() {
     std::vector<FeatureId> all;
     for (const Layer& l : m_layers)
-        if (l.visible) all.insert(all.end(), l.features.begin(), l.features.end());
+        if (l.visible)
+            for (FeatureId id : l.features)
+                if (shown(m_features.at(id))) all.push_back(id);
     setSelection(std::move(all));
 }
 
@@ -575,7 +899,7 @@ void AnnotationModel::invertSelection() {
     for (const Layer& l : m_layers)
         if (l.visible)
             for (FeatureId id : l.features)
-                if (!m_selSet.count(id)) rest.push_back(id);
+                if (!m_selSet.count(id) && shown(m_features.at(id))) rest.push_back(id);
     setSelection(std::move(rest));
 }
 
@@ -596,7 +920,7 @@ std::vector<FeatureId> AnnotationModel::visibleIn(const QRectF& r) const {
     for (FeatureId id : m_grid.query(r)) {
         const Feature& f = m_features.at(id);
         auto rank = layerRank.find(f.layer);
-        if (rank == layerRank.end()) continue;
+        if (rank == layerRank.end() || !shown(f)) continue;
         // Points and axis-aligned lines have zero-area bounds: compare edges.
         if (f.bounds.left() <= r.right() && f.bounds.right() >= r.left() && f.bounds.top() <= r.bottom() && f.bounds.bottom() >= r.top())
             hits.push_back({rank->second, id});
@@ -614,7 +938,7 @@ bool AnnotationModel::anyVisibleIn(const QRectF& r) const {
     for (FeatureId id : m_grid.query(r)) {
         const Feature& f = m_features.at(id);
         const Layer* l = layer(f.layer);
-        if (l && l->visible && f.bounds.left() <= r.right() && f.bounds.right() >= r.left() && f.bounds.top() <= r.bottom() &&
+        if (l && l->visible && shown(f) && f.bounds.left() <= r.right() && f.bounds.right() >= r.left() && f.bounds.top() <= r.bottom() &&
             f.bounds.bottom() >= r.top())
             return true;
     }
@@ -736,7 +1060,7 @@ bool AnnotationModel::importFile(const QString& path, QString* error) {
         return false;
     }
     const QString base = QFileInfo(path).completeBaseName();
-    const size_t before = m_features.size();
+    const size_t before = m_features.size(), classesBefore = m_classes.size();
     m_batch = true;
     struct Unbatch { bool& b; ~Unbatch() { b = false; } } unbatch{m_batch};
     if (doc.isArray()) {
@@ -745,6 +1069,21 @@ bool AnnotationModel::importFile(const QString& path, QString* error) {
         const QJsonObject o = doc.object();
         const QString type = o.value(QLatin1String("type")).toString();
         if (o.value(QLatin1String("layers")).isArray()) {
+            // Our class list first, so it keeps its order and colors.
+            {
+                QWriteLocker lock(&m_lock);
+                for (const QJsonValue& v : o.value(QLatin1String("classes")).toArray()) {
+                    const QJsonObject c = v.toObject();
+                    const QString name = c.value(QLatin1String("name")).toString();
+                    if (name.isEmpty() || m_classIndex.contains(name)) continue;
+                    QColor color(c.value(QLatin1String("color")).toString());
+                    if (!color.isValid()) color = m_remembered.value(name, QColor(Qt::gray));
+                    m_classes.push_back({name, color});
+                    m_classIndex.insert(name, int(m_classes.size()) - 1);
+                    if (!c.value(QLatin1String("visible")).toBool(true)) m_hiddenClasses.insert(name);
+                    m_classesGrew = true;
+                }
+            }
             for (const QJsonValue& l : o.value(QLatin1String("layers")).toArray()) importLayerJson(l.toObject());
         } else if (type == QLatin1String("FeatureCollection")) {
             importFeatures(o.value(QLatin1String("features")).toArray(), base);
@@ -760,8 +1099,14 @@ bool AnnotationModel::importFile(const QString& path, QString* error) {
     emit changed({});
     emit layersChanged();
     emit modified();
-    if (m_features.size() == before && error) *error = tr("No usable features in the file.");
-    return m_features.size() > before;
+    if (m_classesGrew) {
+        m_classesGrew = false;
+        emit classesChanged();
+    }
+    // A slide's file can hold just its class list.
+    const bool any = m_features.size() > before || m_classes.size() > classesBefore;
+    if (!any && error) *error = tr("No usable features in the file.");
+    return any;
 }
 
 static bool writeJson(const QString& path, const QJsonDocument& doc, QString* error) {
@@ -784,7 +1129,7 @@ bool AnnotationModel::exportGeoJSON(const QString& path, QString* error) const {
         for (FeatureId id : l.features) {
             QJsonObject o = featureToJson(m_features.at(id));
             QJsonObject p = o.value(QLatin1String("properties")).toObject();
-            // QuPath reads objectType; give our own features a layer colour.
+            // QuPath reads objectType; give our own features a layer color.
             if (!p.contains(QLatin1String("objectType"))) p[QLatin1String("objectType")] = QStringLiteral("annotation");
             if (!p.contains(QLatin1String("classification")) && !p.contains(QLatin1String("color")))
                 p[QLatin1String("color")] = QJsonArray{l.color.red(), l.color.green(), l.color.blue()};
@@ -822,7 +1167,18 @@ QJsonObject AnnotationModel::layersJson() const {
         }
     }
 
-    return QJsonObject{{QStringLiteral("layers"), layers}};
+    QJsonObject doc{{QStringLiteral("layers"), layers}};
+    // Ours: the slide's class list (order, colors, hidden ones), when it has one.
+    if (!m_classes.empty()) {
+        QJsonArray classes;
+        for (const PathClass& c : m_classes) {
+            QJsonObject o{{QStringLiteral("name"), c.name}, {QStringLiteral("color"), c.color.name()}};
+            if (m_hiddenClasses.contains(c.name)) o[QStringLiteral("visible")] = false;
+            classes.append(o);
+        }
+        doc[QStringLiteral("classes")] = classes;
+    }
+    return doc;
 }
 
 void AnnotationModel::addSynthetic(int n, const QRectF& area, quint32 seed) {

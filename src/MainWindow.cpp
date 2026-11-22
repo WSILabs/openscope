@@ -24,6 +24,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QInputDialog>
 #include <QHeaderView>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -43,6 +44,7 @@
 #include "Autosave.h"
 #include "Icons.h"
 #include "Annotations.h"
+#include "LayerClassPanels.h"
 #include "PropertiesPanel.h"
 #include "Slide.h"
 #include "SlideView.h"
@@ -131,7 +133,7 @@ MainWindow::MainWindow() {
         if (Slide* s = m_view->slide()) m_view->centerOn(s->size().width() / 2, s->size().height() / 2);
     });
     m_annActs << zoomInAct << zoomOutAct << fitAct << centerAct;
-    // Objective presets: zoom to N x about the view centre.
+    // Objective presets: zoom to N x about the view center.
     QMenu* magMenu = view->addMenu(tr("&Magnification"));
     for (double m : kObjectives) {
         QAction* a = magMenu->addAction(QStringLiteral("%1×").arg(m), this, [this, m] { setObjective(m); });
@@ -270,7 +272,26 @@ void MainWindow::saveNow() {
         statusBar()->showMessage(tr("Couldn't save annotations: %1").arg(err), 10000);
 }
 
+// Bump when the docks or toolbars change enough that an old layout would be wrong.
+constexpr int kLayoutVersion = 1;
+
+bool MainWindow::restoreLayout() {
+    QSettings st;
+    const bool geometry = restoreGeometry(st.value("window/geometry").toByteArray());
+    restoreState(st.value("window/state").toByteArray(), kLayoutVersion);
+    return geometry;
+}
+
+void MainWindow::saveLayout() {
+    if (m_benchLayout) return;
+    QSettings st;
+    // In full screen, the layout from before it (its docks aren't really closed).
+    st.setValue("window/geometry", m_screen == Screen::Normal ? saveGeometry() : m_normalGeometry);
+    st.setValue("window/state", m_screen == Screen::Normal ? saveState(kLayoutVersion) : m_normalState);
+}
+
 void MainWindow::setBenchLayout(QSize canvas) {
+    m_benchLayout = true;
     setAutosave(false);
     menuBar()->hide();
     statusBar()->hide();
@@ -336,6 +357,10 @@ void MainWindow::setColorManagement(bool on) {
 void MainWindow::setScreen(Screen s) {
     if (s != m_screen) {
         const Screen old = m_screen;
+        if (old == Screen::Normal) {
+            m_normalGeometry = saveGeometry();
+            m_normalState = saveState(kLayoutVersion);
+        }
         m_screen = s;  // first: the state changes below re-enter changeEvent
         if (old == Screen::ViewerOnly) {
             for (QWidget* w : m_hiddenChrome) w->show();
@@ -580,7 +605,6 @@ void MainWindow::buildAnnotationUi() {
     m_view->paintSlideLayer = [this](QPainter& p, const QRectF& r, double scale) { paintAnnotations(p, *m_ann, r, scale); };
     m_view->slideLayerHasContent = [this](const QRectF& r) { return m_ann->anyVisibleIn(r); };
     connect(m_ann, &AnnotationModel::changed, m_view, [this](QRectF area) { m_view->invalidateSlideLayer(area); });
-    connect(m_ann, &AnnotationModel::layersChanged, this, &MainWindow::refreshLayers);
 
     // Autosave a moment after the last change (and when the slide closes).
     m_autosaveTimer = new QTimer(this);
@@ -743,74 +767,134 @@ void MainWindow::buildAnnotationUi() {
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});
     menu->addSeparator();
-    QMenu* opsMenu = operationsMenu(menu, tr("&Operations"), [this] { return m_ann->selection(); });
+    // Operations act on the selected shapes or, with none, on the layers
+    // selected in the Layers panel; the menu's title says which.
+    auto opsOperands = [this] {
+        if (!m_ann->selection().empty()) return m_ann->selection();
+        std::vector<FeatureId> ids;
+        for (LayerId uid : m_layersPanel->selectedLayers())
+            if (const Layer* l = m_ann->layer(uid)) ids.insert(ids.end(), l->features.begin(), l->features.end());
+        return ids;
+    };
+    QMenu* opsMenu = operationsMenu(menu, tr("&Operations"), opsOperands);
     menu->addMenu(opsMenu);
     m_annActs << opsMenu->menuAction();
+    connect(menu, &QMenu::aboutToShow, this, [this, opsMenu] {
+        QString target;
+        if (m_ann->selection().empty()) {
+            QStringList names;
+            for (LayerId uid : m_layersPanel->selectedLayers())
+                if (const Layer* l = m_ann->layer(uid)) names << l->name;
+            if (names.size() == 1) target = tr(" (Layer “%1”)").arg(names[0]);
+            else if (names.size() > 1) target = tr(" (%1 Layers)").arg(names.size());
+        }
+        opsMenu->setTitle(tr("&Operations") + target);
+    });
+    // Set Class: Ctrl+0 for none, Ctrl+1-9 for the first nine classes.
+    m_classMenu = menu->addMenu(tr("Set &Class"));
+    m_annActs << m_classMenu->menuAction();
+    auto rebuildClassMenu = [this] {
+        m_classMenu->clear();
+        auto add = [this](const QString& name, const QString& label, const QColor& c, int key) {
+            QPixmap px(12, 12);
+            px.fill(c.isValid() ? c : Qt::transparent);
+            QAction* a = m_classMenu->addAction(QIcon(px), label, this, [this, name] {
+                m_ann->setClassOf(m_ann->editableSelection(), name, name.isEmpty() ? tr("Clear class") : tr("Set class"));
+            });
+            if (key >= 0) a->setShortcut(QKeySequence(Qt::CTRL | Qt::Key(Qt::Key_0 + key)));
+        };
+        add(QString(), tr("Unclassified"), QColor(), 0);
+        m_classMenu->addSeparator();
+        const auto& classes = m_ann->classes();
+        for (size_t i = 0; i < classes.size(); ++i) add(classes[i].name, classes[i].name, classes[i].color, i < 9 ? int(i) + 1 : -1);
+        if (!classes.empty()) m_classMenu->addSeparator();
+        m_classMenu->addAction(tr("&New Class…"), this, [this] {
+            // Names used on other slides are offered, with their colors.
+            QStringList names;
+            for (auto it = m_ann->rememberedColors().cbegin(); it != m_ann->rememberedColors().cend(); ++it)
+                if (!m_ann->pathClass(it.key())) names << it.key();
+            names.sort(Qt::CaseInsensitive);
+            bool ok = false;
+            const QString name = QInputDialog::getItem(this, tr("New Class"), tr("Name:"), names, -1, true, &ok).trimmed();
+            if (!ok || name.isEmpty()) return;
+            m_ann->ensureClass(name);
+            if (!m_ann->editableSelection().empty()) m_ann->setClassOf(m_ann->editableSelection(), name, tr("Set class"));
+        });
+    };
+    connect(m_ann, &AnnotationModel::classesChanged, this, rebuildClassMenu);
+    // Each slide has its own class list (saved with its annotations); the app
+    // remembers a color per class name, so a class keeps its color on the
+    // next slide.
+    {
+        QSettings st;
+        st.remove("annotations/classes");  // an app-wide list, before classes were per slide
+        QHash<QString, QColor> remembered;
+        const QVariantMap saved = st.value("annotations/classColors").toMap();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it) remembered.insert(it.key(), QColor(it.value().toString()));
+        m_ann->setRememberedColors(remembered);
+    }
+    connect(m_ann, &AnnotationModel::classesChanged, this, [this] {
+        QHash<QString, QColor> remembered = m_ann->rememberedColors();
+        bool grew = false;
+        for (const PathClass& c : m_ann->classes())
+            if (remembered.value(c.name) != c.color) {
+                remembered.insert(c.name, c.color);
+                grew = true;
+            }
+        if (!grew) return;
+        m_ann->setRememberedColors(remembered);
+        QVariantMap out;
+        for (auto it = remembered.cbegin(); it != remembered.cend(); ++it) out.insert(it.key(), it.value().name());
+        QSettings().setValue("annotations/classColors", out);
+    });
     menu->addSeparator();
     m_annActs << menu->addAction(tr("&Import…"), this, &MainWindow::importAnnotations);
     m_annActs << menu->addAction(tr("&Export GeoJSON (QuPath)…"), this, [this] { exportAnnotations(false); });
     m_annActs << menu->addAction(tr("Export &wsi-viewer Layers…"), this, [this] { exportAnnotations(true); });
     menu->addSeparator();
-    m_annActs << menu->addAction(tr("&New Layer"), this, [this] {
-        Layer l;
-        l.name = tr("Layer %1").arg(m_ann->layers().size() + 1);
-        static const QColor palette[] = {QColor(0xFF, 0, 0), QColor(0, 0xA0, 0xFF), QColor(0xFF, 0x99, 0), QColor(0xCC, 0, 0xCC), QColor(0, 0xCC, 0x66)};
-        l.color = palette[m_ann->layers().size() % 5];
-        m_ann->setActiveLayer(m_ann->addLayer(l));
-        refreshLayers();
-    });
+    m_annActs << menu->addAction(tr("&New Layer"), this, [this] { m_layersPanel->newLayer(); });
     m_annActs << menu->addAction(tr("&Clear All…"), this, [this] {
         if (m_ann->featureCount() &&
             QMessageBox::question(this, tr("Clear annotations"), tr("Remove all %1 annotations? This can't be undone.").arg(m_ann->featureCount())) == QMessageBox::Yes)
             m_ann->clear();
     });
 
-    // Layers dock: visibility checkboxes; the current row is where new shapes go.
-    m_layerList = new QListWidget;
-    m_layerDock = new QDockWidget(tr("Layers"), this);
-    m_layerDock->setObjectName("layers");
-    m_layerDock->setWidget(m_layerList);
-    addDockWidget(Qt::RightDockWidgetArea, m_layerDock);
-    connect(m_layerList, &QListWidget::itemChanged, this, [this](QListWidgetItem* it) {
-        m_ann->setLayerVisible(it->data(Qt::UserRole).toULongLong(), it->checkState() == Qt::Checked);
-    });
-    connect(m_layerList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* it) {
-        if (it) m_ann->setActiveLayer(it->data(Qt::UserRole).toULongLong());
-    });
-    // Right-click a layer to lock or unlock it.
-    m_layerList->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_layerList, &QWidget::customContextMenuRequested, this, [this](QPoint pos) {
-        QListWidgetItem* it = m_layerList->itemAt(pos);
-        if (!it) return;
-        const LayerId uid = it->data(Qt::UserRole).toULongLong();
-        const Layer* l = m_ann->layer(uid);
-        if (!l) return;
-        QMenu menu;
-        QAction* lock = menu.addAction(tr("&Locked"));
-        lock->setCheckable(true);
-        lock->setChecked(l->locked);
-        // Operations on all of the layer's (unlocked) shapes.
-        menu.addSeparator();
-        menu.addMenu(operationsMenu(&menu, tr("&Operations on Layer"), [this, uid] {
-            const Layer* layer = m_ann->layer(uid);
-            return layer ? layer->features : std::vector<FeatureId>{};
-        }));
-        if (menu.exec(m_layerList->viewport()->mapToGlobal(pos)) == lock) m_ann->setLayerLocked(uid, lock->isChecked());
-    });
-
-    // Properties dock: the selection's name, class, layer, colour, lock and
-    // measurements.
-    m_props = new PropertiesPanel(m_ann);
-    m_props->mpp = [this] {
+    // Layers and Classes docks.
+    auto mpp = [this] {
         const Slide* s = m_view->slide();
         return s ? QPointF(s->mppX(), s->mppY()) : QPointF();
     };
+    m_layersPanel = new LayersPanel(m_ann);
+    m_layersPanel->mpp = mpp;
+    m_layersPanel->layerOperations = [this](QWidget* parent, LayerId uid) {
+        return operationsMenu(parent, tr("&Operations on Layer"), [this, uid] {
+            const Layer* layer = m_ann->layer(uid);
+            return layer ? layer->features : std::vector<FeatureId>{};
+        });
+    };
+    m_layerDock = new QDockWidget(tr("Layers"), this);
+    m_layerDock->setObjectName("layers");
+    m_layerDock->setWidget(m_layersPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_layerDock);
+    m_classesPanel = new ClassesPanel(m_ann);
+    m_classesPanel->mpp = mpp;
+    m_classesDock = new QDockWidget(tr("Classes"), this);
+    m_classesDock->setObjectName("classes");
+    m_classesDock->setWidget(m_classesPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_classesDock);
+    rebuildClassMenu();
+
+    // Properties dock: the selection's name, class, layer, color, lock and
+    // measurements.
+    m_props = new PropertiesPanel(m_ann);
+    m_props->mpp = mpp;
     m_propsDock = new QDockWidget(tr("Properties"), this);
     m_propsDock->setObjectName("properties");
     m_propsDock->setWidget(m_props);
     addDockWidget(Qt::RightDockWidgetArea, m_propsDock);
     QMenu* viewMenu = menuBar()->actions()[1]->menu();
     viewMenu->addAction(m_layerDock->toggleViewAction());
+    viewMenu->addAction(m_classesDock->toggleViewAction());
     viewMenu->addAction(m_propsDock->toggleViewAction());
     refreshLayers();
 
@@ -821,6 +905,7 @@ void MainWindow::buildAnnotationUi() {
     viewMenuCtx->addSeparator();
     viewMenuCtx->addActions({selAllAct, selNoneAct, selInvAct});
     viewMenuCtx->addSeparator();
+    viewMenuCtx->addMenu(m_classMenu);
     viewMenuCtx->addMenu(operationsMenu(viewMenuCtx, tr("&Operations"), [this] { return m_ann->selection(); }));
     connect(m_view, &SlideView::contextMenuRequested, this, [this, viewMenuCtx](QPointF win, QPoint global) {
         if (!m_view->slide()) return;
@@ -833,7 +918,7 @@ void MainWindow::buildAnnotationUi() {
 
 QMenu* MainWindow::operationsMenu(QWidget* parent, const QString& title, std::function<std::vector<FeatureId>()> operands) {
     auto* m = new QMenu(title, parent);
-    m->setToolTipsVisible(true);  // why an item is greyed out
+    m->setToolTipsVisible(true);  // why an item is grayed out
     std::vector<std::pair<QAction*, ops::Op>> acts;
     for (ops::Op op : ops::kAll) {
         QAction* a = m->addAction(ops::name(op));
@@ -901,7 +986,7 @@ bool MainWindow::askParams(ops::Op op, ops::Params* p) {
                                      : spin(tr("Width each side:"), QStringLiteral("ring"), um ? 10 : 20, 0, len);
         if (op == ops::Op::Offset) form->addRow(new QLabel(tr("A negative distance contracts.")));
         corners = new QComboBox;
-        corners->addItems({tr("Round"), tr("Square"), tr("Mitred")});
+        corners->addItems({tr("Round"), tr("Square"), tr("Mitered")});
         corners->setCurrentIndex(st.value(QStringLiteral("operations/corners"), 0).toInt());
         form->addRow(tr("Corners:"), corners);
         break;
@@ -935,22 +1020,7 @@ bool MainWindow::askParams(ops::Op op, ops::Params* p) {
     return true;
 }
 
-void MainWindow::refreshLayers() {
-    const QSignalBlocker block(m_layerList);
-    m_layerList->clear();
-    const auto& layers = m_ann->layers();
-    for (auto it = layers.rbegin(); it != layers.rend(); ++it) {  // top layer first
-        QPixmap swatch(12, 12);
-        swatch.fill(it->color);
-        auto* item = new QListWidgetItem(QIcon(swatch), it->locked ? tr("%1 (%2, locked)").arg(it->name).arg(it->features.size())
-                                                                  : tr("%1 (%2)").arg(it->name).arg(it->features.size()));
-        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(it->uid));
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(it->visible ? Qt::Checked : Qt::Unchecked);
-        m_layerList->addItem(item);
-        if (it->uid == m_ann->activeLayer()) m_layerList->setCurrentItem(item);
-    }
-}
+void MainWindow::refreshLayers() { m_layersPanel->refresh(); }
 
 void MainWindow::importAnnotations() {
     const QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
@@ -977,6 +1047,7 @@ void MainWindow::exportAnnotations(bool wsiViewer) {
 
 void MainWindow::closeEvent(QCloseEvent* e) {
     flushAutosave();
+    saveLayout();
     e->accept();
 }
 

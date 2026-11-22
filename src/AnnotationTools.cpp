@@ -16,7 +16,7 @@
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-const QColor kSelected(0x00, 0xFF, 0x00);  // wsi-viewer's selection colour
+const QColor kSelected(0x00, 0xFF, 0x00);  // wsi-viewer's selection color
 
 void arrowHead(QPainter& p, QPointF a, QPointF b, double len) {
     const double ang = std::atan2(b.y() - a.y(), b.x() - a.x());
@@ -71,8 +71,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
             layer = m.layer(cur);
             p.setOpacity(layer ? layer->opacity : 1.0);
         }
-        QColor c = f.ownColor();
-        if (!c.isValid()) c = layer ? layer->color : Qt::red;
+        const QColor c = m.colorOf(f);
         const bool sel = m.isSelected(id);
         const double w = (layer ? layer->strokeWidth : 2) * (sel ? 1.5 : 1);
         QPen pen(sel ? kSelected : c, w);
@@ -162,6 +161,7 @@ void AnnotationTool::commit(const QString& tool, const QString& geomType, std::v
     f.id = newFeatureId(tool);
     extra[QStringLiteral("name")] = name;
     f.properties = extra;
+    m_model->applyCurrentClass(f);
     // A new shape becomes the selection, as in QuPath.
     m_model->setSelected(m_model->add(std::move(f), tr("Add %1").arg(name.toLower())));
 }
@@ -207,6 +207,7 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
         proto.geomType = QStringLiteral("Polygon");
         proto.id = newFeatureId(QStringLiteral("brush"));
         proto.properties[QStringLiteral("name")] = tr("Brush");
+        m_model->applyCurrentClass(proto);
         m_cursorWin = e->position();
         if (!m_stroke.begin(k, p, m_brushPx / 2 / scale(), proto)) flash(tr("Select a shape to nudge its border"));
         m_view->invalidateOverlay();
@@ -258,7 +259,7 @@ bool AnnotationTool::mouseMove(QMouseEvent* e) {
         return m_stroke.active();
     }
     if (!m_drawing) return false;
-    if (isAreaTool()) m_view->invalidateOverlay();  // the preview's colour follows the modifiers
+    if (isAreaTool()) m_view->invalidateOverlay();  // the preview's color follows the modifiers
     const QPointF p = m_view->toSlide(e->position());
     m_hover = p;
     if (m_mode == Freehand && QLineF(toWin(m_pts.last()), e->position()).length() >= 2) m_pts.append(p);
@@ -481,6 +482,7 @@ void AnnotationTool::finishArea(const QString& tool, QPolygonF ring, const QStri
     extra.remove(QStringLiteral("radius"));  // the result is a polygon
     extra[QStringLiteral("name")] = name;
     proto.properties = extra;
+    m_model->applyCurrentClass(proto);
     const QString what = name.toLower();
     const QString text = op == Op::Subtract ? tr("Subtract %1").arg(what) : op == Op::Union ? tr("Add %1 to annotation").arg(what) : tr("Add clipped %1").arg(what);
     if (!areaedit::apply(*m_model, op, {{std::move(ring)}}, std::move(proto), text) && op == Op::Subtract)

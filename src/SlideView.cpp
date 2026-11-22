@@ -890,12 +890,12 @@ QPointF SlideView::navToSlide(QPointF p) const {
 void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* quads) {
     if (!m_solidsUploaded) {
         // Premultiplied: QImage::fill premultiplies the QColor.
-        const std::pair<Solid*, QColor> colours[] = {
+        const std::pair<Solid*, QColor> colors[] = {
             {&m_solidBox, QColor(40, 200, 90)},       // view outline (wsi-viewer's green)
             {&m_solidTint, QColor(40, 200, 90, 20)},  // view fill, ~8%
             {&m_solidEdge, QColor(0, 0, 0, 110)},     // hairline around the thumbnail
         };
-        for (const auto& [sol, c] : colours) {
+        for (const auto& [sol, c] : colors) {
             QImage px(1, 1, QImage::Format_RGBA8888_Premultiplied);
             px.fill(c);
             u->uploadTexture(sol->tex.get(), px);
@@ -933,7 +933,7 @@ void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* q
     quads->push_back({r, m_navSrb.get()});
 
     // Visible region, as wsi-viewer draws it: light tint, 2 px outline,
-    // small crosshair at the centre. Clipped to the thumbnail.
+    // small crosshair at the center. Clipped to the thumbnail.
     const QSizeF size = m_slide->size();
     const double kx = r.width() / size.width(), ky = r.height() / size.height();
     const double hw = width() / 2.0 / m_view.scale, hh = height() / 2.0 / m_view.scale;
@@ -1047,7 +1047,7 @@ void SlideView::wheelEvent(QWheelEvent* e) {
     if (!m_slide) return;
     if (m_tool && m_tool->wheel(e)) return;
     // 120 units per notch; 1.2x per notch, wheel up zooms in unless inverted.
-    // Over the navigator, zoom about the view centre.
+    // Over the navigator, zoom about the view center.
     const int delta = invertWheel ? -e->angleDelta().y() : e->angleDelta().y();
     if (!delta) return;
     const QPointF at = navigatorRect().contains(e->position()) ? QPointF(width() / 2.0, height() / 2.0) : e->position();

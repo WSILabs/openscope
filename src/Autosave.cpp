@@ -59,7 +59,7 @@ bool save(const AnnotationModel& m, const QString& key, const QString& slidePath
         if (error) *error = QStringLiteral("can't read the slide to identify it");
         return false;
     }
-    if (!m.featureCount()) {
+    if (!m.featureCount() && m.classes().empty()) {
         QFile::remove(path);
         return true;
     }
