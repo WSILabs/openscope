@@ -7,15 +7,16 @@
 #include <QPalette>
 #include <QSvgRenderer>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
 
 class FaIconEngine : public QIconEngine {
 public:
-    explicit FaIconEngine(QString name) : m_name(std::move(name)) {}
+    FaIconEngine(QString name, bool minus) : m_name(std::move(name)), m_minus(minus) {}
 
-    QIconEngine* clone() const override { return new FaIconEngine(m_name); }
+    QIconEngine* clone() const override { return new FaIconEngine(m_name, m_minus); }
 
     void paint(QPainter* p, const QRect& rect, QIcon::Mode mode, QIcon::State state) override {
         const qreal dpr = p->device() ? p->device()->devicePixelRatioF() : 1.0;
@@ -38,7 +39,10 @@ public:
             // Font Awesome glyphs are 512 high with varying widths: fit, centred.
             QSizeF s = svg.defaultSize();
             s.scale(px, Qt::KeepAspectRatio);
-            const QRectF target(QPointF((px.width() - s.width()) / 2, (px.height() - s.height()) / 2), s);
+            if (m_minus) s *= 0.85;  // room for the badge
+            const QRectF target(QPointF(m_minus ? px.width() - s.width() : (px.width() - s.width()) / 2,
+                                        m_minus ? 0 : (px.height() - s.height()) / 2),
+                                s);
             QPainter p(&img);
             p.setRenderHint(QPainter::Antialiasing);
             svg.render(&p, target);
@@ -49,6 +53,21 @@ public:
                                                      : pal.color(QPalette::ButtonText);
             p.setCompositionMode(QPainter::CompositionMode_SourceIn);
             p.fillRect(img.rect(), c);
+            if (m_minus) {
+                // A minus in a cleared circle at the bottom left.
+                const double d = px.height() * 0.5;
+                const QRectF badge(0, px.height() - d, d, d);
+                p.setCompositionMode(QPainter::CompositionMode_Clear);
+                p.setPen(Qt::NoPen);
+                p.setBrush(Qt::black);
+                p.drawEllipse(badge.adjusted(-d * 0.12, -d * 0.12, d * 0.12, d * 0.12));
+                p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                p.setBrush(c);
+                p.drawEllipse(badge);
+                p.setCompositionMode(QPainter::CompositionMode_Clear);
+                const double bar = std::max(1.0, d * 0.18);
+                p.drawRect(QRectF(badge.left() + d * 0.22, badge.center().y() - bar / 2, d * 0.56, bar));
+            }
         }
         QPixmap pm = QPixmap::fromImage(std::move(img));
         pm.setDevicePixelRatio(scale);
@@ -58,11 +77,12 @@ public:
 
 private:
     QString m_name;
+    bool m_minus;
     QHash<QString, QPixmap> m_cache;
 };
 
 }  // namespace
 
-QIcon faIcon(const QString& name) {
-    return QIcon(new FaIconEngine(name));
+QIcon faIcon(const QString& name, bool minus) {
+    return QIcon(new FaIconEngine(name, minus));
 }

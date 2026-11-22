@@ -10,6 +10,7 @@
 #include <QCloseEvent>
 #include <QListWidget>
 #include <QToolBar>
+#include <QToolButton>
 #include <QUndoStack>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -196,13 +197,17 @@ MainWindow::MainWindow() {
                               "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 4/10/20/40× objectives. "
                               "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop. "
                               "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
-                              "Annotations: pick a tool on the left toolbar (V P L A G R C F, as in wsi-viewer, or 1–8); the middle button always pans. Polygon: click vertices, "
+                              "Annotations: pick a tool on the left toolbar (V P L A G R C F B, or 1–9; M and O for box and lasso select); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
                               "Click to select, Ctrl+click to add or remove, Shift+drag for a box, Ctrl+A for all; Delete removes. Esc cancels. "
                               "Drag a selected shape to move it (arrow keys nudge); drag its vertex handles, Shift+drag or double-click an edge to add a vertex, "
                               "Alt+click one to remove it. Ctrl+T scales and rotates. Cut, copy, paste and duplicate work as usual. "
-                              "Box select (M) and lasso select (O) pick the shapes inside (Shift adds, Alt takes away); with Select Vertices (Shift+V) "
-                              "they pick vertices, which move, nudge and delete together. "
+                              "Box select (M) and lasso select (O) pick the shapes inside (Shift adds, Alt takes away); their vertex versions "
+                              "pick vertices, which move, nudge and delete together. "
+                              "Polygon, rectangle, circle and freehand: Shift adds to the selected shape, Alt subtracts (or use the subtract version), "
+                              "Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch. "
+                              "Brush (B) paints into the selected shape, the eraser cuts, Nudge Border pushes the border; Alt+wheel sizes the brush. "
+                              "Hold or right-click a tool for its versions; pressing its key again cycles them. "
 
                               "Annotations are saved automatically for each slide; export them to share.<br><br>"
                               "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0."));
@@ -635,49 +640,101 @@ void MainWindow::buildAnnotationUi() {
     bar->setObjectName("annotationTools");
     bar->setIconSize(QSize(18, 18));
     addToolBar(Qt::LeftToolBarArea, bar);
+    // Tool slots, as in Photoshop: a slot with several versions is one button
+    // with a flyout (press and hold, or right-click); it shows the version
+    // used last. The slot's key picks that version, or the next one when the
+    // slot's tool is already in use.
     auto* group = new QActionGroup(this);
-    const struct { AnnotationTool::Mode mode; const char* label; const char* icon; Qt::Key key; } tools[] = {
-        {AnnotationTool::Select, QT_TR_NOOP("Select / Pan"), "hand-pointer", Qt::Key_V},
-        {AnnotationTool::BoxSelect, QT_TR_NOOP("Box Select"), "select-box", Qt::Key_M},
-        {AnnotationTool::LassoSelect, QT_TR_NOOP("Lasso Select"), "select-lasso", Qt::Key_O},
-        {AnnotationTool::Point, QT_TR_NOOP("Point"), "location-dot", Qt::Key_P},
-        {AnnotationTool::Line, QT_TR_NOOP("Line"), "minus", Qt::Key_L},
-        {AnnotationTool::Arrow, QT_TR_NOOP("Arrow"), "arrow-right", Qt::Key_A},
-        {AnnotationTool::Polygon, QT_TR_NOOP("Polygon"), "draw-polygon", Qt::Key_G},
-        {AnnotationTool::Rectangle, QT_TR_NOOP("Rectangle"), "square", Qt::Key_R},
-        {AnnotationTool::Circle, QT_TR_NOOP("Circle"), "circle", Qt::Key_C},
-        {AnnotationTool::Freehand, QT_TR_NOOP("Freehand"), "pen", Qt::Key_F},
+    using T = AnnotationTool;
+    struct Version {
+        T::Mode mode;
+        bool alt;  // box/lasso: vertices; area tools: subtract
+        const char* label;
+        const char* icon;
     };
-    int n = 0;
-    for (const auto& t : tools) {
-        QAction* a = group->addAction(faIcon(QLatin1String(t.icon)), tr(t.label));
-        a->setCheckable(true);
-        // 1-8 for the select tool and the drawing tools.
-        const bool areaSelect = t.mode == AnnotationTool::BoxSelect || t.mode == AnnotationTool::LassoSelect;
-        if (areaSelect) a->setShortcut(QKeySequence(t.key));
-        else a->setShortcuts({QKeySequence(t.key), QKeySequence(Qt::Key_1 + n++)});
-        setTip(a);
-        a->setChecked(t.mode == AnnotationTool::Select);
-        if (t.mode == AnnotationTool::Select) m_selectAct = a;
-        const AnnotationTool::Mode mode = t.mode;
-        connect(a, &QAction::triggered, this, [this, mode] { m_tool->setMode(mode); });
-        bar->addAction(a);
-        menu->addAction(a);
-        m_annActs << a;
-        if (t.mode == AnnotationTool::LassoSelect) {
-            QAction* v = new QAction(faIcon(QStringLiteral("select-vertices")), tr("Select Vertices"), this);
-            v->setCheckable(true);
-            v->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_V));
-            setTip(v);
-            v->setToolTip(v->toolTip() + tr(": box and lasso select pick vertices instead of whole shapes. "
-                                            "Drag one to move them all; arrow keys nudge them, Delete removes them"));
-            connect(v, &QAction::toggled, this, [this](bool on) { m_tool->setVertexMode(on); });
-            bar->addAction(v);
-            menu->addAction(v);
-            menu->addSeparator();
-            m_annActs << v;
+    struct ToolSlot {
+        Qt::Key key;
+        bool numbered;  // 1-9, in order
+        std::vector<Version> versions;
+    };
+    const std::vector<ToolSlot> toolSlots = {
+        {Qt::Key_V, true, {{T::Select, false, QT_TR_NOOP("Select / Pan"), "hand-pointer"}}},
+        {Qt::Key_M, false, {{T::BoxSelect, false, QT_TR_NOOP("Box Select"), "select-box"},
+                            {T::BoxSelect, true, QT_TR_NOOP("Box Select Vertices"), "select-box-vertices"}}},
+        {Qt::Key_O, false, {{T::LassoSelect, false, QT_TR_NOOP("Lasso Select"), "select-lasso"},
+                            {T::LassoSelect, true, QT_TR_NOOP("Lasso Select Vertices"), "select-lasso-vertices"}}},
+        {Qt::Key_P, true, {{T::Point, false, QT_TR_NOOP("Point"), "location-dot"}}},
+        {Qt::Key_L, true, {{T::Line, false, QT_TR_NOOP("Line"), "minus"}}},
+        {Qt::Key_A, true, {{T::Arrow, false, QT_TR_NOOP("Arrow"), "arrow-right"}}},
+        {Qt::Key_G, true, {{T::Polygon, false, QT_TR_NOOP("Polygon"), "draw-polygon"},
+                           {T::Polygon, true, QT_TR_NOOP("Polygon (Subtract)"), "draw-polygon"}}},
+        {Qt::Key_R, true, {{T::Rectangle, false, QT_TR_NOOP("Rectangle"), "square"},
+                           {T::Rectangle, true, QT_TR_NOOP("Rectangle (Subtract)"), "square"}}},
+        {Qt::Key_C, true, {{T::Circle, false, QT_TR_NOOP("Circle"), "circle"},
+                           {T::Circle, true, QT_TR_NOOP("Circle (Subtract)"), "circle"}}},
+        {Qt::Key_F, true, {{T::Freehand, false, QT_TR_NOOP("Freehand"), "pen"},
+                           {T::Freehand, true, QT_TR_NOOP("Freehand (Subtract)"), "pen"}}},
+        {Qt::Key_B, true, {{T::Brush, false, QT_TR_NOOP("Brush"), "paintbrush"},
+                           {T::Eraser, false, QT_TR_NOOP("Eraser"), "eraser"},
+                           {T::Nudge, false, QT_TR_NOOP("Nudge Border"), "hand"}}},
+    };
+    int number = 0;
+    for (const ToolSlot& slot : toolSlots) {
+        QList<QKeySequence> keys{QKeySequence(slot.key)};
+        if (slot.numbered) keys << QKeySequence(Qt::Key_1 + number++);
+        QStringList keyText;
+        for (const QKeySequence& k : keys) keyText << k.toString(QKeySequence::NativeText);
+        QList<QAction*> acts;
+        for (const Version& v : slot.versions) {
+            const bool select = v.mode == T::BoxSelect || v.mode == T::LassoSelect;
+            QAction* a = group->addAction(faIcon(QLatin1String(v.icon), v.alt && !select), tr(v.label));
+            a->setCheckable(true);
+            setTip(a, keyText.join(QStringLiteral(", ")));
+            const T::Mode mode = v.mode;
+            const bool alt = v.alt;
+            connect(a, &QAction::triggered, this, [this, mode, alt, select] {
+                m_tool->setVertexMode(select && alt);
+                m_tool->setSubtract(!select && alt);
+                m_tool->setMode(mode);
+            });
+            menu->addAction(a);
+            m_annActs << a;
+            acts << a;
         }
+        QToolButton* button = nullptr;
+        if (acts.size() == 1) {
+            bar->addAction(acts[0]);
+        } else {
+            button = new QToolButton(bar);
+            auto* flyout = new QMenu(button);
+            flyout->addActions(acts);
+            button->setMenu(flyout);
+            button->setPopupMode(QToolButton::DelayedPopup);  // the style draws the corner triangle
+            button->setDefaultAction(acts[0]);
+            button->setAutoRaise(true);
+            button->setIconSize(bar->iconSize());
+            button->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(button, &QWidget::customContextMenuRequested, button, &QToolButton::showMenu);
+            for (QAction* a : acts) connect(a, &QAction::triggered, button, [button, a] { button->setDefaultAction(a); });
+            bar->addWidget(button);
+        }
+        QAction* key = new QAction(this);
+        key->setShortcuts(keys);
+        connect(key, &QAction::triggered, this, [group, acts, button] {
+            const qsizetype i = acts.indexOf(group->checkedAction());
+            QAction* next = i >= 0 ? acts[(i + 1) % acts.size()] : button ? button->defaultAction() : acts[0];
+            next->trigger();
+        });
+        addAction(key);
+        m_annActs << key;
+        if (slot.versions[0].mode == T::Select) {
+            m_selectAct = acts[0];
+            m_selectAct->setChecked(true);
+        }
+        if (slot.key == Qt::Key_O || slot.key == Qt::Key_A || slot.key == Qt::Key_F) menu->addSeparator();
     }
+    m_tool->setBrushSize(QSettings().value("annotations/brushSize", 40).toDouble());
+    connect(m_tool, &AnnotationTool::brushSizeChanged, this, [](double px) { QSettings().setValue("annotations/brushSize", px); });
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});

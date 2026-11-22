@@ -48,6 +48,8 @@ public:
     virtual bool mouseRelease(QMouseEvent*) { return false; }
     virtual bool mouseDoubleClick(QMouseEvent*) { return false; }
     virtual bool keyPress(QKeyEvent*) { return false; }
+    virtual bool wheel(QWheelEvent*) { return false; }
+    virtual void leave() {}  // the pointer left the view
     // In-progress shape, painted in window coordinates into the HUD overlay.
     virtual void paintPreview(QPainter&) {}
     virtual QRect previewRect() const { return {}; }

@@ -303,6 +303,12 @@ public:
 
 // ---- model ----------------------------------------------------------------
 
+// The area to repaint for a feature. A point's bounds have no size, and
+// QRectF calls such a rect null: united() skips it and a null area means
+// "repaint everything" (or, in setSelection, nothing). A little padding
+// keeps it a real area.
+static QRectF dirtyArea(const QRectF& bounds) { return bounds.adjusted(-0.5, -0.5, 0.5, 0.5); }
+
 AnnotationModel::AnnotationModel() = default;
 
 void AnnotationModel::beginEdit() { ++m_editDepth; }
@@ -419,7 +425,7 @@ FeatureId AnnotationModel::insertFeature(Feature f, FeatureId id, size_t order) 
     m_features.emplace(id, std::move(f));
     if (order >= l->features.size()) l->features.push_back(id);
     else l->features.insert(l->features.begin() + qsizetype(order), id);
-    if (!m_batch) notify(b, true, false);  // layers: counts
+    if (!m_batch) notify(dirtyArea(b), true, false);  // layers: counts
     return id;
 }
 
@@ -437,7 +443,7 @@ Feature AnnotationModel::takeFeature(FeatureId id, size_t* order) {
     }
     const bool wasSelected = m_selSet.erase(id) != 0;
     if (wasSelected) m_selection.erase(std::find(m_selection.begin(), m_selection.end(), id));
-    notify(f.bounds, true, wasSelected);
+    notify(dirtyArea(f.bounds), true, wasSelected);
     return f;
 }
 
@@ -455,7 +461,7 @@ Feature AnnotationModel::replaceFeature(FeatureId id, Feature f) {
         if (Layer* l = layerMut(old.layer)) l->features.erase(std::find(l->features.begin(), l->features.end(), id));
         layerMut(f.layer)->features.push_back(id);
     }
-    const QRectF dirty = old.bounds.united(f.bounds);
+    const QRectF dirty = dirtyArea(old.bounds).united(dirtyArea(f.bounds));
     it->second = std::move(f);
     notify(dirty, moved, m_selSet.count(id) != 0);  // selection: e.g. the properties panel's measurements
     return old;
@@ -530,7 +536,7 @@ void AnnotationModel::setSelection(std::vector<FeatureId> ids) {
     size_t n = 0;
     auto touch = [&](FeatureId id) {
         if (++n > kMaxDirty) return;
-        if (const Feature* f = feature(id)) dirty = dirty.isNull() ? f->bounds : dirty.united(f->bounds);
+        if (const Feature* f = feature(id)) dirty = dirty.united(dirtyArea(f->bounds));
     };
     for (FeatureId id : m_selection)
         if (!set.count(id)) touch(id);

@@ -486,6 +486,9 @@ bool SlideView::event(QEvent* e) {
             m_hasSwapChain = false;
         }
         break;
+    case QEvent::Leave:
+        if (m_tool) m_tool->leave();
+        break;
     case QEvent::DragEnter: {
         auto* de = static_cast<QDragEnterEvent*>(e);
         if (de->mimeData()->hasUrls()) de->acceptProposedAction();
@@ -1038,6 +1041,7 @@ void SlideView::mouseDoubleClickEvent(QMouseEvent* e) {
 
 void SlideView::wheelEvent(QWheelEvent* e) {
     if (!m_slide) return;
+    if (m_tool && m_tool->wheel(e)) return;
     // 120 units per notch; 1.2x per notch, wheel up zooms in unless inverted.
     // Over the navigator, zoom about the view centre.
     const int delta = invertWheel ? -e->angleDelta().y() : e->angleDelta().y();

@@ -9,4 +9,6 @@
 #include <QString>
 
 // `name` is a file in resources/icons without the extension, e.g. "map".
-QIcon faIcon(const QString& name);
+// `minus` adds a small minus badge (bottom left): the subtract versions of
+// the drawing tools.
+QIcon faIcon(const QString& name, bool minus = false);

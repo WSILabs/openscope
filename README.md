@@ -88,8 +88,10 @@ to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
 direction) and sets the GPU tile cache. Annotation tools
-are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8; M and O
-for box and lasso select). Click
+are on the left toolbar (V P L A G R C F as in wsi-viewer, B for the
+brushes, or 1–9; M and O for box and lasso select). A tool with a small
+corner triangle has versions: press and hold or right-click it to pick one,
+or press its key again to cycle through them. Click
 selects, Ctrl+click adds or removes, Shift+drag selects everything inside a
 box (Ctrl+Shift+drag adds), Ctrl+A selects all; Delete removes the selection
 (locked annotations stay); Esc cancels. Right-click a layer to lock it.
@@ -103,11 +105,25 @@ round the selection (Shift: keep proportions or snap to 15°; Alt: about
 the centre; Enter keeps, Esc puts it back). Cut, copy, paste (under the
 cursor) and duplicate (Ctrl+D) use GeoJSON on the clipboard.
 Box select (M) and lasso select (O) pick the shapes entirely inside (Shift
-adds, Alt takes away; a click picks the shape under it). With Select
-Vertices (Shift+V) on, they pick vertices instead, across shapes: drag one
-to move them all, arrow keys nudge them, Delete removes them (a shape with
-every vertex picked goes), Esc lets go. In the select tool, Shift+click a
-vertex handle to add it.
+adds, Alt takes away; a click picks the shape under it). Their vertex
+versions pick vertices instead, across shapes: drag one to move them all,
+arrow keys nudge them, Delete removes them (a shape with every vertex
+picked goes), Esc lets go. In the select tool, Shift+click a vertex handle
+to add it.
+Polygon, rectangle, circle and freehand each have a subtract version. In
+either, Shift adds the new shape to the selected one and Alt subtracts it
+(in the subtract version, Alt makes a new shape instead), so holes are a
+matter of picking the subtract version and drawing; with nothing selected,
+subtracting cuts the unlocked shapes of the current layer under it.
+Ctrl+Shift clips the new shape to the selection. The preview turns red when
+subtracting, green when adding to a shape. A freehand stroke from a selected
+shape's border back to it redraws that stretch of border.
+Brush (B) paints into the selected shape (or starts a new one), the eraser
+cuts holes and pieces out of it (or out of whatever is under it), and Nudge
+Border pushes the selected shape's border with the circle: out when you
+start inside, in when you start outside. Alt+wheel sizes the circle (in
+screen pixels); Alt while painting swaps brush and eraser. Each stroke is
+one undo step; Esc cancels one in progress.
 
 
 

@@ -11,6 +11,7 @@
 #include <QTest>
 
 #include <QClipboard>
+#include <QWheelEvent>
 #include <QGuiApplication>
 #include <QStandardPaths>
 
@@ -71,6 +72,7 @@ private slots:
     void geometryOffsetSimplify();
     void modifyUndo();
     void multiSelect();
+    void pointRepaintArea();
     void locking();
     void autosaveRoundTrip();
     void vertexEdits();
@@ -88,6 +90,10 @@ private slots:
     void clipboard();
     void boxAndLassoSelect();
     void vertexSelection();
+    void addSubtractClip();
+    void brushAndEraser();
+    void nudgeBorder();
+    void penRedraw();
     void wheelZoom();
     void zoomLimits();
     void escapeReachesWindow();
@@ -426,6 +432,47 @@ void TestAnnotations::multiSelect() {
     QVERIFY(m.selection().empty());
     m.setLayerVisible(m.layers()[0].uid, true);
     QCOMPARE(m.visibleWithin(QRectF(-1, -1, 32, 12)), (std::vector<FeatureId>{a, b}));
+}
+
+// A point has no size; selecting, editing or removing it must still mark
+// its tiles for repainting (a null area would be skipped or mean "all").
+void TestAnnotations::pointRepaintArea() {
+    AnnotationModel m;
+    Feature pt;
+    pt.geomType = "Point";
+    pt.parts = {{QPolygonF{QPointF(500, 700)}}};
+    std::vector<QRectF> areas;
+    connect(&m, &AnnotationModel::changed, &m, [&](QRectF r) { areas.push_back(r); });
+    const FeatureId a = m.add(pt, "add");
+    Feature pt2 = pt;
+    pt2.parts = {{QPolygonF{QPointF(900, 100)}}};
+    const FeatureId b = m.add(pt2, "add");
+    auto check = [&](const char* what) {
+        QVERIFY2(!areas.empty(), what);
+        QVERIFY2(!areas.back().isNull(), what);
+    };
+    areas.clear();
+    m.setSelected(a);
+    check("select");
+    QVERIFY(areas.back().contains(QPointF(500, 700)));
+    areas.clear();
+    m.setSelection({a, b});  // adds b
+    check("add to selection");
+    QVERIFY(areas.back().contains(QPointF(900, 100)));
+    areas.clear();
+    m.setSelection({b});  // deselects a
+    check("deselect");
+    QVERIFY(areas.back().contains(QPointF(500, 700)));
+    areas.clear();
+    Feature moved = *m.feature(b);
+    moved.parts = {{QPolygonF{QPointF(950, 150)}}};
+    m.modify(b, moved, "move");
+    check("move");
+    QVERIFY(areas.back().contains(QPointF(900, 100)) && areas.back().contains(QPointF(950, 150)));
+    areas.clear();
+    m.remove({a}, "remove");
+    check("remove");
+    QVERIFY(areas.back().contains(QPointF(500, 700)));
 }
 
 void TestAnnotations::locking() {
@@ -912,6 +959,196 @@ void TestAnnotations::vertexSelection() {
     QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(400, 300));
     QCOMPARE(ed->selectedVertexCount(), 1);
     QCOMPARE(ed->hitAt({400, 300}), SelectEditor::Hit::SelectedVertex);
+}
+
+static Feature winSquare(QPointF tl, double side) {
+    Feature f;
+    f.geomType = "Polygon";
+    f.parts = {{QPolygonF{lv(tl), lv(tl + QPointF(side, 0)), lv(tl + QPointF(side, side)), lv(tl + QPointF(0, side)), lv(tl)}}};
+    return f;
+}
+
+static double areaOf(const AnnotationModel& m, FeatureId id) { return geom::area(geom::fromFeature(*m.feature(id))); }
+
+void TestAnnotations::addSubtractClip() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::Rectangle);
+    // Window px are 2 level-0 px: a 100 px square is 200 x 200.
+    drag(view.get(), {400, 300}, {500, 400});
+    QCOMPARE(m.featureCount(), size_t(1));
+    const FeatureId a = m.selected();
+    QCOMPARE(areaOf(m, a), 40000.0);
+
+    // Alt: a hole in the selected shape, one undo step.
+    const int n0 = m.undoStack()->index();
+    drag(view.get(), {430, 330}, {470, 370}, Qt::AltModifier);
+    QCOMPARE(m.featureCount(), size_t(1));
+    QCOMPARE(geom::holeCount(geom::fromFeature(*m.feature(a))), 1);
+    QCOMPARE(areaOf(m, a), 40000.0 - 6400.0);
+    QCOMPARE(m.undoStack()->index(), n0 + 1);
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    // Shift: added to it.
+    drag(view.get(), {480, 320}, {560, 380}, Qt::ShiftModifier);
+    QCOMPARE(m.featureCount(), size_t(1));
+    QCOMPARE(areaOf(m, a), 40000.0 - 6400.0 + 120.0 * 120.0);
+    QVERIFY(!m.feature(a)->properties.contains("radius"));
+
+    // The subtract version, nothing selected: cuts what's under it.
+    tool.setSubtract(true);
+    m.setSelected(0);
+    const double before = areaOf(m, a);
+    drag(view.get(), {380, 280}, {420, 420});
+    QCOMPARE(m.featureCount(), size_t(1));
+    QCOMPARE(areaOf(m, a), before - 40.0 * 200.0);
+    // ...and Alt there makes a new shape; a cut that empties a shape removes it.
+    drag(view.get(), {600, 300}, {620, 320}, Qt::AltModifier);
+    QCOMPARE(m.featureCount(), size_t(2));
+    const FeatureId small = m.selected();
+    m.setSelected(0);
+    drag(view.get(), {590, 290}, {630, 330});
+    QCOMPARE(m.featureCount(), size_t(1));
+    QVERIFY(!m.feature(small));
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(2));
+
+    // Ctrl+Shift clips the new shape to the selection.
+    tool.setSubtract(false);
+    m.setSelected(small);  // window (600,300)-(620,320)
+    drag(view.get(), {610, 310}, {640, 340}, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(m.featureCount(), size_t(3));
+    QCOMPARE(areaOf(m, m.selected()), 20.0 * 20.0);
+}
+
+void TestAnnotations::brushAndEraser() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::Brush);
+    tool.setBrushSize(20);  // screen px: radius 20 level-0 px at this zoom
+
+    // A stroke with nothing selected starts a shape: one undo step.
+    const int n0 = m.undoStack()->index();
+    drag(view.get(), {300, 500}, {360, 500});
+    QCOMPARE(m.featureCount(), size_t(1));
+    const FeatureId id = m.selected();
+    QVERIFY(id);
+    QCOMPARE(m.undoStack()->index(), n0 + 1);
+    const double capsule = 120.0 * 40.0 + 3.14159265 * 20.0 * 20.0;
+    QVERIFY(std::abs(areaOf(m, id) - capsule) < capsule * 0.03);
+    // Another stroke adds to the selected shape.
+    drag(view.get(), {360, 500}, {360, 540});
+    QCOMPARE(m.featureCount(), size_t(1));
+    QVERIFY(areaOf(m, id) > capsule * 1.4);
+    QCOMPARE(m.undoStack()->index(), n0 + 2);
+
+    // The eraser across the band cuts it in two.
+    tool.setMode(AnnotationTool::Eraser);
+    drag(view.get(), {330, 470}, {330, 530});
+    QCOMPARE(m.featureCount(), size_t(1));
+    QCOMPARE(m.feature(id)->parts.size(), size_t(2));
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(id)->parts.size(), size_t(1));
+    // Alt swaps brush and eraser.
+    tool.setMode(AnnotationTool::Brush);
+    drag(view.get(), {330, 470}, {330, 530}, Qt::AltModifier);
+    QCOMPARE(m.feature(id)->parts.size(), size_t(2));
+
+    // The size is in screen px: at twice the zoom, a dab covers a quarter
+    // of the level-0 area.
+    m.setSelected(0);
+    view->setViewport({10000, 10000, 1.0});
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(100, 100));
+    const double dab = 3.14159265 * 10.0 * 10.0;
+    QVERIFY2(std::abs(areaOf(m, m.selected()) - dab) < dab * 0.05, qPrintable(QString::number(areaOf(m, m.selected()))));  // simplified by 0.5 px
+    view->setViewport({10000, 10000, 0.5});
+
+    // Alt+wheel sizes it (and doesn't zoom).
+    const double z = view->viewport().scale;
+    QWheelEvent wheel(QPointF(400, 300), view->mapToGlobal(QPointF(400, 300)), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::AltModifier,
+                      Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(view.get(), &wheel);
+    QCOMPARE(view->viewport().scale, z);
+    QVERIFY(tool.brushSize() > 22 && tool.brushSize() < 24);
+
+    // Esc mid-stroke puts things back.
+    const size_t count = m.featureCount();
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, QPoint(600, 200));
+    QTest::mouseMove(view.get(), QPoint(650, 200));
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, QPoint(650, 200));
+    QCOMPARE(m.featureCount(), count);
+}
+
+void TestAnnotations::nudgeBorder() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::Nudge);
+    tool.setBrushSize(20);
+    const FeatureId a = m.add(winSquare({400, 300}, 100), "square");
+
+    // Nothing selected: nothing happens.
+    const int n0 = m.undoStack()->index();
+    drag(view.get(), {450, 350}, {520, 350});
+    QCOMPARE(m.undoStack()->index(), n0);
+    QCOMPARE(m.featureCount(), size_t(1));
+
+    m.setSelected(a);
+    // From inside: the border moves out with the circle.
+    drag(view.get(), {450, 350}, {520, 350});
+    QVERIFY(areaOf(m, a) > 40000 + 1500);
+    QVERIFY(m.feature(a)->bounds.right() >= lv({528, 0}).x());
+    QCOMPARE(m.undoStack()->index(), n0 + 1);
+    QCOMPARE(m.feature(a)->parts.size(), size_t(1));
+    m.undoStack()->undo();
+    // From outside: it moves in.
+    drag(view.get(), {550, 350}, {470, 350});
+    QVERIFY(areaOf(m, a) < 40000 - 1500);
+    QCOMPARE(m.featureCount(), size_t(1));
+    m.undoStack()->undo();
+    QCOMPARE(areaOf(m, a), 40000.0);
+    // Not reaching the border: left alone, no undo step.
+    const int n1 = m.undoStack()->index();
+    drag(view.get(), {440, 350}, {460, 350});
+    QCOMPARE(m.undoStack()->index(), n1);
+    QCOMPARE(m.feature(a)->parts[0][0].size(), qsizetype(5));
+}
+
+void TestAnnotations::penRedraw() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    const FeatureId a = m.add(winSquare({400, 300}, 100), "square");
+    m.setSelected(a);
+    tool.setMode(AnnotationTool::Freehand);
+    // From the top edge, up and over, back to it: a bump.
+    const std::vector<QPoint> pts{{420, 300}, {425, 280}, {440, 265}, {460, 262}, {475, 280}, {480, 300}};
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, pts[0]);
+    for (size_t i = 1; i < pts.size(); ++i) QTest::mouseMove(view.get(), pts[i]);
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, pts.back());
+    QCOMPARE(m.featureCount(), size_t(1));
+    QVERIFY(areaOf(m, a) > 40000 + 3000);
+    QVERIFY(m.feature(a)->bounds.top() < lv({0, 270}).y());
+    QCOMPARE(m.feature(a)->bounds.bottom(), lv({0, 400}).y());  // the rest stays
+    // Inward: a notch.
+    m.undoStack()->undo();
+    const std::vector<QPoint> in{{420, 300}, {430, 320}, {450, 335}, {470, 320}, {480, 300}};
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, in[0]);
+    for (size_t i = 1; i < in.size(); ++i) QTest::mouseMove(view.get(), in[i]);
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, in.back());
+    QCOMPARE(m.featureCount(), size_t(1));
+    QVERIFY(areaOf(m, a) < 40000 - 2000);
+    QVERIFY(areaOf(m, a) > 30000);
 }
 
 void TestAnnotations::moveAndNudge() {
