@@ -964,6 +964,10 @@ void SlideView::mousePressEvent(QMouseEvent* e) {
         return;
     }
     if (m_tool && m_tool->mousePress(e)) return;
+    if (e->button() == Qt::RightButton) {
+        emit contextMenuRequested(e->position(), e->globalPosition().toPoint());
+        return;
+    }
     if ((e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && m_slide) {
         m_dragging = true;
         m_atFit = false;

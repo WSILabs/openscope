@@ -155,6 +155,7 @@ public:
     void setSelected(FeatureId id);  // just this one (0 = none)
     void toggleSelected(FeatureId id);
     void selectAll();                // everything in the visible layers
+    void invertSelection();  // the shapes in visible layers that aren't selected
     // The selected features that can be edited (not locked).
     std::vector<FeatureId> editableSelection() const;
 

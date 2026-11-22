@@ -1,5 +1,6 @@
 #include "Geometry.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "Annotations.h"
@@ -138,6 +139,36 @@ MultiPolygon simplify(const MultiPolygon& a, double tol) {
     C::PolyTree64 tree;
     c.Execute(C::ClipType::Union, C::FillRule::NonZero, tree);
     return fromTree(tree);
+}
+
+QPolygonF simplifyLine(const QPolygonF& line, double tol) {
+    if (line.size() < 3) return line;
+    const C::Path64 path = C::SimplifyPath(toPath(line, false), tol * kScale, false);
+    QPolygonF out;
+    out.reserve(qsizetype(path.size()));
+    for (const C::Point64& q : path) out.append(QPointF(double(q.x) / kScale, double(q.y) / kScale));
+    return out.size() >= 2 ? out : line;
+}
+
+QPolygonF convexHull(std::vector<QPointF> pts) {
+    // Andrew's monotone chain.
+    std::sort(pts.begin(), pts.end(), [](QPointF a, QPointF b) { return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y()); });
+    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+    if (pts.size() < 3) return {};
+    auto cross = [](QPointF o, QPointF a, QPointF b) { return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x()); };
+    std::vector<QPointF> h(2 * pts.size());
+    size_t k = 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        while (k >= 2 && cross(h[k - 2], h[k - 1], pts[i]) <= 0) --k;
+        h[k++] = pts[i];
+    }
+    for (size_t i = pts.size() - 1, t = k + 1; i-- > 0;) {
+        while (k >= t && cross(h[k - 2], h[k - 1], pts[i]) <= 0) --k;
+        h[k++] = pts[i];
+    }
+    h.resize(k);  // the last point repeats the first: a closed ring
+    if (h.size() < 4) return {};
+    return QPolygonF(h.begin(), h.end());
 }
 
 double ringArea(const QPolygonF& ring) {

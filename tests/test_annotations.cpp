@@ -19,6 +19,7 @@
 #include "Annotations.h"
 #include "Autosave.h"
 #include "Geometry.h"
+#include "Operations.h"
 #include "Slide.h"
 #include "SlideView.h"
 
@@ -70,9 +71,13 @@ private slots:
     void negativeCoordinates();
     void geometryBooleans();
     void geometryOffsetSimplify();
+    void operationsCombine();
+    void operationsShape();
+    void operationsSplit();
     void modifyUndo();
     void multiSelect();
     void pointRepaintArea();
+    void invertSelection();
     void locking();
     void autosaveRoundTrip();
     void vertexEdits();
@@ -364,6 +369,197 @@ void TestAnnotations::geometryOffsetSimplify() {
 
 // ---- edits, selection, locking, autosave ----------------------------------
 
+static Feature polyFeature(geom::MultiPolygon mp, const QString& id = {}) {
+    Feature f;
+    f.id = id;
+    geom::setGeometry(f, std::move(mp));
+    return f;
+}
+static Feature lineFeature(QPolygonF pts) {
+    Feature f;
+    f.geomType = "LineString";
+    f.parts = {{pts}};
+    f.properties["type"] = "line";
+    return f;
+}
+static double fArea(const AnnotationModel& m, FeatureId id) { return geom::area(geom::fromFeature(*m.feature(id))); }
+
+void TestAnnotations::operationsCombine() {
+    using ops::Op;
+    AnnotationModel m;
+    const FeatureId a = m.add(polyFeature(squareMp(0, 0, 100), "rect_1"), "a");
+    const FeatureId b = m.add(polyFeature(squareMp(50, 0, 100)), "b");
+    const std::vector<FeatureId> ab{a, b};
+    QString why;
+
+    QVERIFY(!ops::unavailable(m, {a}, Op::Merge).isEmpty());  // needs two
+    QVERIFY(ops::unavailable(m, ab, Op::Merge).isEmpty());
+
+    // Merge: one shape with the first's id, one undo step.
+    const int n0 = m.undoStack()->index();
+    QVERIFY(ops::run(m, ab, Op::Merge, {}));
+    QCOMPARE(m.featureCount(), size_t(1));
+    QCOMPARE(fArea(m, a), 15000.0);
+    QCOMPARE(m.feature(a)->id, QString("rect_1"));
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    QCOMPARE(m.undoStack()->index(), n0 + 1);
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(2));
+    QCOMPARE(fArea(m, a), 10000.0);
+
+    // Subtract keeps the others.
+    QVERIFY(ops::run(m, ab, Op::Subtract, {}));
+    QCOMPARE(fArea(m, a), 5000.0);
+    QCOMPARE(m.featureCount(), size_t(2));
+    m.undoStack()->undo();
+    QVERIFY(ops::run(m, ab, Op::Intersect, {}));
+    QCOMPARE(fArea(m, a), 5000.0);
+    QCOMPARE(m.featureCount(), size_t(1));
+    m.undoStack()->undo();
+    QVERIFY(ops::run(m, ab, Op::Xor, {}));
+    QCOMPARE(fArea(m, a), 10000.0);
+    QCOMPARE(m.feature(a)->parts.size(), size_t(2));
+    m.undoStack()->undo();
+
+    // No overlap: nothing happens, and it says why.
+    const FeatureId c = m.add(polyFeature(squareMp(500, 500, 10)), "c");
+    const int n1 = m.undoStack()->index();
+    QVERIFY(!ops::run(m, {a, c}, Op::Intersect, {}, &why));
+    QVERIFY(!why.isEmpty());
+    QCOMPARE(m.undoStack()->index(), n1);
+
+    // Locked shapes are left out.
+    Feature lb = *m.feature(b);
+    lb.properties["isLocked"] = true;
+    m.modify(b, lb, "lock");
+    QVERIFY(!ops::unavailable(m, ab, Op::Merge).isEmpty());
+    QVERIFY(!ops::unavailable(m, {b}, Op::FillHoles).isEmpty());
+}
+
+void TestAnnotations::operationsShape() {
+    using ops::Op;
+    AnnotationModel m;
+    // A square with a 20 x 20 hole.
+    geom::MultiPolygon holed{{squareMp(0, 0, 100)[0][0], squareMp(40, 40, 20)[0][0]}};
+    const FeatureId h = m.add(polyFeature(holed), "h");
+    const FeatureId plain = m.add(polyFeature(squareMp(200, 0, 100)), "p");
+    QVERIFY(!ops::unavailable(m, {plain}, Op::FillHoles).isEmpty());  // no holes
+    QVERIFY(ops::run(m, {h}, Op::FillHoles, {}));
+    QCOMPARE(fArea(m, h), 10000.0);
+    QCOMPARE(geom::holeCount(geom::fromFeature(*m.feature(h))), 0);
+    m.undoStack()->undo();
+
+    // Remove small holes and pieces.
+    geom::MultiPolygon withBits = holed;
+    withBits.push_back(squareMp(150, 0, 5)[0]);  // a 25 px² piece
+    const FeatureId bits = m.add(polyFeature(withBits), "bits");
+    ops::Params small;
+    small.minHole = 500;  // the hole is 400
+    small.minPiece = 50;
+    QVERIFY(ops::run(m, {bits}, Op::RemoveSmall, small));
+    QCOMPARE(m.feature(bits)->parts.size(), size_t(1));
+    QCOMPARE(fArea(m, bits), 10000.0);
+
+    // Expand and contract; mitred corners make the areas exact.
+    ops::Params grow;
+    grow.distance = 10;
+    grow.join = geom::Join::Miter;
+    QVERIFY(ops::run(m, {plain}, Op::Offset, grow));
+    QCOMPARE(fArea(m, plain), 14400.0);
+    m.undoStack()->undo();
+    grow.join = geom::Join::Round;
+    QVERIFY(ops::run(m, {plain}, Op::Offset, grow));
+    QVERIFY(std::abs(fArea(m, plain) - (10000 + 4000 + 3.14159265 * 100)) < 5);
+    m.undoStack()->undo();
+    grow.distance = -10;
+    QVERIFY(ops::run(m, {plain}, Op::Offset, grow));
+    QCOMPARE(fArea(m, plain), 6400.0);
+    m.undoStack()->undo();
+    // Contracting it away removes it.
+    grow.distance = -60;
+    QVERIFY(ops::run(m, {plain}, Op::Offset, grow));
+    QVERIFY(!m.feature(plain));
+    m.undoStack()->undo();
+    // A ring from -10 to +10.
+    ops::Params ring;
+    ring.distance = 10;
+    ring.join = geom::Join::Miter;
+    QVERIFY(ops::run(m, {plain}, Op::Ring, ring));
+    QCOMPARE(fArea(m, plain), 14400.0 - 6400.0);
+    QCOMPARE(geom::holeCount(geom::fromFeature(*m.feature(plain))), 1);
+    m.undoStack()->undo();
+
+    // Line to area: a band with round ends; it's an area now.
+    const FeatureId line = m.add(lineFeature({QPointF(0, 300), QPointF(100, 300)}), "line");
+    QVERIFY(!ops::unavailable(m, {plain}, Op::LineToArea).isEmpty());
+    ops::Params band;
+    band.distance = 20;
+    QVERIFY(ops::run(m, {line}, Op::LineToArea, band));
+    QVERIFY(geom::isArea(*m.feature(line)));
+    QVERIFY(!m.feature(line)->properties.contains("type"));
+    QVERIFY(std::abs(fArea(m, line) - (2000 + 3.14159265 * 100)) < 5);
+
+    // Simplify: an area with near-collinear points, and a line.
+    QPolygonF wobbly{QPointF(0, 500), QPointF(50, 500.2), QPointF(100, 500), QPointF(100, 600), QPointF(50, 599.8), QPointF(0, 600), QPointF(0, 500)};
+    const FeatureId w = m.add(polyFeature({{wobbly}}), "w");
+    const FeatureId zig = m.add(lineFeature({QPointF(0, 700), QPointF(25, 700.3), QPointF(50, 699.7), QPointF(75, 700.2), QPointF(100, 700)}), "zig");
+    ops::Params tol;
+    tol.tolerance = 1;
+    QVERIFY(ops::run(m, {w, zig}, Op::Simplify, tol));
+    QCOMPARE(geom::vertexCount(geom::fromFeature(*m.feature(w))), 4);
+    QCOMPARE(m.feature(zig)->parts[0][0].size(), qsizetype(2));
+    QCOMPARE(m.feature(zig)->parts[0][0].first(), QPointF(0, 700));
+
+    // Convex hull of an L: the notch's triangle is filled.
+    QPolygonF ell{QPointF(0, 800), QPointF(100, 800), QPointF(100, 850), QPointF(50, 850), QPointF(50, 900), QPointF(0, 900), QPointF(0, 800)};
+    const FeatureId l = m.add(polyFeature({{ell}}), "ell");
+    QVERIFY(ops::run(m, {l}, Op::ConvexHull, {}));
+    QCOMPARE(fArea(m, l), 8750.0);
+
+    // Make inverse: a new shape, the slide minus the selection.
+    ops::Params inv;
+    inv.slide = QRectF(0, 0, 1000, 1000);
+    const size_t before = m.featureCount();
+    QVERIFY(ops::run(m, {h, l}, Op::Inverse, inv));
+    QCOMPARE(m.featureCount(), before + 1);
+    QCOMPARE(fArea(m, m.selected()), 1000.0 * 1000.0 - (10000 - 400) - 8750);
+    QVERIFY(m.feature(h) && m.feature(l));
+}
+
+void TestAnnotations::operationsSplit() {
+    using ops::Op;
+    AnnotationModel m;
+    geom::MultiPolygon two = squareMp(0, 0, 100);
+    two.push_back(squareMp(300, 0, 100)[0]);
+    const FeatureId t = m.add(polyFeature(two, "poly_1"), "two");
+    QVERIFY(ops::run(m, {t}, Op::Split, {}));
+    QCOMPARE(m.featureCount(), size_t(2));
+    QCOMPARE(m.feature(t)->parts.size(), size_t(1));
+    QCOMPARE(m.selection().size(), size_t(2));
+    const FeatureId other = m.selection()[1];
+    QVERIFY(m.feature(other)->id.startsWith("poly_"));
+    QVERIFY(m.feature(other)->id != "poly_1");
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(1));
+
+    // Split by a line across it; the line is used up.
+    const FeatureId sq = m.add(polyFeature(squareMp(0, 200, 100)), "sq");
+    const FeatureId cut = m.add(lineFeature({QPointF(50, 190), QPointF(50, 310)}), "cut");
+    QVERIFY(ops::unavailable(m, {sq, cut}, Op::SplitByLine).isEmpty());
+    QVERIFY(ops::run(m, {sq, cut}, Op::SplitByLine, {}));
+    QVERIFY(!m.feature(cut));
+    QCOMPARE(m.selection().size(), size_t(2));
+    for (FeatureId id : m.selection()) QVERIFY(std::abs(fArea(m, id) - 5000) < 5);
+    m.undoStack()->undo();
+    QVERIFY(m.feature(cut));
+    // A line that doesn't cross it: nothing.
+    const FeatureId stub = m.add(lineFeature({QPointF(50, 190), QPointF(50, 250)}), "stub");
+    QString why;
+    QVERIFY(!ops::run(m, {sq, stub}, Op::SplitByLine, {}, &why));
+    QVERIFY(m.feature(stub));
+    QVERIFY(!why.isEmpty());
+}
+
 void TestAnnotations::modifyUndo() {
     AnnotationModel m;
     const FeatureId id = m.add(makeSquare(0, 0, 10), "a");
@@ -473,6 +669,27 @@ void TestAnnotations::pointRepaintArea() {
     m.remove({a}, "remove");
     check("remove");
     QVERIFY(areas.back().contains(QPointF(500, 700)));
+}
+
+void TestAnnotations::invertSelection() {
+    AnnotationModel m;
+    const FeatureId a = m.add(makeSquare(0, 0, 10), "a");
+    const FeatureId b = m.add(makeSquare(20, 0, 10), "b");
+    const FeatureId c = m.add(makeSquare(40, 0, 10), "c");
+    m.setSelection({a});
+    m.invertSelection();
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{b, c}));
+    m.invertSelection();
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    // Hidden layers stay out of it, as with Select All.
+    Layer hidden;
+    hidden.name = "hidden";
+    m.setActiveLayer(m.addLayer(hidden));
+    const FeatureId d = m.add(makeSquare(60, 0, 10), "d");
+    m.setLayerVisible(m.feature(d)->layer, false);
+    m.setSelected(0);
+    m.invertSelection();
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b, c}));
 }
 
 void TestAnnotations::locking() {

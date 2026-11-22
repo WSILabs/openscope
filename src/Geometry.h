@@ -44,6 +44,11 @@ MultiPolygon offset(const MultiPolygon& a, double delta, Join join = Join::Round
 MultiPolygon buffer(const QPolygonF& line, double width, Join join = Join::Round);
 // Drops vertices within tol level-0 px of the simplified outline.
 MultiPolygon simplify(const MultiPolygon& a, double tol);
+// The same for an open polyline; its ends stay.
+QPolygonF simplifyLine(const QPolygonF& line, double tol);
+// The convex hull of the points, as a closed ring (empty for fewer than
+// three points not all on a line).
+QPolygonF convexHull(std::vector<QPointF> pts);
 
 // Holes subtracted. Absolute values: orientation doesn't matter.
 double area(const MultiPolygon& a);

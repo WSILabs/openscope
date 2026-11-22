@@ -14,6 +14,8 @@
 #include <QUndoStack>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QLabel>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QSettings>
@@ -632,7 +634,9 @@ void MainWindow::buildAnnotationUi() {
     selAllAct->setShortcut(QKeySequence::SelectAll);
     QAction* selNoneAct = edit->addAction(tr("Select &None"), this, [this] { m_ann->setSelected(0); });
     selNoneAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
-    m_annActs << selAllAct << selNoneAct;
+    QAction* selInvAct = edit->addAction(tr("&Invert Selection"), m_ann, &AnnotationModel::invertSelection);
+    selInvAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
+    m_annActs << selAllAct << selNoneAct << selInvAct;
 
     // Annotations menu + toolbar
     QMenu* menu = menuBar()->addMenu(tr("&Annotations"));
@@ -739,6 +743,10 @@ void MainWindow::buildAnnotationUi() {
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});
     menu->addSeparator();
+    QMenu* opsMenu = operationsMenu(menu, tr("&Operations"), [this] { return m_ann->selection(); });
+    menu->addMenu(opsMenu);
+    m_annActs << opsMenu->menuAction();
+    menu->addSeparator();
     m_annActs << menu->addAction(tr("&Import…"), this, &MainWindow::importAnnotations);
     m_annActs << menu->addAction(tr("&Export GeoJSON (QuPath)…"), this, [this] { exportAnnotations(false); });
     m_annActs << menu->addAction(tr("Export &wsi-viewer Layers…"), this, [this] { exportAnnotations(true); });
@@ -781,6 +789,12 @@ void MainWindow::buildAnnotationUi() {
         QAction* lock = menu.addAction(tr("&Locked"));
         lock->setCheckable(true);
         lock->setChecked(l->locked);
+        // Operations on all of the layer's (unlocked) shapes.
+        menu.addSeparator();
+        menu.addMenu(operationsMenu(&menu, tr("&Operations on Layer"), [this, uid] {
+            const Layer* layer = m_ann->layer(uid);
+            return layer ? layer->features : std::vector<FeatureId>{};
+        }));
         if (menu.exec(m_layerList->viewport()->mapToGlobal(pos)) == lock) m_ann->setLayerLocked(uid, lock->isChecked());
     });
 
@@ -799,6 +813,126 @@ void MainWindow::buildAnnotationUi() {
     viewMenu->addAction(m_layerDock->toggleViewAction());
     viewMenu->addAction(m_propsDock->toggleViewAction());
     refreshLayers();
+
+    // Right-click on the slide: edit commands and operations on the
+    // selection (a shape right-clicked outside the selection becomes it).
+    auto* viewMenuCtx = new QMenu(this);
+    viewMenuCtx->addActions({cutAct, copyAct, pasteAct, dupAct, delAct});
+    viewMenuCtx->addSeparator();
+    viewMenuCtx->addActions({selAllAct, selNoneAct, selInvAct});
+    viewMenuCtx->addSeparator();
+    viewMenuCtx->addMenu(operationsMenu(viewMenuCtx, tr("&Operations"), [this] { return m_ann->selection(); }));
+    connect(m_view, &SlideView::contextMenuRequested, this, [this, viewMenuCtx](QPointF win, QPoint global) {
+        if (!m_view->slide()) return;
+        const FeatureId hit = m_ann->hitTest(m_view->toSlide(win), 6 / m_view->viewport().scale);
+        if (hit && !m_ann->isSelected(hit)) m_ann->setSelected(hit);
+        m_tool->editor()->noteCursor(win);  // Paste goes here
+        viewMenuCtx->exec(global);
+    });
+}
+
+QMenu* MainWindow::operationsMenu(QWidget* parent, const QString& title, std::function<std::vector<FeatureId>()> operands) {
+    auto* m = new QMenu(title, parent);
+    m->setToolTipsVisible(true);  // why an item is greyed out
+    std::vector<std::pair<QAction*, ops::Op>> acts;
+    for (ops::Op op : ops::kAll) {
+        QAction* a = m->addAction(ops::name(op));
+        connect(a, &QAction::triggered, this, [this, op, operands] { runOperation(op, operands()); });
+        acts.emplace_back(a, op);
+        if (op == ops::Op::Xor || op == ops::Op::RemoveSmall || op == ops::Op::Simplify || op == ops::Op::SplitByLine) m->addSeparator();
+    }
+    connect(m, &QMenu::aboutToShow, this, [this, acts, operands] {
+        const std::vector<FeatureId> ids = m_view->slide() ? operands() : std::vector<FeatureId>{};
+        for (const auto& [a, op] : acts) {
+            const QString why = m_view->slide() ? ops::unavailable(*m_ann, ids, op) : tr("Open a slide first");
+            a->setEnabled(why.isEmpty());
+            a->setToolTip(why);
+        }
+    });
+    return m;
+}
+
+void MainWindow::runOperation(ops::Op op, const std::vector<FeatureId>& ids) {
+    const Slide* s = m_view->slide();
+    if (!s) return;
+    ops::Params p;
+    p.slide = QRectF(0, 0, s->levels()[0].width, s->levels()[0].height);
+    if (ops::needsParams(op) && !askParams(op, &p)) return;
+    QString why;
+    if (!ops::run(*m_ann, ids, op, p, &why)) statusBar()->showMessage(why, 5000);
+}
+
+bool MainWindow::askParams(ops::Op op, ops::Params* p) {
+    // Distances in µm when the slide's resolution is known, else in px; the
+    // last values are remembered per unit.
+    const Slide* s = m_view->slide();
+    const double mx = s ? s->mppX() : 0, my = s && s->mppY() > 0 ? s->mppY() : mx;
+    const bool um = mx > 0;
+    const QString len = um ? QStringLiteral(" µm") : QStringLiteral(" px");
+    const QString area = um ? QStringLiteral(" µm²") : QStringLiteral(" px²");
+    const QString unitKey = um ? QStringLiteral("_um") : QStringLiteral("_px");
+    auto toPx = [&](double v) { return um ? v / ((mx + my) / 2) : v; };
+    auto toPx2 = [&](double v) { return um ? v / (mx * my) : v; };
+
+    QString title = ops::name(op);
+    title.remove(QLatin1Char('&'));
+    title.remove(QStringLiteral("…"));
+    QDialog dlg(this);
+    dlg.setWindowTitle(title);
+    auto* form = new QFormLayout(&dlg);
+    QSettings st;
+    std::vector<std::pair<QDoubleSpinBox*, QString>> boxes;
+    auto spin = [&](const QString& label, const QString& key, double def, double min, const QString& suffix) {
+        auto* b = new QDoubleSpinBox;
+        b->setRange(min, 1e9);
+        b->setDecimals(2);
+        b->setSuffix(suffix);
+        b->setValue(st.value(QStringLiteral("operations/") + key + unitKey, def).toDouble());
+        form->addRow(label, b);
+        boxes.emplace_back(b, key);
+        return b;
+    };
+    QDoubleSpinBox *dist = nullptr, *hole = nullptr, *piece = nullptr, *tol = nullptr;
+    QComboBox* corners = nullptr;
+    switch (op) {
+    case ops::Op::Offset:
+    case ops::Op::Ring:
+        dist = op == ops::Op::Offset ? spin(tr("Distance:"), QStringLiteral("offset"), um ? 10 : 20, -1e9, len)
+                                     : spin(tr("Width each side:"), QStringLiteral("ring"), um ? 10 : 20, 0, len);
+        if (op == ops::Op::Offset) form->addRow(new QLabel(tr("A negative distance contracts.")));
+        corners = new QComboBox;
+        corners->addItems({tr("Round"), tr("Square"), tr("Mitred")});
+        corners->setCurrentIndex(st.value(QStringLiteral("operations/corners"), 0).toInt());
+        form->addRow(tr("Corners:"), corners);
+        break;
+    case ops::Op::RemoveSmall:
+        hole = spin(tr("Holes smaller than:"), QStringLiteral("minHole"), um ? 100 : 400, 0, area);
+        piece = spin(tr("Pieces smaller than:"), QStringLiteral("minPiece"), um ? 100 : 400, 0, area);
+        break;
+    case ops::Op::LineToArea:
+        dist = spin(tr("Width:"), QStringLiteral("lineWidth"), um ? 10 : 20, 0, len);
+        break;
+    case ops::Op::Simplify:
+        tol = spin(tr("Tolerance:"), QStringLiteral("tolerance"), um ? 1 : 2, 0, len);
+        break;
+    default:
+        return true;
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+    if (dlg.exec() != QDialog::Accepted) return false;
+    for (const auto& [b, key] : boxes) st.setValue(QStringLiteral("operations/") + key + unitKey, b->value());
+    if (corners) {
+        st.setValue(QStringLiteral("operations/corners"), corners->currentIndex());
+        p->join = corners->currentIndex() == 1 ? geom::Join::Square : corners->currentIndex() == 2 ? geom::Join::Miter : geom::Join::Round;
+    }
+    if (dist) p->distance = toPx(dist->value());
+    if (hole) p->minHole = toPx2(hole->value());
+    if (piece) p->minPiece = toPx2(piece->value());
+    if (tol) p->tolerance = toPx(tol->value());
+    return true;
 }
 
 void MainWindow::refreshLayers() {

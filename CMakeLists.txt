@@ -39,6 +39,7 @@ qt_add_library(openscope_core STATIC
     src/PropertiesPanel.cpp src/PropertiesPanel.h
     src/SelectEdit.cpp src/SelectEdit.h
     src/AreaEdit.cpp src/AreaEdit.h
+    src/Operations.cpp src/Operations.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/Icons.cpp src/Icons.h

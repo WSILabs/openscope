@@ -159,6 +159,8 @@ signals:
     void fileDropped(QString path);
     // Esc that neither the tool nor the view used (MainWindow leaves full screen).
     void escapePressed();
+    // A right-click the tool didn't use (MainWindow shows the context menu).
+    void contextMenuRequested(QPointF win, QPoint global);
 
 protected:
     void exposeEvent(QExposeEvent*) override;

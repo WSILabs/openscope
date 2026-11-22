@@ -93,7 +93,7 @@ brushes, or 1–9; M and O for box and lasso select). A tool with a small
 corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Click
 selects, Ctrl+click adds or removes, Shift+drag selects everything inside a
-box (Ctrl+Shift+drag adds), Ctrl+A selects all; Delete removes the selection
+box (Ctrl+Shift+drag adds), Ctrl+A selects all, Ctrl+Shift+I inverts the selection; Delete removes the selection
 (locked annotations stay); Esc cancels. Right-click a layer to lock it.
 Editing, with the select tool: drag a selected shape to move it (arrow keys
 nudge it 1 px, Shift 10); drag its vertex handles (every ring, holes too;
@@ -124,6 +124,15 @@ Border pushes the selected shape's border with the circle: out when you
 start inside, in when you start outside. Alt+wheel sizes the circle (in
 screen pixels); Alt while painting swaps brush and eraser. Each stroke is
 one undo step; Esc cancels one in progress.
+Annotations → Operations (also on the slide's right-click menu, and on a
+layer's right-click menu for all of that layer's shapes): merge, subtract,
+intersect and XOR two or more areas; fill holes; remove holes and pieces
+below a size; expand / contract and ring by a distance; line to area;
+simplify; split a multi-part shape, or split areas along a line; make
+inverse (the slide minus the selection, as a new shape); convex hull.
+Distances are in µm when the slide's resolution is known. Each is one undo
+step; the result keeps the first shape's id and properties. Greyed-out
+items say why in their tooltip; locked shapes are left alone.
 
 
 

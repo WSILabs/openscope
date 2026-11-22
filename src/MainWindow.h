@@ -6,8 +6,12 @@
 #include <QMainWindow>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <thread>
+#include <vector>
+
+#include "Operations.h"
 
 class SlideView;
 class AnnotationModel;
@@ -17,6 +21,7 @@ class QTimer;
 class QAction;
 class QDockWidget;
 class QListWidget;
+class QMenu;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -63,6 +68,10 @@ private:
     void importAnnotations();
     void exportAnnotations(bool wsiViewer);
     void refreshLayers();
+    // An Operations menu acting on the shapes `operands` returns when used.
+    QMenu* operationsMenu(QWidget* parent, const QString& title, std::function<std::vector<FeatureId>()> operands);
+    void runOperation(ops::Op op, const std::vector<FeatureId>& ids);
+    bool askParams(ops::Op op, ops::Params* p);  // the operation's dialog; false = cancelled
     void flushAutosave();  // save now if a save is pending
     void saveNow();
 

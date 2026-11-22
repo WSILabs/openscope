@@ -570,6 +570,15 @@ void AnnotationModel::selectAll() {
     setSelection(std::move(all));
 }
 
+void AnnotationModel::invertSelection() {
+    std::vector<FeatureId> rest;
+    for (const Layer& l : m_layers)
+        if (l.visible)
+            for (FeatureId id : l.features)
+                if (!m_selSet.count(id)) rest.push_back(id);
+    setSelection(std::move(rest));
+}
+
 std::vector<FeatureId> AnnotationModel::editableSelection() const {
     std::vector<FeatureId> out;
     for (FeatureId id : m_selection)
