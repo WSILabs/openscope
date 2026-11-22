@@ -63,12 +63,16 @@ enable_testing()
 qt_add_executable(test_annotations tests/test_annotations.cpp)
 target_link_libraries(test_annotations PRIVATE openscope_core Qt6::Test)
 add_test(NAME annotations COMMAND test_annotations)
-add_custom_command(TARGET test_annotations POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DIR}/libopentile.dll" "$<TARGET_FILE_DIR:test_annotations>")
-
 # Copy libopentile.dll and the Qt runtime (DLLs + platform plugin) next to the
-# exe so the dev build runs from Explorer without Qt on PATH.
+# exes so the dev build (app and tests) runs without Qt on PATH.
 find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
+# Both targets deploy into the same folder; build them one after the other so
+# the two windeployqt runs don't copy the same DLLs at once.
+add_dependencies(test_annotations openscope-qt)
+add_custom_command(TARGET test_annotations POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DIR}/libopentile.dll" "$<TARGET_FILE_DIR:test_annotations>"
+    COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
+            --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
 add_custom_command(TARGET openscope-qt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DIR}/libopentile.dll" "$<TARGET_FILE_DIR:openscope-qt>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
