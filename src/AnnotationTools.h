@@ -1,6 +1,7 @@
 // Annotation rendering (QPainter) and the interactive tools, which follow
 // wsi-viewer's: point, line, arrow, polygon, rectangle, circle, freehand,
-// plus select (click a feature; Delete removes it).
+// plus select (click a feature, Ctrl+click to add or remove one, Shift+drag
+// for a rubber band; Delete removes the selection).
 #pragma once
 
 #include <QObject>
@@ -45,6 +46,9 @@ private:
     AnnotationModel* m_model;
     Mode m_mode = Select;
     bool m_drawing = false;
+    bool m_banding = false;  // select: Shift+drag rubber band from m_pressWin
+    QPointF m_bandEnd;       // window px
+
     QPolygonF m_pts;       // level-0 px
     QPointF m_hover;       // level-0 px
     QPointF m_pressWin;    // window px (select: click vs drag)

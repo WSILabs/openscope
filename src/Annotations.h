@@ -7,6 +7,7 @@
 //    for interchange.
 //  - wsi-viewer's layer file: {"layers":[{id, name, color, fillOpacity,
 //    strokeWidth, visible, opacity, type, features}]}, read and written as-is.
+// Locking follows QuPath (properties.isLocked); layers add a "locked" flag.
 // Feature properties we don't interpret (measurements, etc.) round-trip
 // unchanged. Features we create follow wsi-viewer: id "<tool>_<ms>",
 // properties name/created, arrows are LineStrings with type "arrow", circles
@@ -46,8 +47,11 @@ struct Feature {
     bool isArrow() const;
     QString name() const;
     QString className() const;
-    // Classification colour (QuPath), else properties.color, else invalid.
+    // The feature's own colour (properties.color, as QuPath's object
+    // colour), else its classification's colour, else invalid.
     QColor ownColor() const;
+    // QuPath's properties.isLocked.
+    bool locked() const;
 };
 
 struct Layer {
@@ -58,6 +62,7 @@ struct Layer {
     double strokeWidth = 2;
     double opacity = 1;
     bool visible = true;
+    bool locked = false;  // its features can't be edited or deleted
     QString type = QStringLiteral("canvas");  // wsi-viewer renderer hint, preserved
     std::vector<FeatureId> features;          // drawing order
 };
@@ -97,15 +102,27 @@ public:
     const Layer* layer(LayerId uid) const;
     LayerId addLayer(Layer l);          // not undoable
     void setLayerVisible(LayerId uid, bool on);
+    void setLayerLocked(LayerId uid, bool on);
     LayerId activeLayer();              // creates "Annotations" if there are none
     void setActiveLayer(LayerId uid) { m_active = uid; }
 
     const Feature* feature(FeatureId id) const;
     size_t featureCount() const { return m_features.size(); }
 
+    // Locked itself or in a locked layer: can be selected and measured, but
+    // not edited or deleted.
+    bool isLocked(FeatureId id) const;
+
     // Undoable edits.
-    void add(Feature f, const QString& text);
+    FeatureId add(Feature f, const QString& text);  // returns the new id
+
     void remove(const std::vector<FeatureId>& ids, const QString& text);
+    // Replaces features' geometry, properties and/or layer, keeping their
+    // ids and drawing order (a feature moved to another layer goes on top of
+    // it). Successive edits with the same non-zero `mergeKey` and the same
+    // features become one undo step (e.g. the steps of a drag).
+    void modify(std::vector<std::pair<FeatureId, Feature>> edits, const QString& text, int mergeKey = 0);
+    void modify(FeatureId id, Feature f, const QString& text, int mergeKey = 0);
     void clear();  // everything; not undoable (clears the stack)
 
     // Visible features whose bounds intersect r, in drawing order.
@@ -113,27 +130,50 @@ public:
     bool anyVisibleIn(const QRectF& r) const;
     // Topmost visible feature at p within tol (level-0 px), or 0.
     FeatureId hitTest(QPointF p, double tol) const;
+    // Visible features entirely inside r, in drawing order.
+    std::vector<FeatureId> visibleWithin(const QRectF& r) const;
 
     // Files. Import adds layers (undo stack cleared); returns false + error.
     bool importFile(const QString& path, QString* error);
     bool exportGeoJSON(const QString& path, QString* error) const;    // QuPath-compatible
     bool exportWsiViewer(const QString& path, QString* error) const;  // wsi-viewer layers
+    // The wsi-viewer layer document ({"layers": [...]}); keeps everything we
+    // model, so autosave uses it too.
+    QJsonObject layersJson() const;
 
     // Synthetic polygons for benchmarks, scattered over `area`.
     void addSynthetic(int n, const QRectF& area, quint32 seed = 1);
 
-    // Selection (not part of the document).
-    FeatureId selected() const { return m_selected; }
-    void setSelected(FeatureId id);
+    // Selection (not part of the document, not undoable), in the order the
+    // features were selected: operations such as subtract treat the first
+    // one specially.
+    const std::vector<FeatureId>& selection() const { return m_selection; }
+    FeatureId selected() const { return m_selection.empty() ? 0 : m_selection.front(); }
+    bool isSelected(FeatureId id) const { return m_selSet.count(id) != 0; }
+    void setSelection(std::vector<FeatureId> ids);
+    void setSelected(FeatureId id);  // just this one (0 = none)
+    void toggleSelected(FeatureId id);
+    void selectAll();                // everything in the visible layers
+    // The selected features that can be edited (not locked).
+    std::vector<FeatureId> editableSelection() const;
 
 signals:
     // Something in `area` (level-0 px; null = everywhere) needs repainting.
     void changed(QRectF area);
     void layersChanged();
+    void selectionChanged();
+    // The document changed (features or layers): time to autosave.
+    void modified();
 
 private:
     friend class AddFeaturesCmd;
     friend class RemoveFeaturesCmd;
+    friend class ModifyFeaturesCmd;
+    Feature replaceFeature(FeatureId id, Feature f);
+    // Undo commands bracket their changes so signals go out once, at the end.
+    void beginEdit();
+    void endEdit();
+    void notify(const QRectF& dirty, bool layers, bool selection);
     FeatureId insertFeature(Feature f, FeatureId id = 0, size_t order = size_t(-1));
     Feature takeFeature(FeatureId id, size_t* order = nullptr);
     Layer* layerMut(LayerId uid);
@@ -148,8 +188,13 @@ private:
     FeatureId m_nextFeature = 1;
     LayerId m_nextLayer = 1;
     LayerId m_active = 0;
-    FeatureId m_selected = 0;
+    std::vector<FeatureId> m_selection;
+    std::unordered_set<FeatureId> m_selSet;  // read by painter threads (under the lock)
     bool m_batch = false;  // bulk load: one changed() at the end
+    int m_editDepth = 0;
+    QRectF m_editDirty;
+    bool m_editAny = false, m_editLayers = false, m_editSel = false;
+
 };
 
 // GeoJSON <-> Feature.

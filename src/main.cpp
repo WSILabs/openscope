@@ -68,7 +68,11 @@ int main(int argc, char** argv) {
             bool isNum = false;
             const int n = cli.value(annOpt).toInt(&isNum);
             QString aerr;
-            if (isNum) w.annotations()->addSynthetic(n, QRectF(QPointF(0, 0), w.view()->slide()->size()));
+            if (isNum) {
+                w.setAutosave(false);  // test data: don't keep it with the slide
+                w.annotations()->addSynthetic(n, QRectF(QPointF(0, 0), w.view()->slide()->size()));
+            }
+
             else if (!w.annotations()->importFile(cli.value(annOpt), &aerr)) std::fprintf(stderr, "annotations: %s\n", qPrintable(aerr));
           }
           if (cli.isSet(viewOpt)) {

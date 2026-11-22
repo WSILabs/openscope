@@ -29,6 +29,7 @@
 #include <QPointer>
 #include <QStatusBar>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -36,8 +37,10 @@
 #include <iterator>
 
 #include "AnnotationTools.h"
+#include "Autosave.h"
 #include "Icons.h"
 #include "Annotations.h"
+#include "PropertiesPanel.h"
 #include "Slide.h"
 #include "SlideView.h"
 
@@ -195,7 +198,8 @@ MainWindow::MainWindow() {
                               "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
                               "Annotations: pick a tool on the left toolbar (V P L A G R C F, as in wsi-viewer, or 1–8); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
-                              "Select, then Delete removes. Esc cancels.<br><br>"
+                              "Click to select, Ctrl+click to add or remove, Shift+drag for a box, Ctrl+A for all; Delete removes. Esc cancels. "
+                              "Annotations are saved automatically for each slide; export them to share.<br><br>"
                               "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0."));
     });
 
@@ -236,7 +240,26 @@ MainWindow::~MainWindow() {
     stopThumbnail();
 }
 
+void MainWindow::setAutosave(bool on) {
+    if (!on) m_autosaveTimer->stop();
+    m_autosave = on;
+}
+
+void MainWindow::flushAutosave() {
+    if (!m_autosaveTimer->isActive()) return;
+    m_autosaveTimer->stop();
+    saveNow();
+}
+
+void MainWindow::saveNow() {
+    if (!m_autosave || m_slideKey.isEmpty() || !m_view->slide()) return;
+    QString err;
+    if (!autosave::save(*m_ann, m_slideKey, m_view->slide()->path(), &err))
+        statusBar()->showMessage(tr("Couldn't save annotations: %1").arg(err), 10000);
+}
+
 void MainWindow::setBenchLayout(QSize canvas) {
+    setAutosave(false);
     menuBar()->hide();
     statusBar()->hide();
     for (QToolBar* t : findChildren<QToolBar*>()) t->hide();
@@ -246,7 +269,7 @@ void MainWindow::setBenchLayout(QSize canvas) {
 }
 
 bool MainWindow::openSlide(const QString& path, QString* error) {
-    if (!error && !maybeSaveAnnotations()) return false;
+    flushAutosave();
     QString err;
     std::unique_ptr<Slide> s = Slide::open(path, &err);
     if (!s) {
@@ -258,6 +281,16 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     if (m_colorAct->isChecked()) s->setColorManagement(true);
     m_ann->clear();
     m_view->setSlide(std::move(s));
+    // This slide's annotations from last time.
+    m_slideKey = autosave::slideKey(path);
+    if (m_autosave) {
+        m_restoring = true;
+        QString aerr;
+        if (!autosave::restore(*m_ann, m_slideKey, &aerr) && !aerr.isEmpty())
+            statusBar()->showMessage(tr("Couldn't restore annotations: %1").arg(aerr), 10000);
+        m_restoring = false;
+        refreshLayers();
+    }
     setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(QFileInfo(path).fileName()));
     startThumbnail();
     updateStatus();
@@ -265,8 +298,9 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
 }
 
 void MainWindow::closeSlide() {
-    if (!maybeSaveAnnotations()) return;
+    flushAutosave();
     m_ann->clear();
+    m_slideKey.clear();
     stopThumbnail();
     m_view->setSlide(nullptr);
     m_view->setNavigatorImage({});
@@ -464,7 +498,7 @@ void MainWindow::updateStatus() {
     m_closeAct->setEnabled(s);
     m_infoAct->setEnabled(s);
     for (QAction* a : m_annActs) a->setEnabled(s);
-    if (m_delAct) m_delAct->setEnabled(s && m_ann->selected());
+    if (m_delAct) m_delAct->setEnabled(s && !m_ann->editableSelection().empty());
     const bool hasMag = s && s->magnification() > 0;
     for (QAction* a : m_magActs) a->setEnabled(hasMag);
     m_magLabel->setText(hasMag ? QStringLiteral("%1×").arg(s->magnification() * m_view->viewport().scale, 0, 'f', 1) : QStringLiteral("--"));
@@ -534,8 +568,16 @@ void MainWindow::buildAnnotationUi() {
     connect(m_ann, &AnnotationModel::changed, m_view, [this](QRectF area) { m_view->invalidateSlideLayer(area); });
     connect(m_ann, &AnnotationModel::layersChanged, this, &MainWindow::refreshLayers);
 
+    // Autosave a moment after the last change (and when the slide closes).
+    m_autosaveTimer = new QTimer(this);
+    m_autosaveTimer->setSingleShot(true);
+    m_autosaveTimer->setInterval(1500);
+    connect(m_autosaveTimer, &QTimer::timeout, this, &MainWindow::saveNow);
+    connect(m_ann, &AnnotationModel::modified, this, [this] {
+        if (m_autosave && !m_restoring && m_view->slide()) m_autosaveTimer->start();
+    });
+
     QUndoStack* undo = m_ann->undoStack();
-    connect(undo, &QUndoStack::cleanChanged, this, [this](bool clean) { setWindowModified(!clean); });
 
     // Edit
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
@@ -549,13 +591,19 @@ void MainWindow::buildAnnotationUi() {
     edit->addAction(redoAct);
     edit->addSeparator();
     QAction* delAct = m_delAct = edit->addAction(faIcon(QStringLiteral("trash")), tr("&Delete Annotation"), this, [this] {
-        if (m_ann->selected()) m_ann->remove({m_ann->selected()}, tr("Delete annotation"));
+        const std::vector<FeatureId> ids = m_ann->editableSelection();
+        if (!ids.empty()) m_ann->remove(ids, ids.size() == 1 ? tr("Delete annotation") : tr("Delete %1 annotations").arg(ids.size()));
     });
     delAct->setShortcut(QKeySequence::Delete);
     delAct->setShortcutContext(Qt::WidgetWithChildrenShortcut);  // the view handles its own Delete
     delAct->setEnabled(false);
-    // Selection changes repaint, so `changed` covers them.
-    connect(m_ann, &AnnotationModel::changed, delAct, [this] { m_delAct->setEnabled(m_view->slide() && m_ann->selected()); });
+    connect(m_ann, &AnnotationModel::selectionChanged, delAct, [this] { m_delAct->setEnabled(m_view->slide() && !m_ann->editableSelection().empty()); });
+    edit->addSeparator();
+    QAction* selAllAct = edit->addAction(tr("Select &All"), m_ann, &AnnotationModel::selectAll);
+    selAllAct->setShortcut(QKeySequence::SelectAll);
+    QAction* selNoneAct = edit->addAction(tr("Select &None"), this, [this] { m_ann->setSelected(0); });
+    selNoneAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
+    m_annActs << selAllAct << selNoneAct;
 
     // Annotations menu + toolbar
     QMenu* menu = menuBar()->addMenu(tr("&Annotations"));
@@ -621,7 +669,35 @@ void MainWindow::buildAnnotationUi() {
     connect(m_layerList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem* it) {
         if (it) m_ann->setActiveLayer(it->data(Qt::UserRole).toULongLong());
     });
-    menuBar()->actions()[1]->menu()->addAction(m_layerDock->toggleViewAction());  // View menu
+    // Right-click a layer to lock or unlock it.
+    m_layerList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_layerList, &QWidget::customContextMenuRequested, this, [this](QPoint pos) {
+        QListWidgetItem* it = m_layerList->itemAt(pos);
+        if (!it) return;
+        const LayerId uid = it->data(Qt::UserRole).toULongLong();
+        const Layer* l = m_ann->layer(uid);
+        if (!l) return;
+        QMenu menu;
+        QAction* lock = menu.addAction(tr("&Locked"));
+        lock->setCheckable(true);
+        lock->setChecked(l->locked);
+        if (menu.exec(m_layerList->viewport()->mapToGlobal(pos)) == lock) m_ann->setLayerLocked(uid, lock->isChecked());
+    });
+
+    // Properties dock: the selection's name, class, layer, colour, lock and
+    // measurements.
+    m_props = new PropertiesPanel(m_ann);
+    m_props->mpp = [this] {
+        const Slide* s = m_view->slide();
+        return s ? QPointF(s->mppX(), s->mppY()) : QPointF();
+    };
+    m_propsDock = new QDockWidget(tr("Properties"), this);
+    m_propsDock->setObjectName("properties");
+    m_propsDock->setWidget(m_props);
+    addDockWidget(Qt::RightDockWidgetArea, m_propsDock);
+    QMenu* viewMenu = menuBar()->actions()[1]->menu();
+    viewMenu->addAction(m_layerDock->toggleViewAction());
+    viewMenu->addAction(m_propsDock->toggleViewAction());
     refreshLayers();
 }
 
@@ -632,7 +708,8 @@ void MainWindow::refreshLayers() {
     for (auto it = layers.rbegin(); it != layers.rend(); ++it) {  // top layer first
         QPixmap swatch(12, 12);
         swatch.fill(it->color);
-        auto* item = new QListWidgetItem(QIcon(swatch), tr("%1 (%2)").arg(it->name).arg(it->features.size()));
+        auto* item = new QListWidgetItem(QIcon(swatch), it->locked ? tr("%1 (%2, locked)").arg(it->name).arg(it->features.size())
+                                                                  : tr("%1 (%2)").arg(it->name).arg(it->features.size()));
         item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(it->uid));
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(it->visible ? Qt::Checked : Qt::Unchecked);
@@ -662,22 +739,10 @@ void MainWindow::exportAnnotations(bool wsiViewer) {
     QString err;
     const bool ok = wsiViewer ? m_ann->exportWsiViewer(path, &err) : m_ann->exportGeoJSON(path, &err);
     if (!ok) QMessageBox::warning(this, tr("Couldn't export annotations"), err);
-    else m_ann->undoStack()->setClean();
-}
-
-bool MainWindow::maybeSaveAnnotations() {
-    if (m_ann->undoStack()->isClean() || !m_ann->featureCount()) return true;
-    const auto r = QMessageBox::question(this, tr("Unsaved annotations"), tr("Export the annotations before closing the slide?"),
-                                         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
-    if (r == QMessageBox::Cancel) return false;
-    if (r == QMessageBox::Save) {
-        exportAnnotations(false);
-        return m_ann->undoStack()->isClean();
-    }
-    return true;
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
-    if (maybeSaveAnnotations()) e->accept();
-    else e->ignore();
+    flushAutosave();
+    e->accept();
 }
+

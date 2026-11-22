@@ -19,7 +19,15 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   (QUndoStack). Formats: QuPath GeoJSON (FeatureCollection or array;
   classification, objectType, unknown properties kept) and wsi-viewer's layer
   file, both read and written. Tools match wsi-viewer's: point, line, arrow,
-  polygon, rectangle, circle, freehand, plus select/delete.
+  polygon, rectangle, circle, freehand, plus select/delete. Multi-select,
+  locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
+  (name, class, layer, colour, lock; area, perimeter and length in µm).
+  Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
+  (Boost licence, vendored in `third_party/`), holes included.
+- **Autosave**: each slide's annotations are saved a moment after every
+  change to `%LOCALAPPDATA%\WSILabs\OpenScope\annotations\`, keyed by a hash
+  of the slide's content (so renamed, moved and read-only slides work), and
+  come back when the slide is opened again. Export is for sharing.
   Annotations are painted with QPainter into slide-anchored 256-px tiles at
   quarter-octave zoom steps on worker threads (`SlideLayerPainter`), so the
   frame rate doesn't depend on how many there are.
@@ -80,8 +88,11 @@ to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
 direction) and sets the GPU tile cache. Annotation tools
-are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8); Esc cancels,
-Delete removes the selection.
+are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8). Click
+selects, Ctrl+click adds or removes, Shift+drag selects everything inside a
+box (Ctrl+Shift+drag adds), Ctrl+A selects all; Delete removes the selection
+(locked annotations stay); Esc cancels. Right-click a layer to lock it.
+
 
 ## Tests
 

@@ -42,10 +42,12 @@ static QColor colorFromJson(const QJsonValue& v) {
 }
 
 QColor Feature::ownColor() const {
-    QColor c = colorFromJson(properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
-    if (!c.isValid()) c = colorFromJson(properties.value(QLatin1String("color")));
+    QColor c = colorFromJson(properties.value(QLatin1String("color")));
+    if (!c.isValid()) c = colorFromJson(properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
     return c;
 }
+
+bool Feature::locked() const { return properties.value(QLatin1String("isLocked")).toBool(); }
 
 QString newFeatureId(const QString& tool) {
     // wsi-viewer style; bump on collision within the same millisecond.
@@ -218,11 +220,15 @@ class AddFeaturesCmd : public QUndoCommand {
 public:
     AddFeaturesCmd(AnnotationModel* m, std::vector<Feature> fs, const QString& text) : QUndoCommand(text), m(m), fs(std::move(fs)) {}
     void redo() override {
+        m->beginEdit();
         ids.resize(fs.size());
         for (size_t i = 0; i < fs.size(); ++i) ids[i] = m->insertFeature(fs[i], ids[i]);
+        m->endEdit();
     }
     void undo() override {
+        m->beginEdit();
         for (size_t i = ids.size(); i-- > 0;) m->takeFeature(ids[i]);
+        m->endEdit();
     }
     AnnotationModel* m;
     std::vector<Feature> fs;
@@ -233,6 +239,7 @@ class RemoveFeaturesCmd : public QUndoCommand {
 public:
     RemoveFeaturesCmd(AnnotationModel* m, std::vector<FeatureId> ids, const QString& text) : QUndoCommand(text), m(m), ids(std::move(ids)) {}
     void redo() override {
+        m->beginEdit();
         fs.clear();
         orders.clear();
         for (FeatureId id : ids) {
@@ -240,10 +247,13 @@ public:
             fs.push_back(m->takeFeature(id, &order));
             orders.push_back(order);
         }
+        m->endEdit();
     }
     void undo() override {
         // Reinsert in reverse so recorded positions are valid again.
+        m->beginEdit();
         for (size_t i = ids.size(); i-- > 0;) m->insertFeature(fs[i], ids[i], orders[i]);
+        m->endEdit();
     }
     AnnotationModel* m;
     std::vector<FeatureId> ids;
@@ -251,9 +261,71 @@ public:
     std::vector<size_t> orders;
 };
 
+class ModifyFeaturesCmd : public QUndoCommand {
+public:
+    ModifyFeaturesCmd(AnnotationModel* m, std::vector<std::pair<FeatureId, Feature>> edits, const QString& text, int key)
+        : QUndoCommand(text), m(m), key(key) {
+        for (auto& e : edits) {
+            ids.push_back(e.first);
+            after.push_back(std::move(e.second));
+        }
+    }
+    void redo() override {
+        m->beginEdit();
+        before.clear();
+        for (size_t i = 0; i < ids.size(); ++i) before.push_back(m->replaceFeature(ids[i], after[i]));
+        m->endEdit();
+    }
+    void undo() override {
+        m->beginEdit();
+        for (size_t i = ids.size(); i-- > 0;) m->replaceFeature(ids[i], before[i]);
+        m->endEdit();
+    }
+    int id() const override { return key ? 1 : -1; }
+    bool mergeWith(const QUndoCommand* other) override {
+        const auto* o = static_cast<const ModifyFeaturesCmd*>(other);
+        if (o->key != key || o->ids != ids) return false;
+        after = o->after;  // keep our `before`
+        return true;
+    }
+    AnnotationModel* m;
+    int key;
+    std::vector<FeatureId> ids;
+    std::vector<Feature> after, before;
+};
+
 // ---- model ----------------------------------------------------------------
 
 AnnotationModel::AnnotationModel() = default;
+
+void AnnotationModel::beginEdit() { ++m_editDepth; }
+
+void AnnotationModel::endEdit() {
+    if (--m_editDepth > 0) return;
+    const QRectF dirty = m_editDirty;
+    const bool layers = m_editLayers, sel = m_editSel, any = m_editAny;
+    m_editDirty = {};
+    m_editLayers = m_editSel = m_editAny = false;
+    if (!any) return;
+    emit changed(dirty);
+    if (layers) emit layersChanged();
+    emit modified();
+    if (sel) emit selectionChanged();
+}
+
+void AnnotationModel::notify(const QRectF& dirty, bool layers, bool selection) {
+    if (m_editDepth) {
+        m_editDirty = m_editAny ? m_editDirty.united(dirty) : dirty;
+        m_editLayers = m_editLayers || layers;
+        m_editSel = m_editSel || selection;
+        m_editAny = true;
+        return;
+    }
+    emit changed(dirty);
+    if (layers) emit layersChanged();
+    emit modified();
+    if (selection) emit selectionChanged();
+}
 
 const Layer* AnnotationModel::layer(LayerId uid) const {
     for (const Layer& l : m_layers)
@@ -274,7 +346,10 @@ LayerId AnnotationModel::addLayer(Layer l) {
     l.features.clear();
     m_layers.push_back(std::move(l));
     if (!m_active) m_active = m_layers.back().uid;
-    emit layersChanged();
+    if (!m_batch) {
+        emit layersChanged();
+        emit modified();
+    }
     return m_layers.back().uid;
 }
 
@@ -287,6 +362,26 @@ void AnnotationModel::setLayerVisible(LayerId uid, bool on) {
     }
     emit changed({});
     emit layersChanged();
+    emit modified();
+}
+
+void AnnotationModel::setLayerLocked(LayerId uid, bool on) {
+    {
+        QWriteLocker lock(&m_lock);
+        Layer* l = layerMut(uid);
+        if (!l || l->locked == on) return;
+        l->locked = on;
+    }
+    emit layersChanged();
+    emit modified();
+    emit selectionChanged();  // what can be edited changed
+}
+
+bool AnnotationModel::isLocked(FeatureId id) const {
+    const Feature* f = feature(id);
+    if (!f) return false;
+    const Layer* l = layer(f->layer);
+    return f->locked() || (l && l->locked);
 }
 
 LayerId AnnotationModel::activeLayer() {
@@ -317,10 +412,7 @@ FeatureId AnnotationModel::insertFeature(Feature f, FeatureId id, size_t order) 
     m_features.emplace(id, std::move(f));
     if (order >= l->features.size()) l->features.push_back(id);
     else l->features.insert(l->features.begin() + qsizetype(order), id);
-    if (!m_batch) {
-        emit changed(b);
-        emit layersChanged();  // counts
-    }
+    if (!m_batch) notify(b, true, false);  // layers: counts
     return id;
 }
 
@@ -336,24 +428,59 @@ Feature AnnotationModel::takeFeature(FeatureId id, size_t* order) {
         if (order) *order = size_t(pos - l->features.begin());
         if (pos != l->features.end()) l->features.erase(pos);
     }
-    if (m_selected == id) m_selected = 0;
-    emit changed(f.bounds);
-    emit layersChanged();
+    const bool wasSelected = m_selSet.erase(id) != 0;
+    if (wasSelected) m_selection.erase(std::find(m_selection.begin(), m_selection.end(), id));
+    notify(f.bounds, true, wasSelected);
     return f;
 }
 
-void AnnotationModel::add(Feature f, const QString& text) {
+Feature AnnotationModel::replaceFeature(FeatureId id, Feature f) {
+    QWriteLocker lock(&m_lock);
+    auto it = m_features.find(id);
+    Q_ASSERT(it != m_features.end());
+    Feature old = std::move(it->second);
+    if (!layer(f.layer)) f.layer = old.layer;
+    f.bounds = boundsOf(f);
+    m_grid.remove(id, old.bounds);
+    m_grid.insert(id, f.bounds);
+    const bool moved = f.layer != old.layer;
+    if (moved) {
+        if (Layer* l = layerMut(old.layer)) l->features.erase(std::find(l->features.begin(), l->features.end(), id));
+        layerMut(f.layer)->features.push_back(id);
+    }
+    const QRectF dirty = old.bounds.united(f.bounds);
+    it->second = std::move(f);
+    notify(dirty, moved, m_selSet.count(id) != 0);  // selection: e.g. the properties panel's measurements
+    return old;
+
+}
+
+FeatureId AnnotationModel::add(Feature f, const QString& text) {
     if (!layer(f.layer)) f.layer = activeLayer();
     if (!f.properties.contains(QLatin1String("created")))
         f.properties[QLatin1String("created")] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
-    m_undo.push(new AddFeaturesCmd(this, {std::move(f)}, text));
+    auto* cmd = new AddFeaturesCmd(this, {std::move(f)}, text);
+    m_undo.push(cmd);  // runs redo(), which assigns the id
+    return cmd->ids[0];
 }
+
 
 void AnnotationModel::remove(const std::vector<FeatureId>& ids, const QString& text) {
     std::vector<FeatureId> live;
     for (FeatureId id : ids)
         if (m_features.count(id)) live.push_back(id);
     if (!live.empty()) m_undo.push(new RemoveFeaturesCmd(this, live, text));
+}
+
+void AnnotationModel::modify(std::vector<std::pair<FeatureId, Feature>> edits, const QString& text, int mergeKey) {
+    edits.erase(std::remove_if(edits.begin(), edits.end(), [this](const auto& e) { return !m_features.count(e.first); }), edits.end());
+    if (!edits.empty()) m_undo.push(new ModifyFeaturesCmd(this, std::move(edits), text, mergeKey));
+}
+
+void AnnotationModel::modify(FeatureId id, Feature f, const QString& text, int mergeKey) {
+    std::vector<std::pair<FeatureId, Feature>> edits;
+    edits.emplace_back(id, std::move(f));
+    modify(std::move(edits), text, mergeKey);
 }
 
 void AnnotationModel::clear() {
@@ -364,22 +491,65 @@ void AnnotationModel::clear() {
         m_features.clear();
         m_grid.clear();
         m_active = 0;
-        m_selected = 0;
+        m_selection.clear();
+        m_selSet.clear();
     }
     emit changed({});
     emit layersChanged();
+    emit selectionChanged();
 }
 
-void AnnotationModel::setSelected(FeatureId id) {
-    if (id == m_selected) return;
+void AnnotationModel::setSelection(std::vector<FeatureId> ids) {
+    std::unordered_set<FeatureId> set;
+    std::vector<FeatureId> order;
+    for (FeatureId id : ids)
+        if (m_features.count(id) && set.insert(id).second) order.push_back(id);
+    if (order == m_selection) return;
+    // Repaint what changed state; with very many (select all), everything.
+    constexpr size_t kMaxDirty = 1000;
     QRectF dirty;
-    if (const Feature* f = feature(m_selected)) dirty = f->bounds;
+    size_t n = 0;
+    auto touch = [&](FeatureId id) {
+        if (++n > kMaxDirty) return;
+        if (const Feature* f = feature(id)) dirty = dirty.isNull() ? f->bounds : dirty.united(f->bounds);
+    };
+    for (FeatureId id : m_selection)
+        if (!set.count(id)) touch(id);
+    for (FeatureId id : order)
+        if (!m_selSet.count(id)) touch(id);
     {
         QWriteLocker lock(&m_lock);
-        m_selected = id;
+        m_selection = std::move(order);
+        m_selSet = std::move(set);
     }
-    if (const Feature* f = feature(id)) dirty = dirty.isNull() ? f->bounds : dirty.united(f->bounds);
-    if (!dirty.isNull()) emit changed(dirty);
+    if (n > kMaxDirty) emit changed({});
+    else if (!dirty.isNull()) emit changed(dirty);
+    emit selectionChanged();
+}
+
+void AnnotationModel::setSelected(FeatureId id) { setSelection(id ? std::vector<FeatureId>{id} : std::vector<FeatureId>{}); }
+
+void AnnotationModel::toggleSelected(FeatureId id) {
+    if (!id) return;
+    std::vector<FeatureId> s = m_selection;
+    auto it = std::find(s.begin(), s.end(), id);
+    if (it != s.end()) s.erase(it);
+    else s.push_back(id);
+    setSelection(std::move(s));
+}
+
+void AnnotationModel::selectAll() {
+    std::vector<FeatureId> all;
+    for (const Layer& l : m_layers)
+        if (l.visible) all.insert(all.end(), l.features.begin(), l.features.end());
+    setSelection(std::move(all));
+}
+
+std::vector<FeatureId> AnnotationModel::editableSelection() const {
+    std::vector<FeatureId> out;
+    for (FeatureId id : m_selection)
+        if (!isLocked(id)) out.push_back(id);
+    return out;
 }
 
 std::vector<FeatureId> AnnotationModel::visibleIn(const QRectF& r) const {
@@ -458,6 +628,15 @@ FeatureId AnnotationModel::hitTest(QPointF p, double tol) const {
     return 0;
 }
 
+std::vector<FeatureId> AnnotationModel::visibleWithin(const QRectF& r) const {
+    std::vector<FeatureId> out;
+    for (FeatureId id : visibleIn(r)) {
+        const QRectF& b = m_features.at(id).bounds;
+        if (b.left() >= r.left() && b.right() <= r.right() && b.top() >= r.top() && b.bottom() <= r.bottom()) out.push_back(id);
+    }
+    return out;
+}
+
 // ---- files ----------------------------------------------------------------
 
 LayerId AnnotationModel::importFeatures(const QJsonArray& feats, const QString& name) {
@@ -487,6 +666,7 @@ LayerId AnnotationModel::importLayerJson(const QJsonObject& o) {
     l.strokeWidth = o.value(QLatin1String("strokeWidth")).toDouble(l.strokeWidth);
     l.opacity = o.value(QLatin1String("opacity")).toDouble(l.opacity);
     l.visible = o.value(QLatin1String("visible")).toBool(true);
+    l.locked = o.value(QLatin1String("locked")).toBool(false);
     l.type = o.value(QLatin1String("type")).toString(l.type);
     const LayerId uid = addLayer(l);
     // wsi-viewer stores `features` as a FeatureCollection (or a bare array).
@@ -541,6 +721,7 @@ bool AnnotationModel::importFile(const QString& path, QString* error) {
     m_batch = false;
     emit changed({});
     emit layersChanged();
+    emit modified();
     if (m_features.size() == before && error) *error = tr("No usable features in the file.");
     return m_features.size() > before;
 }
@@ -576,6 +757,10 @@ bool AnnotationModel::exportGeoJSON(const QString& path, QString* error) const {
 }
 
 bool AnnotationModel::exportWsiViewer(const QString& path, QString* error) const {
+    return writeJson(path, QJsonDocument(layersJson()), error);
+}
+
+QJsonObject AnnotationModel::layersJson() const {
     QJsonArray layers;
     for (const Layer& l : m_layers) {
         QJsonArray feats;
@@ -591,8 +776,15 @@ bool AnnotationModel::exportWsiViewer(const QString& path, QString* error) const
             {QStringLiteral("features"), QJsonObject{{QStringLiteral("type"), QStringLiteral("FeatureCollection")}, {QStringLiteral("features"), feats}}},
             {QStringLiteral("type"), l.type},
         });
+        // Ours (wsi-viewer has no lock); only written when set.
+        if (l.locked) {
+            QJsonObject o = layers.last().toObject();
+            o[QStringLiteral("locked")] = true;
+            layers.replace(layers.size() - 1, o);
+        }
     }
-    return writeJson(path, QJsonDocument(QJsonObject{{QStringLiteral("layers"), layers}}), error);
+
+    return QJsonObject{{QStringLiteral("layers"), layers}};
 }
 
 void AnnotationModel::addSynthetic(int n, const QRectF& area, quint32 seed) {
@@ -629,4 +821,6 @@ void AnnotationModel::addSynthetic(int n, const QRectF& area, quint32 seed) {
     m_undo.clear();
     emit changed({});
     emit layersChanged();
+    emit modified();
 }
+

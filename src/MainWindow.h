@@ -12,6 +12,8 @@
 class SlideView;
 class AnnotationModel;
 class AnnotationTool;
+class PropertiesPanel;
+class QTimer;
 class QAction;
 class QDockWidget;
 class QListWidget;
@@ -27,8 +29,11 @@ public:
     // Opens a slide; returns false and shows/returns the error on failure.
     bool openSlide(const QString& path, QString* error = nullptr);
     void setColorManagement(bool on);
-    // Benchmark layout: just the canvas, at a fixed logical size.
+    // Benchmark layout: just the canvas, at a fixed logical size. Turns
+    // autosave off.
     void setBenchLayout(QSize canvas);
+    // Annotation autosave (on by default); off for synthetic benchmark data.
+    void setAutosave(bool on);
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -57,8 +62,9 @@ private:
     void buildAnnotationUi();
     void importAnnotations();
     void exportAnnotations(bool wsiViewer);
-    bool maybeSaveAnnotations();  // false = user cancelled
     void refreshLayers();
+    void flushAutosave();  // save now if a save is pending
+    void saveNow();
 
     SlideView* m_view;
     QWidget* m_canvas;  // window container hosting m_view
@@ -70,6 +76,13 @@ private:
     AnnotationTool* m_tool;
     QDockWidget* m_layerDock;
     QListWidget* m_layerList;
+    PropertiesPanel* m_props;
+    QDockWidget* m_propsDock;
+    QTimer* m_autosaveTimer;
+    QString m_slideKey;  // autosave identity of the open slide
+    bool m_autosave = true;
+    bool m_restoring = false;
+
     QAction* m_delAct = nullptr;
     QList<QAction*> m_annActs;  // enabled only with a slide open
     QAction* m_fullAct;

@@ -19,10 +19,24 @@ set_target_properties(opentile PROPERTIES
     IMPORTED_LOCATION "${LIBOPENTILE_DIR}/libopentile.dll"
     INTERFACE_INCLUDE_DIRECTORIES "${LIBOPENTILE_DIR}")
 
+# Clipper2 2.0.1 (Boost licence): polygon booleans and offsetting.
+add_library(clipper2 STATIC
+    third_party/clipper2/src/clipper.engine.cpp
+    third_party/clipper2/src/clipper.offset.cpp
+    third_party/clipper2/src/clipper.rectclip.cpp
+)
+target_include_directories(clipper2 PUBLIC third_party/clipper2/include)
+if(MSVC)
+    target_compile_options(clipper2 PRIVATE /W1 /utf-8)
+endif()
+
 # Everything but main() goes in a static library shared with the tests.
 qt_add_library(openscope_core STATIC
     src/Annotations.cpp src/Annotations.h
     src/AnnotationTools.cpp src/AnnotationTools.h
+    src/Autosave.cpp src/Autosave.h
+    src/Geometry.cpp src/Geometry.h
+    src/PropertiesPanel.cpp src/PropertiesPanel.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/Icons.cpp src/Icons.h
@@ -44,7 +58,8 @@ qt_add_resources(openscope_core "icons"
     BASE "resources/icons"
     FILES ${ICON_FILES}
 )
-target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg opentile)
+target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg opentile clipper2)
+
 if(MSVC)
     target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
     target_link_libraries(openscope_core PUBLIC dbghelp)

@@ -10,8 +10,12 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <QStandardPaths>
+
 #include "AnnotationTools.h"
 #include "Annotations.h"
+#include "Autosave.h"
+#include "Geometry.h"
 #include "Slide.h"
 #include "SlideView.h"
 
@@ -61,11 +65,18 @@ private slots:
     void hitTest();
     void drawingOrderAndVisibility();
     void negativeCoordinates();
+    void geometryBooleans();
+    void geometryOffsetSimplify();
+    void modifyUndo();
+    void multiSelect();
+    void locking();
+    void autosaveRoundTrip();
 
     void tools_data();
     void tools();
     void polygonTool();
     void selectAndDelete();
+    void multiSelectTool();
     void wheelZoom();
     void zoomLimits();
     void escapeReachesWindow();
@@ -267,6 +278,219 @@ void TestAnnotations::negativeCoordinates() {
     QCOMPARE(m.visibleIn(QRectF(0, 0, 10, 10)).size(), size_t(0));
 }
 
+// ---- geometry -------------------------------------------------------------
+
+static geom::MultiPolygon squareMp(double x, double y, double s) {
+    return {{QPolygonF{{x, y}, {x + s, y}, {x + s, y + s}, {x, y + s}, {x, y}}}};
+}
+
+void TestAnnotations::geometryBooleans() {
+    using namespace geom;
+    const MultiPolygon a = squareMp(0, 0, 100), b = squareMp(50, 0, 100);
+    QCOMPARE(area(unite(a, b)), 15000.0);
+    QCOMPARE(unite(a, b).size(), size_t(1));
+    QCOMPARE(area(subtract(a, b)), 5000.0);
+    QCOMPARE(area(intersect(a, b)), 5000.0);
+    QCOMPARE(area(xorOf(a, b)), 10000.0);
+    QCOMPARE(xorOf(a, b).size(), size_t(2));
+    // Disjoint: a multipolygon.
+    QCOMPARE(unite(a, squareMp(500, 0, 10)).size(), size_t(2));
+
+    // A hole cut from inside, and its ring orientation doesn't matter.
+    MultiPolygon donut = subtract(a, squareMp(40, 40, 20));
+    QCOMPARE(donut.size(), size_t(1));
+    QCOMPARE(holeCount(donut), 1);
+    QCOMPARE(area(donut), 9600.0);
+    QVERIFY(donut[0][0].first() == donut[0][0].last());  // closed rings, as GeoJSON
+    MultiPolygon reversed = squareMp(0, 0, 100);
+    std::reverse(reversed[0][0].begin(), reversed[0][0].end());
+    QCOMPARE(area(subtract(reversed, squareMp(40, 40, 20))), 9600.0);
+
+    // Filling the hole with another shape removes it; an island inside a hole
+    // comes back as its own polygon.
+    QCOMPARE(holeCount(unite(donut, squareMp(40, 40, 20))), 0);
+    const MultiPolygon withIsland = unite(donut, squareMp(45, 45, 10));
+    QCOMPARE(withIsland.size(), size_t(2));
+    QCOMPARE(area(withIsland), 9700.0);
+    QCOMPARE(perimeter(donut), 480.0);
+
+    // Feature round trip.
+    Feature f;
+    QVERIFY(setGeometry(f, withIsland));
+    QCOMPARE(f.geomType, QString("MultiPolygon"));
+    QCOMPARE(area(fromFeature(f)), 9700.0);
+    QVERIFY(!setGeometry(f, {}));
+    // Sub-pixel coordinates survive (1/256 px).
+    const MultiPolygon fine = normalized(squareMp(0.25, 0.5, 10.125));
+    QCOMPARE(fine[0][0].boundingRect(), QRectF(0.25, 0.5, 10.125, 10.125));
+}
+
+void TestAnnotations::geometryOffsetSimplify() {
+    using namespace geom;
+    const MultiPolygon sq = squareMp(0, 0, 100);
+    // Round corners: (s + 2d)^2 - (4 - pi) d^2.
+    const double grown = area(offset(sq, 10));
+    QVERIFY(qAbs(grown - (120.0 * 120 - (4 - 3.14159265) * 100)) < 5);
+    QCOMPARE(area(offset(sq, 10, Join::Miter)), 14400.0);
+    QCOMPARE(area(offset(sq, -10)), 6400.0);
+    QVERIFY(offset(sq, -60).empty());
+    // A hole shrinks as the shape grows.
+    const MultiPolygon donut = subtract(sq, squareMp(30, 30, 40));
+    QCOMPARE(area(offset(donut, 5, Join::Miter)), 110.0 * 110 - 30.0 * 30);
+    // A line widened to a band.
+    QVERIFY(qAbs(area(buffer(QPolygonF{{0, 0}, {100, 0}}, 10, Join::Miter)) - 1000) < 1);
+    // Simplify drops near-collinear vertices.
+    MultiPolygon wobbly{{QPolygonF{{0, 0}, {50, 0.2}, {100, 0}, {100, 100}, {0, 100}, {0, 0}}}};
+    QCOMPARE(vertexCount(simplify(wobbly, 1)), 4);
+    QCOMPARE(vertexCount(wobbly), 5);
+}
+
+// ---- edits, selection, locking, autosave ----------------------------------
+
+void TestAnnotations::modifyUndo() {
+    AnnotationModel m;
+    const FeatureId id = m.add(makeSquare(0, 0, 10), "a");
+    Layer other;
+    other.name = "other";
+    const LayerId lo = m.addLayer(other);
+    const LayerId l0 = m.feature(id)->layer;
+    QSignalSpy modified(&m, &AnnotationModel::modified);
+
+    Feature f = *m.feature(id);
+    f.parts = squareMp(100, 100, 50);
+    f.properties["name"] = "moved";
+    f.layer = lo;
+    m.modify(id, f, "edit");
+    QCOMPARE(modified.count(), 1);
+    QCOMPARE(m.feature(id)->bounds, QRectF(100, 100, 50, 50));
+    QCOMPARE(m.feature(id)->name(), QString("moved"));
+    QCOMPARE(m.layer(lo)->features, std::vector<FeatureId>{id});
+    QVERIFY(m.layer(l0)->features.empty());
+    QCOMPARE(m.hitTest({120, 120}, 1), id);
+    QCOMPARE(m.hitTest({5, 5}, 1), FeatureId(0));
+
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(id)->bounds, QRectF(0, 0, 10, 10));
+    QVERIFY(m.feature(id)->name().isEmpty());
+    QCOMPARE(m.layer(l0)->features, std::vector<FeatureId>{id});
+    QCOMPARE(m.hitTest({5, 5}, 1), id);
+    m.undoStack()->redo();
+    QCOMPARE(m.feature(id)->bounds, QRectF(100, 100, 50, 50));
+
+    // Steps with the same merge key are one undo step (a drag).
+    const int before = m.undoStack()->count();
+    for (int i = 1; i <= 5; ++i) {
+        Feature g = *m.feature(id);
+        g.parts = squareMp(100 + i, 100, 50);
+        m.modify(id, g, "drag", 42);
+    }
+    QCOMPARE(m.undoStack()->count(), before + 1);
+    QCOMPARE(m.feature(id)->bounds.left(), 105.0);
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(id)->bounds.left(), 100.0);
+}
+
+void TestAnnotations::multiSelect() {
+    AnnotationModel m;
+    const FeatureId a = m.add(makeSquare(0, 0, 10), "a");
+    const FeatureId b = m.add(makeSquare(20, 0, 10), "b");
+    const FeatureId c = m.add(makeSquare(40, 0, 10), "c");
+    QSignalSpy sel(&m, &AnnotationModel::selectionChanged);
+    m.setSelection({b, a, b});
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{b, a}));  // order kept, no duplicates
+    QCOMPARE(m.selected(), b);
+    QVERIFY(m.isSelected(a) && !m.isSelected(c));
+    m.toggleSelected(c);
+    m.toggleSelected(b);
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, c}));
+    QCOMPARE(sel.count(), 3);
+    // Deleting drops it from the selection; undo doesn't bring the selection back.
+    m.remove({a}, "rm");
+    QCOMPARE(m.selection(), std::vector<FeatureId>{c});
+    m.undoStack()->undo();
+    m.selectAll();
+    QCOMPARE(m.selection().size(), size_t(3));
+    m.setLayerVisible(m.layers()[0].uid, false);
+    m.selectAll();
+    QVERIFY(m.selection().empty());
+    m.setLayerVisible(m.layers()[0].uid, true);
+    QCOMPARE(m.visibleWithin(QRectF(-1, -1, 32, 12)), (std::vector<FeatureId>{a, b}));
+}
+
+void TestAnnotations::locking() {
+    AnnotationModel m;
+    const FeatureId a = m.add(makeSquare(0, 0, 10), "a");
+    Feature locked = makeSquare(20, 0, 10);
+    locked.properties["isLocked"] = true;  // QuPath's flag
+    const FeatureId b = m.add(locked, "b");
+    QVERIFY(!m.isLocked(a) && m.isLocked(b));
+    m.setSelection({a, b});
+    QCOMPARE(m.editableSelection(), std::vector<FeatureId>{a});
+    m.setLayerLocked(m.layers()[0].uid, true);
+    QVERIFY(m.isLocked(a));
+    QVERIFY(m.editableSelection().empty());
+    // The layer lock round-trips through the wsi-viewer layer file.
+    QTemporaryDir dir;
+    QString err;
+    QVERIFY(m.exportWsiViewer(dir.filePath("l.json"), &err));
+    AnnotationModel m2;
+    QVERIFY(m2.importFile(dir.filePath("l.json"), &err));
+    QVERIFY(m2.layers()[0].locked);
+    QVERIFY(m2.isLocked(m2.layers()[0].features[1]));
+}
+
+void TestAnnotations::autosaveRoundTrip() {
+    QStandardPaths::setTestModeEnabled(true);  // keep out of the real app data
+    QTemporaryDir dir;
+    // Any file will do as the "slide": the key is its content.
+    const QString slide = dir.filePath("slide.svs");
+    {
+        QFile f(slide);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QByteArray data(3 << 20, '\0');
+        for (int i = 0; i < data.size(); ++i) data[i] = char(i * 7);
+        f.write(data);
+    }
+    const QString key = autosave::slideKey(slide);
+    QCOMPARE(key.size(), 24);
+    QVERIFY(autosave::slideKey(dir.filePath("missing.svs")).isEmpty());
+    // Moved or renamed: same key.
+    QVERIFY(QDir().mkpath(dir.filePath("moved")));
+    QVERIFY(QFile::copy(slide, dir.filePath("moved/renamed.svs")));
+    QCOMPARE(autosave::slideKey(dir.filePath("moved/renamed.svs")), key);
+
+    AnnotationModel m;
+    Layer l;
+    l.name = "Tumour";
+    l.color = QColor(0, 0x80, 0);
+    l.locked = true;
+    const LayerId uid = m.addLayer(l);
+    Feature f = makeSquare(0, 0, 100);
+    f.layer = uid;
+    f.parts = geom::subtract(squareMp(0, 0, 100), squareMp(40, 40, 20));  // with a hole
+    m.add(f, "a");
+    m.add(makeSquare(500, 500, 10), "b");
+    QString err;
+    QVERIFY2(autosave::save(m, key, slide, &err), qPrintable(err));
+    QVERIFY(QFileInfo::exists(autosave::fileFor(key)));
+
+    AnnotationModel r;
+    QVERIFY2(autosave::restore(r, key, &err), qPrintable(err));
+    QCOMPARE(r.featureCount(), size_t(2));
+    QCOMPARE(r.layers()[0].name, QString("Tumour"));
+    QCOMPARE(r.layers()[0].color, QColor(0, 0x80, 0));
+    QVERIFY(r.layers()[0].locked);
+    QCOMPARE(geom::holeCount(geom::fromFeature(*r.feature(r.layers()[0].features[0]))), 1);
+    QVERIFY(r.undoStack()->count() == 0);
+
+    // Nothing left: the file goes.
+    AnnotationModel empty;
+    QVERIFY(autosave::save(empty, key, slide, &err));
+    QVERIFY(!QFileInfo::exists(autosave::fileFor(key)));
+    AnnotationModel none;
+    QVERIFY(!autosave::restore(none, key, &err));
+}
+
 // ---- tools ----------------------------------------------------------------
 
 std::unique_ptr<SlideView> TestAnnotations::makeView() {
@@ -377,6 +601,49 @@ void TestAnnotations::selectAndDelete() {
     m.undoStack()->undo();
     QCOMPARE(m.featureCount(), size_t(1));
 }
+
+void TestAnnotations::multiSelectTool() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    // Window px = (level-0 - 10000) / 2 + (400, 300).
+    const FeatureId a = m.add(makeSquare(10000, 10000, 100), "a");  // window (400,300)-(450,350)
+    const FeatureId b = m.add(makeSquare(10200, 10000, 100), "b");  // (500,300)-(550,350)
+    Feature lockedSq = makeSquare(10400, 10000, 100);                 // (600,300)-(650,350)
+    lockedSq.properties["isLocked"] = true;
+    const FeatureId c = m.add(lockedSq, "c");
+    tool.setMode(AnnotationTool::Select);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(425, 325));
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(525, 325));
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b}));
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(425, 325));
+    QCOMPARE(m.selection(), std::vector<FeatureId>{b});
+    // Shift+drag: features entirely inside the box; the view doesn't pan.
+    const Viewport before = view->viewport();
+    QTest::mousePress(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(390, 290));
+    QTest::mouseMove(view.get(), QPoint(500, 340));
+    QTest::mouseMove(view.get(), QPoint(660, 360));
+    QTest::mouseRelease(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(660, 360));
+    QCOMPARE(view->viewport().cx, before.cx);
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b, c}));
+    // Delete leaves the locked one, still selected.
+    QTest::keyClick(view.get(), Qt::Key_Delete);
+    QCOMPARE(m.featureCount(), size_t(1));
+    QCOMPARE(m.selection(), std::vector<FeatureId>{c});
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(3));
+    // A new shape becomes the selection.
+    tool.setMode(AnnotationTool::Rectangle);
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, QPoint(100, 100));
+    QTest::mouseMove(view.get(), QPoint(150, 150));
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, QPoint(150, 150));
+    QCOMPARE(m.selection().size(), size_t(1));
+    QCOMPARE(m.feature(m.selected())->name(), QString("Rectangle"));
+}
+
 
 // ---- view navigation --------------------------------------------------------
 // (The view isn't exposed here, so zooms apply at once instead of animating.)

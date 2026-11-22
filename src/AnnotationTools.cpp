@@ -68,7 +68,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
         }
         QColor c = f.ownColor();
         if (!c.isValid()) c = layer ? layer->color : Qt::red;
-        const bool sel = id == m.selected();
+        const bool sel = m.isSelected(id);
         const double w = (layer ? layer->strokeWidth : 2) * (sel ? 1.5 : 1);
         QPen pen(sel ? kSelected : c, w);
         pen.setJoinStyle(Qt::RoundJoin);
@@ -127,7 +127,7 @@ void AnnotationTool::setMode(Mode m) {
     cancel();
     m_mode = m;
     m_view->setCursor(m == Select ? Qt::ArrowCursor : Qt::CrossCursor);
-    if (m != Select) m_model->setSelected(0);
+    // The selection stays: drawing tools will add to or cut from it.
 }
 
 QPointF AnnotationTool::toWin(QPointF s) const {
@@ -137,6 +137,7 @@ QPointF AnnotationTool::toWin(QPointF s) const {
 
 void AnnotationTool::cancel() {
     m_drawing = false;
+    m_banding = false;
     m_pts.clear();
     m_view->invalidateOverlay();
 }
@@ -148,7 +149,8 @@ void AnnotationTool::commit(const QString& tool, const QString& geomType, std::v
     f.id = newFeatureId(tool);
     extra[QStringLiteral("name")] = name;
     f.properties = extra;
-    m_model->add(std::move(f), tr("Add %1").arg(name.toLower()));
+    // A new shape becomes the selection, as in QuPath.
+    m_model->setSelected(m_model->add(std::move(f), tr("Add %1").arg(name.toLower())));
 }
 
 bool AnnotationTool::mousePress(QMouseEvent* e) {
@@ -157,7 +159,15 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
     m_pressWin = e->position();
     switch (m_mode) {
     case Select:
-        return false;  // the view pans; a click without drag selects on release
+        // Shift+drag: rubber-band selection (Ctrl+Shift adds to it).
+        // Otherwise the view pans; a click without drag selects on release.
+        if (e->modifiers() & Qt::ShiftModifier) {
+            m_banding = true;
+            m_bandEnd = e->position();
+            m_view->invalidateOverlay();
+            return true;
+        }
+        return false;
     case Point:
         commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"));
         return true;
@@ -183,6 +193,11 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
 }
 
 bool AnnotationTool::mouseMove(QMouseEvent* e) {
+    if (m_banding) {
+        m_bandEnd = e->position();
+        m_view->invalidateOverlay();
+        return true;
+    }
     if (!m_drawing) return false;
     const QPointF p = m_view->toSlide(e->position());
     m_hover = p;
@@ -194,8 +209,24 @@ bool AnnotationTool::mouseMove(QMouseEvent* e) {
 bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) return false;
     if (m_mode == Select) {
-        if (QLineF(m_pressWin, e->position()).length() < 4 && m_view->slide())
-            m_model->setSelected(m_model->hitTest(m_view->toSlide(e->position()), 6 / scale()));
+        if (m_banding) {
+            m_bandEnd = e->position();
+            const QRectF band = QRectF(m_view->toSlide(m_pressWin), m_view->toSlide(m_bandEnd)).normalized();
+            std::vector<FeatureId> ids = m_model->visibleWithin(band);
+            if (e->modifiers() & Qt::ControlModifier) {
+                std::vector<FeatureId> s = m_model->selection();
+                s.insert(s.end(), ids.begin(), ids.end());
+                ids = std::move(s);
+            }
+            m_model->setSelection(std::move(ids));
+            cancel();
+            return true;
+        }
+        if (QLineF(m_pressWin, e->position()).length() < 4 && m_view->slide()) {
+            const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale());
+            if (e->modifiers() & Qt::ControlModifier) m_model->toggleSelected(hit);  // Ctrl+click: add or remove
+            else m_model->setSelected(hit);
+        }
         return false;
     }
     if (!m_drawing || m_mode == Polygon) return m_drawing;
@@ -273,7 +304,7 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
     case Qt::Key_Escape:
         // Only consumed when there's something to cancel, so a spare Esc can
         // leave full screen.
-        if (m_drawing) cancel();
+        if (m_drawing || m_banding) cancel();
         else if (m_model->selected()) m_model->setSelected(0);
         else return false;
         return true;
@@ -292,18 +323,20 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
             return true;
         }
         [[fallthrough]];
-    case Qt::Key_Delete:
-        if (m_model->selected()) {
-            m_model->remove({m_model->selected()}, tr("Delete annotation"));
-            return true;
-        }
-        return false;
+    case Qt::Key_Delete: {
+        if (!m_model->selected()) return false;
+        // Locked ones stay (and stay selected).
+        const std::vector<FeatureId> ids = m_model->editableSelection();
+        if (!ids.empty()) m_model->remove(ids, ids.size() == 1 ? tr("Delete annotation") : tr("Delete %1 annotations").arg(ids.size()));
+        return true;
+    }
     default:
         return false;
     }
 }
 
 QRect AnnotationTool::previewRect() const {
+    if (m_banding) return QRectF(m_pressWin, m_bandEnd).normalized().toAlignedRect().adjusted(-4, -4, 4, 4);
     if (!m_drawing) return {};
     QPolygonF w;
     for (const QPointF& p : m_pts) w.append(toWin(p));
@@ -317,7 +350,16 @@ QRect AnnotationTool::previewRect() const {
 }
 
 void AnnotationTool::paintPreview(QPainter& p) {
+    if (m_banding) {
+        QPen pen(QColor(0xFF, 0xFF, 0xFF), 1, Qt::DashLine);
+        pen.setCosmetic(true);
+        p.setPen(pen);
+        p.setBrush(QColor(0xFF, 0xFF, 0xFF, 40));
+        p.drawRect(QRectF(m_pressWin, m_bandEnd).normalized());
+        return;
+    }
     if (!m_drawing) return;
+
     QPen pen(QColor(0xFF, 0xD0, 0x00), 2);
     pen.setCosmetic(true);
     p.setPen(pen);
