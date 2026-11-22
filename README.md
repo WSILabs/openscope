@@ -37,6 +37,17 @@ Goals: maximum viewing performance, and annotations that don't fight us.
 | 10k polygons | 59 | 0 | 6.2 s |
 | 100k polygons | 60 | 0 | 34 s (annotation tiles lag ~0.3 s after a pan) |
 
+Ryzen 7 5700U (Radeon integrated GPU), 1380×790 @1x, scan_616_.svs. That's
+a quarter of the pixels of the @2x run above, so the two tables aren't a
+like-for-like comparison:
+
+| | pan fps | frames > 50 ms | tour settle |
+|---|---|---|---|
+| no annotations | 59.8 | 0 | 2.0 s |
+| 1k polygons | 59.8 | 0 | 2.2 s |
+| 10k polygons | 59.8 | 0 | 3.0 s |
+| 100k polygons | 59.7 | 1 | 15 s (annotation tiles catch up ~70 ms after a pan) |
+
 The tour and pan benchmarks are the same as openscope-tauri/bench and
 openscope-native's `--bench` (Rust: tour ~3.7 s, pan 60 fps).
 
@@ -62,8 +73,13 @@ openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
              [--bench tour|pan] [--out results.json]
 ```
 
-Drag (or middle-drag) to pan, wheel to zoom, Home to fit, N to toggle the
-navigator (click or drag on it to move). Annotation tools
+Drag (or middle-drag) to pan, and flick to let it coast; wheel to zoom (animated,
+about the cursor); Home to fit; `[` / `]` step through the 4/10/20/40×
+objectives (also on the toolbar); N toggles the navigator (click or drag on it
+to move). F11 is full screen, Shift+F11 full screen with only the slide (no
+menus, toolbars or panels), and Esc leaves either. File → Preferences
+(Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
+direction) and sets the GPU tile cache. Annotation tools
 are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8); Esc cancels,
 Delete removes the selection.
 

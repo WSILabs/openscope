@@ -34,8 +34,20 @@ protected:
     void closeEvent(QCloseEvent* e) override;
     void dragEnterEvent(QDragEnterEvent* e) override;
     void dropEvent(QDropEvent* e) override;
+    void changeEvent(QEvent* e) override;
+    void keyPressEvent(QKeyEvent* e) override;
 
 private:
+    // Normal window; full screen with all the chrome (F11); full screen with
+    // just the canvas (Shift+F11). Esc returns to Normal from either.
+    enum class Screen { Normal, Full, ViewerOnly };
+    void setScreen(Screen s);
+    void showPreferences();
+    void applySettings();  // QSettings -> view
+    // Objective presets ([ and ] step through them).
+    void setObjective(double mag);
+    void stepObjective(int dir);
+
     void openDialog();
     void closeSlide();
     void showInfo();
@@ -60,6 +72,13 @@ private:
     QListWidget* m_layerList;
     QAction* m_delAct = nullptr;
     QList<QAction*> m_annActs;  // enabled only with a slide open
+    QAction* m_fullAct;
+    QAction* m_viewerOnlyAct;
+    Screen m_screen = Screen::Normal;
+    bool m_wasMaximized = false;
+    QList<QWidget*> m_hiddenChrome;  // what ViewerOnly hid, to show again
+    QList<QAction*> m_magActs;       // need a slide with a known magnification
+    QLabel* m_magLabel;
     QLabel *m_fileLabel, *m_zoomLabel, *m_levelLabel, *m_posLabel, *m_loadLabel, *m_iccLabel;
     QPointF m_cursor;
     std::thread m_thumbThread;

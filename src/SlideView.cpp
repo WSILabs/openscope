@@ -22,9 +22,21 @@ namespace {
 // Bytes of decoded tiles uploaded to the GPU per frame, at most
 // (OPENSCOPE_UPLOAD_MB overrides).
 constexpr qint64 kUploadBudget = 24ll << 20;
-// GPU memory for cached tiles before least-recently-used eviction.
-constexpr quint64 kGpuBudget = 1536ull << 20;
 constexpr int kMaxDraws = 8192;
+
+// Fling, after wsi-viewer: velocity from the last ~100 ms of the drag, then
+// x0.92 per 60 Hz frame (scaled by the real frame time). Thresholds are in
+// logical px per ms, so they don't depend on zoom.
+constexpr qint64 kFlingWindowNs = 100'000'000;  // samples used for velocity
+constexpr qint64 kFlingHoldNs = 40'000'000;     // still this long before release: no fling
+constexpr double kFlingFriction = 0.92;
+constexpr double kFlingStart = 0.1;   // px/ms (100 px/s)
+constexpr double kFlingStop = 0.02;   // px/ms
+constexpr double kFlingMax = 8.0;     // px/ms
+// Zoom animation, after wsi-viewer: close 30% of the (log) gap per 60 Hz
+// frame, about 150 ms to settle; jumps of 3+ octaves aren't animated.
+constexpr double kZoomEase = 0.3;
+constexpr double kFrameMs = 1000.0 / 60.0;
 // Room after the slide tiles for annotation tiles, navigator and HUD quads.
 constexpr int kExtraInstances = 2048;
 // Slide layer tile edge, logical px; and how many to keep.
@@ -78,6 +90,7 @@ SlideView::SlideView() {
     case Backend::D3D12: setSurfaceType(QSurface::Direct3DSurface); break;
     case Backend::OpenGL: setSurfaceType(QSurface::OpenGLSurface); break;
     }
+    m_clock.start();
 }
 
 SlideView::~SlideView() {
@@ -89,6 +102,8 @@ SlideView::~SlideView() {
 // ---- slide and view state -------------------------------------------------
 
 void SlideView::setSlide(std::unique_ptr<Slide> slide) {
+    stopMotion();
+    m_atFit = false;
     m_loader.reset();
     clearTiles();
     m_annTiles.clear();
@@ -140,24 +155,92 @@ bool SlideView::setColorManagement(bool on) {
 }
 
 void SlideView::setViewport(const Viewport& v) {
+    stopMotion();
+    m_atFit = false;
+    applyView(v);
+}
+
+void SlideView::applyView(const Viewport& v) {
     m_view = v;
     requestUpdate();
     emit viewChanged();
 }
 
+void SlideView::stopMotion() {
+    m_flinging = false;
+    m_zooming = false;
+    m_panSamples.clear();
+}
+
+void SlideView::setGpuBudget(quint64 bytes) {
+    m_gpuBudget = bytes;
+    requestUpdate();  // evicts on the next frame if now over
+}
+
+static double fitScale(QSizeF slide, double w, double h) {
+    return std::min(qMax(1.0, w) / slide.width(), qMax(1.0, h) / slide.height());
+}
+
 void SlideView::fitToWindow() {
     if (!m_slide) return;
     const QSizeF s = m_slide->size();
-    const double w = qMax(1, width()), h = qMax(1, height());
-    setViewport({s.width() / 2, s.height() / 2, std::min(w / s.width(), h / s.height())});
+    setViewport({s.width() / 2, s.height() / 2, 0.95 * fitScale(s, width(), height())});
+    m_atFit = true;
 }
 
-void SlideView::zoomAt(double factor, QPointF p) {
-    const double w = width(), h = height();
-    const double wx = m_view.cx + (p.x() - w / 2) / m_view.scale;
-    const double wy = m_view.cy + (p.y() - h / 2) / m_view.scale;
-    const double s = std::clamp(m_view.scale * factor, 0.002, 8.0);
-    setViewport({wx - (p.x() - w / 2) / s, wy - (p.y() - h / 2) / s, s});
+double SlideView::minScale() const {
+    if (!m_slide) return 0.002;
+    return std::min(0.5 * fitScale(m_slide->size(), width(), height()), kMaxScale);
+}
+
+void SlideView::zoomAt(double factor, QPointF p) { zoomTo(targetScale() * factor, p); }
+
+void SlideView::zoomTo(double scale, QPointF p) {
+    if (!m_slide) return;
+    const double s = std::clamp(scale, minScale(), kMaxScale);
+    m_flinging = false;
+    m_atFit = false;
+    // Re-anchor on every step at the point now under the cursor (the
+    // animation's current scale), so a zoom that's still running carries on
+    // smoothly from where it is.
+    m_zoomAnchorWin = p;
+    m_zoomAnchorSlide = toSlide(p);
+    if (!smoothZoom || !isExposed() || std::abs(std::log2(s / m_view.scale)) >= 3) {
+        m_zooming = false;
+        const double w = width(), h = height();
+        applyView({m_zoomAnchorSlide.x() - (p.x() - w / 2) / s, m_zoomAnchorSlide.y() - (p.y() - h / 2) / s, s});
+        return;
+    }
+    if (!m_zooming) m_motionNs = m_clock.nsecsElapsed();
+    m_zooming = true;
+    m_zoomTarget = s;
+    requestUpdate();
+}
+
+void SlideView::advanceMotion() {
+    if (!m_flinging && !m_zooming) return;
+    const qint64 now = m_clock.nsecsElapsed();
+    // Real frame time, capped so a stall doesn't turn into a jump.
+    const double dt = std::clamp(double(now - m_motionNs) / 1e6, 0.0, 50.0);
+    m_motionNs = now;
+    const double frames = dt / kFrameMs;
+    Viewport v = m_view;
+    if (m_flinging) {
+        v.cx -= m_flingVel.x() * dt / v.scale;
+        v.cy -= m_flingVel.y() * dt / v.scale;
+        m_flingVel *= std::pow(kFlingFriction, frames);
+        if (std::hypot(m_flingVel.x(), m_flingVel.y()) < kFlingStop) m_flinging = false;
+    }
+    if (m_zooming) {
+        const double gap = std::log(m_zoomTarget / v.scale);
+        const double a = 1 - std::pow(1 - kZoomEase, frames);
+        v.scale = std::abs(gap) < 0.005 ? m_zoomTarget : v.scale * std::exp(gap * a);
+        if (v.scale == m_zoomTarget) m_zooming = false;
+        const double w = width(), h = height();
+        v.cx = m_zoomAnchorSlide.x() - (m_zoomAnchorWin.x() - w / 2) / v.scale;
+        v.cy = m_zoomAnchorSlide.y() - (m_zoomAnchorWin.y() - h / 2) / v.scale;
+    }
+    applyView(v);
 }
 
 void SlideView::centerOn(double x, double y) { setViewport({x, y, m_view.scale}); }
@@ -378,6 +461,10 @@ void SlideView::releaseRhi() {
     m_fallbackSurface.reset();
 }
 
+void SlideView::resizeEvent(QResizeEvent*) {
+    if (m_atFit) fitToWindow();
+}
+
 void SlideView::exposeEvent(QExposeEvent*) {
     if (isExposed() && !m_rhi) initRhi();
     if (isExposed() && m_rhi && (!m_hasSwapChain || m_sc->currentPixelSize() != m_sc->surfacePixelSize())) {
@@ -435,6 +522,7 @@ void SlideView::renderFrame() {
         requestUpdate();
         return;
     }
+    advanceMotion();
     QElapsedTimer cpu;
     cpu.start();
     QRhiResourceUpdateBatch* u = m_rhi->nextResourceUpdateBatch();
@@ -443,7 +531,7 @@ void SlideView::renderFrame() {
     m_rhi->endFrame(m_sc.get());  // presents; blocks on vsync when the queue is full
 
     if (onFrame) onFrame();
-    if (m_continuous || m_workPending || m_settledFrames < 3) requestUpdate();
+    if (m_continuous || m_workPending || m_settledFrames < 3 || m_flinging || m_zooming) requestUpdate();
 }
 
 QRect SlideView::hudRect() const {
@@ -577,14 +665,14 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         }
 
         // Evict least recently used tiles (never the overview) over budget.
-        if (m_gpuBytes > kGpuBudget) {
+        if (m_gpuBytes > m_gpuBudget) {
             const std::set<TileKey> pinned(m_overview.begin(), m_overview.end());
             std::vector<std::pair<quint64, TileKey>> lru;
             for (const auto& [k, t] : m_tiles)
                 if (!pinned.count(k) && t.lastUsed < m_frame) lru.push_back({t.lastUsed, k});
             std::sort(lru.begin(), lru.end());
             for (const auto& [_, k] : lru) {
-                if (m_gpuBytes <= kGpuBudget * 9 / 10) break;
+                if (m_gpuBytes <= m_gpuBudget * 9 / 10) break;
                 m_gpuBytes -= m_tiles[k].bytes;
                 m_tiles.erase(k);
             }
@@ -858,6 +946,7 @@ void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* q
 // ---- input ----------------------------------------------------------------
 
 void SlideView::mousePressEvent(QMouseEvent* e) {
+    stopMotion();  // a click catches a fling or zoom where it is
     if (e->button() == Qt::LeftButton && navigatorRect().contains(e->position())) {
         m_navDragging = true;
         const QPointF p = navToSlide(e->position());
@@ -867,7 +956,9 @@ void SlideView::mousePressEvent(QMouseEvent* e) {
     if (m_tool && m_tool->mousePress(e)) return;
     if ((e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && m_slide) {
         m_dragging = true;
+        m_atFit = false;
         m_lastPos = e->position();
+        m_panSamples.push_back({e->position(), m_clock.nsecsElapsed()});
     }
 }
 
@@ -893,7 +984,10 @@ void SlideView::mouseMoveEvent(QMouseEvent* e) {
     if (m_dragging) {
         const QPointF d = e->position() - m_lastPos;
         m_lastPos = e->position();
-        setViewport({m_view.cx - d.x() / m_view.scale, m_view.cy - d.y() / m_view.scale, m_view.scale});
+        const qint64 now = m_clock.nsecsElapsed();
+        m_panSamples.push_back({e->position(), now});
+        while (m_panSamples.size() > 2 && now - m_panSamples.front().ns > kFlingWindowNs) m_panSamples.pop_front();
+        applyView({m_view.cx - d.x() / m_view.scale, m_view.cy - d.y() / m_view.scale, m_view.scale});
     }
 }
 
@@ -902,7 +996,27 @@ void SlideView::mouseReleaseEvent(QMouseEvent* e) {
         m_navDragging = false;
         return;
     }
-    if (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) m_dragging = false;
+    if ((e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton) && m_dragging) {
+        m_dragging = false;
+        // Fling with the drag's recent velocity, unless the pointer was held
+        // still before letting go.
+        const qint64 now = m_clock.nsecsElapsed();
+        while (!m_panSamples.empty() && now - m_panSamples.front().ns > kFlingWindowNs) m_panSamples.pop_front();
+        if (inertia && m_panSamples.size() >= 2 && now - m_panSamples.back().ns < kFlingHoldNs) {
+            const PanSample &a = m_panSamples.front(), &b = m_panSamples.back();
+            const double ms = std::max(double(b.ns - a.ns) / 1e6, 5.0);
+            QPointF v = (b.pos - a.pos) / ms;
+            const double speed = std::hypot(v.x(), v.y());
+            if (speed > kFlingMax) v *= kFlingMax / speed;
+            if (speed > kFlingStart) {
+                m_flingVel = v;
+                m_flinging = true;
+                m_motionNs = now;
+                requestUpdate();
+            }
+        }
+        m_panSamples.clear();
+    }
     if (m_tool) m_tool->mouseRelease(e);
 }
 
@@ -917,14 +1031,20 @@ void SlideView::mouseDoubleClickEvent(QMouseEvent* e) {
 
 void SlideView::wheelEvent(QWheelEvent* e) {
     if (!m_slide) return;
-    // 120 units per notch; 1.2x per notch. Over the navigator, zoom about
-    // the view centre.
+    // 120 units per notch; 1.2x per notch, wheel up zooms in unless inverted.
+    // Over the navigator, zoom about the view centre.
+    const int delta = invertWheel ? -e->angleDelta().y() : e->angleDelta().y();
+    if (!delta) return;
     const QPointF at = navigatorRect().contains(e->position()) ? QPointF(width() / 2.0, height() / 2.0) : e->position();
-    zoomAt(std::pow(1.2, e->angleDelta().y() / 120.0), at);
+    zoomAt(std::pow(1.2, delta / 120.0), at);
 }
 
 void SlideView::keyPressEvent(QKeyEvent* e) {
     if (m_tool && m_tool->keyPress(e)) return;
+    if (e->key() == Qt::Key_Escape) {
+        emit escapePressed();
+        return;
+    }
     if (!m_slide) return;
     const double step = 100.0 / m_view.scale;
     const QPointF c(width() / 2.0, height() / 2.0);

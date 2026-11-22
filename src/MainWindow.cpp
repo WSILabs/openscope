@@ -2,6 +2,10 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QGroupBox>
+#include <QKeyEvent>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QListWidget>
@@ -28,6 +32,8 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <functional>
+#include <iterator>
 
 #include "AnnotationTools.h"
 #include "Icons.h"
@@ -59,6 +65,9 @@ static void paintScaleBar(QPainter& g, const SlideView& v) {
 }
 
 namespace {
+// Objective presets, as wsi-viewer's [ / ] keys.
+constexpr double kObjectives[] = {4, 10, 20, 40};
+
 // "Zoom In (+)": the action's text without mnemonics, plus its first shortcut
 // (or `keys` when the shortcut is handled by the canvas itself).
 void setTip(QAction* a, const QString& keys = {}) {
@@ -82,6 +91,10 @@ MainWindow::MainWindow() {
     m_view->paintOverlay = paintScaleBar;
     m_view->overlayRect = [](const SlideView& v) { return QRect(0, v.height() - 64, 420, 64); };
     connect(m_view, &SlideView::fileDropped, this, [this](const QString& path) { openSlide(path); });
+    connect(m_view, &SlideView::escapePressed, this, [this] {
+        if (m_screen != Screen::Normal) setScreen(Screen::Normal);
+    });
+    applySettings();
 
     // File
     QMenu* file = menuBar()->addMenu(tr("&File"));
@@ -89,6 +102,9 @@ MainWindow::MainWindow() {
     openAct->setShortcut(QKeySequence::Open);
     m_closeAct = file->addAction(tr("&Close"), this, &MainWindow::closeSlide);
     m_closeAct->setShortcut(QKeySequence::Close);
+    file->addSeparator();
+    QAction* prefsAct = file->addAction(tr("&Preferences…"), this, &MainWindow::showPreferences);
+    prefsAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
     file->addSeparator();
     QAction* quitAct = file->addAction(tr("E&xit"), qApp, &QApplication::quit);
     quitAct->setShortcut(QKeySequence::Quit);
@@ -109,6 +125,19 @@ MainWindow::MainWindow() {
         if (Slide* s = m_view->slide()) m_view->centerOn(s->size().width() / 2, s->size().height() / 2);
     });
     m_annActs << zoomInAct << zoomOutAct << fitAct << centerAct;
+    // Objective presets: zoom to N x about the view centre.
+    QMenu* magMenu = view->addMenu(tr("&Magnification"));
+    for (double m : kObjectives) {
+        QAction* a = magMenu->addAction(QStringLiteral("%1×").arg(m), this, [this, m] { setObjective(m); });
+        a->setToolTip(tr("%1× objective").arg(m));
+        m_magActs << a;
+    }
+    magMenu->addSeparator();
+    QAction* nextObjAct = magMenu->addAction(tr("&Next Objective"), this, [this] { stepObjective(+1); });
+    nextObjAct->setShortcut(Qt::Key_BracketRight);
+    QAction* prevObjAct = magMenu->addAction(tr("&Previous Objective"), this, [this] { stepObjective(-1); });
+    prevObjAct->setShortcut(Qt::Key_BracketLeft);
+    m_magActs << nextObjAct << prevObjAct;
     view->addSeparator();
     // Navigator overlay (top-right of the canvas); N toggles, as in wsi-viewer.
     m_navAct = view->addAction(faIcon(QStringLiteral("map")), tr("&Navigator"));
@@ -126,6 +155,14 @@ MainWindow::MainWindow() {
     m_colorAct = view->addAction(faIcon(QStringLiteral("palette")), tr("&Color Management (ICC)"));
     m_colorAct->setCheckable(true);
     connect(m_colorAct, &QAction::toggled, this, &MainWindow::setColorManagement);
+    view->addSeparator();
+    m_fullAct = view->addAction(tr("&Full Screen"), this, [this] { setScreen(m_screen == Screen::Full ? Screen::Normal : Screen::Full); });
+    m_fullAct->setCheckable(true);
+    m_fullAct->setShortcut(Qt::Key_F11);
+    m_viewerOnlyAct = view->addAction(tr("&Viewer Only (Full Screen)"), this,
+                                      [this] { setScreen(m_screen == Screen::ViewerOnly ? Screen::Normal : Screen::ViewerOnly); });
+    m_viewerOnlyAct->setCheckable(true);
+    m_viewerOnlyAct->setShortcut(Qt::SHIFT | Qt::Key_F11);
 
     // Main toolbar: the same buttons as wsi-viewer's, icons only.
     QToolBar* mainBar = addToolBar(tr("Main toolbar"));
@@ -137,6 +174,14 @@ MainWindow::MainWindow() {
     mainBar->addActions({zoomInAct, zoomOutAct, fitAct, centerAct});
     mainBar->addSeparator();
     mainBar->addActions({m_navAct, m_colorAct});
+    mainBar->addSeparator();
+    // Current magnification, then the objective presets (as text buttons).
+    m_magLabel = new QLabel;
+    m_magLabel->setMinimumWidth(48);
+    m_magLabel->setAlignment(Qt::AlignCenter);
+    m_magLabel->setToolTip(tr("Magnification"));
+    mainBar->addWidget(m_magLabel);
+    for (int i = 0; i < int(std::size(kObjectives)); ++i) mainBar->addAction(m_magActs[i]);
 
     buildAnnotationUi();
 
@@ -145,7 +190,9 @@ MainWindow::MainWindow() {
     help->addAction(tr("&About"), this, [this] {
         QMessageBox::about(this, tr("About OpenScope"),
                            tr("<b>OpenScope</b> (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
-                              "Drag to pan, wheel to zoom, Home to fit. Open slides with Ctrl+O or drag and drop.<br>"
+                              "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 4/10/20/40× objectives. "
+                              "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop. "
+                              "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
                               "Annotations: pick a tool on the left toolbar (V P L A G R C F, as in wsi-viewer, or 1–8); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
                               "Select, then Delete removes. Esc cancels.<br><br>"
@@ -168,6 +215,18 @@ MainWindow::MainWindow() {
         updateStatus();
     });
     m_view->onFrame = [this] { updateStatus(); };
+
+    // Shortcuts also live on the window, so they keep working while
+    // Viewer Only hides the menu bar and toolbars. (Delete stays with the
+    // view, which handles it.)
+    std::function<void(QMenu*)> addShortcuts = [&](QMenu* menu) {
+        for (QAction* a : menu->actions()) {
+            if (a->menu()) addShortcuts(a->menu());
+            else if (!a->shortcut().isEmpty() && a != m_delAct) addAction(a);
+        }
+    };
+    for (QAction* a : menuBar()->actions())
+        if (a->menu()) addShortcuts(a->menu());
 
     resize(1400, 900);
     updateStatus();
@@ -222,6 +281,130 @@ void MainWindow::setColorManagement(bool on) {
     m_view->setColorManagement(on);
     startThumbnail();
     updateStatus();
+}
+
+// ---- view modes, preferences, objectives ----------------------------------
+
+void MainWindow::setScreen(Screen s) {
+    if (s != m_screen) {
+        const Screen old = m_screen;
+        m_screen = s;  // first: the state changes below re-enter changeEvent
+        if (old == Screen::ViewerOnly) {
+            for (QWidget* w : m_hiddenChrome) w->show();
+            m_hiddenChrome.clear();
+        }
+        if (s == Screen::ViewerOnly) {
+            QList<QWidget*> chrome{menuBar(), statusBar()};
+            for (QToolBar* t : findChildren<QToolBar*>()) chrome << t;
+            for (QDockWidget* d : findChildren<QDockWidget*>()) chrome << d;
+            for (QWidget* w : chrome)
+                if (w->isVisible()) {
+                    w->hide();
+                    m_hiddenChrome << w;
+                }
+        }
+        if (old == Screen::Normal) {
+            m_wasMaximized = isMaximized();
+            showFullScreen();
+        } else if (s == Screen::Normal) {
+            if (m_wasMaximized) showMaximized();
+            else showNormal();
+        }
+    }
+    m_fullAct->setChecked(m_screen == Screen::Full);
+    m_viewerOnlyAct->setChecked(m_screen == Screen::ViewerOnly);
+    m_canvas->setFocus();
+}
+
+void MainWindow::changeEvent(QEvent* e) {
+    // Left full screen some other way (e.g. the OS): put the chrome back.
+    if (e->type() == QEvent::WindowStateChange && m_screen != Screen::Normal && !(windowState() & Qt::WindowFullScreen))
+        setScreen(Screen::Normal);
+    QMainWindow::changeEvent(e);
+}
+
+void MainWindow::keyPressEvent(QKeyEvent* e) {
+    if (e->key() == Qt::Key_Escape && m_screen != Screen::Normal) {
+        setScreen(Screen::Normal);
+        return;
+    }
+    QMainWindow::keyPressEvent(e);
+}
+
+void MainWindow::applySettings() {
+    QSettings st;
+    m_view->inertia = st.value("view/inertia", true).toBool();
+    m_view->smoothZoom = st.value("view/smoothZoom", true).toBool();
+    m_view->invertWheel = st.value("view/invertWheel", false).toBool();
+    m_view->setGpuBudget(quint64(st.value("view/gpuCacheMB", 1536).toInt()) << 20);
+}
+
+void MainWindow::showPreferences() {
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Preferences"));
+    auto addCheck = [this](QVBoxLayout* l, const QString& label, const QString& tip, const char* key, bool def) {
+        auto* c = new QCheckBox(label);
+        c->setToolTip(tip);
+        c->setChecked(QSettings().value(key, def).toBool());
+        connect(c, &QCheckBox::toggled, this, [this, key](bool on) {
+            QSettings().setValue(key, on);
+            applySettings();
+        });
+        l->addWidget(c);
+    };
+
+    auto* nav = new QGroupBox(tr("Navigation"));
+    auto* navLayout = new QVBoxLayout(nav);
+    addCheck(navLayout, tr("Inertia: keep panning after a quick drag"),
+             tr("Let go mid-drag and the slide coasts to a stop. A click stops it."), "view/inertia", true);
+    addCheck(navLayout, tr("Smooth zoom: animate wheel, keyboard and toolbar zoom"),
+             tr("Off: every zoom step jumps straight to the new scale."), "view/smoothZoom", true);
+    addCheck(navLayout, tr("Invert scroll wheel zoom (scroll up zooms out, as in ImageScope)"),
+             QString(), "view/invertWheel", false);
+
+    auto* perf = new QGroupBox(tr("Performance"));
+    auto* perfLayout = new QFormLayout(perf);
+    auto* cache = new QComboBox;
+    for (int mb : {512, 1024, 1536, 2048, 4096})
+        cache->addItem(mb < 1024 ? tr("%1 MB").arg(mb) : tr("%1 GB").arg(mb / 1024.0), mb);
+    cache->setCurrentIndex(qMax(0, cache->findData(QSettings().value("view/gpuCacheMB", 1536).toInt())));
+    cache->setToolTip(tr("GPU memory for decoded tiles before the least recently used are dropped (default 1.5 GB)."));
+    connect(cache, &QComboBox::currentIndexChanged, this, [this, cache] {
+        QSettings().setValue("view/gpuCacheMB", cache->currentData().toInt());
+        applySettings();
+    });
+    perfLayout->addRow(tr("GPU tile cache:"), cache);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    auto* layout = new QVBoxLayout(&dlg);
+    layout->addWidget(nav);
+    layout->addWidget(perf);
+    auto* note = new QLabel(tr("Changes apply immediately."));
+    note->setEnabled(false);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    dlg.exec();
+}
+
+void MainWindow::setObjective(double mag) {
+    Slide* s = m_view->slide();
+    if (!s || s->magnification() <= 0) return;
+    m_view->zoomTo(mag / s->magnification(), QPointF(m_view->width() / 2.0, m_view->height() / 2.0));
+}
+
+void MainWindow::stepObjective(int dir) {
+    Slide* s = m_view->slide();
+    if (!s || s->magnification() <= 0) return;
+    // Relative to where the zoom is heading, so quick presses keep stepping.
+    const double cur = s->magnification() * m_view->targetScale();
+    if (dir > 0) {
+        for (double m : kObjectives)
+            if (m > cur * 1.02) return setObjective(m);
+    } else {
+        for (auto it = std::rbegin(kObjectives); it != std::rend(kObjectives); ++it)
+            if (*it < cur / 1.02) return setObjective(*it);
+    }
 }
 
 void MainWindow::openDialog() {
@@ -282,6 +465,9 @@ void MainWindow::updateStatus() {
     m_infoAct->setEnabled(s);
     for (QAction* a : m_annActs) a->setEnabled(s);
     if (m_delAct) m_delAct->setEnabled(s && m_ann->selected());
+    const bool hasMag = s && s->magnification() > 0;
+    for (QAction* a : m_magActs) a->setEnabled(hasMag);
+    m_magLabel->setText(hasMag ? QStringLiteral("%1×").arg(s->magnification() * m_view->viewport().scale, 0, 'f', 1) : QStringLiteral("--"));
     if (!s) {
         m_fileLabel->setText(tr("No slide open — File > Open (Ctrl+O) or drag a slide here"));
         for (QLabel* l : {m_zoomLabel, m_levelLabel, m_posLabel, m_loadLabel, m_iccLabel}) l->clear();

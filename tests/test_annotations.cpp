@@ -66,6 +66,9 @@ private slots:
     void tools();
     void polygonTool();
     void selectAndDelete();
+    void wheelZoom();
+    void zoomLimits();
+    void escapeReachesWindow();
 
 private:
     std::unique_ptr<SlideView> makeView();
@@ -84,7 +87,7 @@ void TestAnnotations::quPathRoundTrip() {
                                                    wrap(QJsonArray{QJsonArray{200, 0}, QJsonArray{300, 0}, QJsonArray{300, 50}, QJsonArray{200, 0}})}}}},
                       {"properties", QJsonObject{{"objectType", "annotation"},
                                                  {"classification", QJsonObject{{"name", "Tumor"}, {"color", QJsonArray{200, 0, 0}}}},
-                                                 {"measurements", QJsonObject{{"Area µm^2", 1234.5}}}}}};
+                                                 {"measurements", QJsonObject{{"Area Âµm^2", 1234.5}}}}}};
     const QString in = writeFile(dir, "qupath.geojson", QJsonDocument(QJsonObject{{"type", "FeatureCollection"}, {"features", QJsonArray{multi, square(500, 500, 10)}}}));
 
     AnnotationModel m;
@@ -373,6 +376,69 @@ void TestAnnotations::selectAndDelete() {
     QCOMPARE(m.featureCount(), size_t(0));
     m.undoStack()->undo();
     QCOMPARE(m.featureCount(), size_t(1));
+}
+
+// ---- view navigation --------------------------------------------------------
+// (The view isn't exposed here, so zooms apply at once instead of animating.)
+
+static void wheel(SlideView* v, QPointF at, int delta) {
+    QWheelEvent e(at, v->mapToGlobal(at), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(v, &e);
+}
+
+void TestAnnotations::wheelZoom() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    const QPointF at(100, 100);
+    const QPointF under = view->toSlide(at);
+    const double s0 = view->viewport().scale;
+    wheel(view.get(), at, 120);
+    QVERIFY(qAbs(view->viewport().scale - s0 * 1.2) < 1e-9);  // wheel up zooms in
+    QVERIFY(QLineF(view->toSlide(at), under).length() < 1e-6);  // about the cursor
+    view->invertWheel = true;
+    wheel(view.get(), at, 120);  // now wheel up zooms out
+    QVERIFY(qAbs(view->viewport().scale - s0) < 1e-9);
+    QVERIFY(QLineF(view->toSlide(at), under).length() < 1e-6);
+}
+
+void TestAnnotations::zoomLimits() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    const QPointF c(400, 300);
+    view->zoomTo(100, c);
+    QCOMPARE(view->viewport().scale, SlideView::kMaxScale);
+    view->zoomTo(1e-9, c);
+    QCOMPARE(view->viewport().scale, view->minScale());
+    // Half the fit scale.
+    const QSizeF s = view->slide()->size();
+    QVERIFY(qAbs(view->minScale() - 0.5 * std::min(800 / s.width(), 600 / s.height())) < 1e-12);
+    // Fit leaves a 5% margin.
+    view->fitToWindow();
+    QVERIFY(qAbs(view->viewport().scale - 0.95 * std::min(800 / s.width(), 600 / s.height())) < 1e-12);
+}
+
+void TestAnnotations::escapeReachesWindow() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    QSignalSpy esc(view.get(), &SlideView::escapePressed);
+    // Esc cancels a shape in progress first...
+    tool.setMode(AnnotationTool::Polygon);
+    for (QPoint p : {QPoint(100, 100), QPoint(200, 100)}) QTest::mouseClick(view.get(), Qt::LeftButton, {}, p);
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(esc.count(), 0);
+    // ...then a selection; only a spare Esc goes on (to leave full screen).
+    m.add(makeSquare(10000, 10000, 200), "sq");
+    tool.setMode(AnnotationTool::Select);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 350));
+    QVERIFY(m.selected() != 0);
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(m.selected(), FeatureId(0));
+    QCOMPARE(esc.count(), 0);
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(esc.count(), 1);
 }
 
 QTEST_MAIN(TestAnnotations)

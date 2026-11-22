@@ -271,8 +271,11 @@ void AnnotationTool::finishPolygon() {
 bool AnnotationTool::keyPress(QKeyEvent* e) {
     switch (e->key()) {
     case Qt::Key_Escape:
+        // Only consumed when there's something to cancel, so a spare Esc can
+        // leave full screen.
         if (m_drawing) cancel();
-        else m_model->setSelected(0);
+        else if (m_model->selected()) m_model->setSelected(0);
+        else return false;
         return true;
     case Qt::Key_Return:
     case Qt::Key_Enter:

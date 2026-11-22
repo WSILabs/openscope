@@ -15,6 +15,7 @@
 #pragma once
 
 #include <QCursor>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QOffscreenSurface>
 #include <QPointF>
@@ -68,10 +69,32 @@ public:
     Slide* slide() const { return m_slide.get(); }
 
     Viewport viewport() const { return m_view; }
+    // Jumps straight there and stops any fling or zoom animation (benchmarks,
+    // --view, the navigator).
     void setViewport(const Viewport& v);
+    // Fits the slide with a 5% margin (as wsi-viewer) and keeps it fitted
+    // when the window resizes, until the view is moved.
     void fitToWindow();
+    // Zooms by `factor` about logicalPos (from the current animation target,
+    // so repeated steps compound); animated when smoothZoom is on.
     void zoomAt(double factor, QPointF logicalPos);
+    // Zooms to `scale` keeping the slide point under logicalPos fixed.
+    void zoomTo(double scale, QPointF logicalPos);
     void centerOn(double x, double y);
+    // Where the zoom is heading (the current scale when not animating).
+    double targetScale() const { return m_zooming ? m_zoomTarget : m_view.scale; }
+    // Interactive zoom limits: half the fit scale out, 2x level 0 in
+    // (wsi-viewer's limits).
+    double minScale() const;
+    static constexpr double kMaxScale = 2.0;
+    void stopMotion();
+
+    // Interaction preferences (MainWindow loads them from QSettings).
+    bool inertia = true;       // keep panning after a fling
+    bool smoothZoom = true;    // animate wheel / keyboard / button zoom
+    bool invertWheel = false;  // wheel up zooms out (ImageScope's default)
+    void setGpuBudget(quint64 bytes);
+    quint64 gpuBudget() const { return m_gpuBudget; }
 
     bool setColorManagement(bool on);
     int targetLevel() const { return m_shownTarget; }
@@ -132,9 +155,12 @@ signals:
     void viewChanged();
     void cursorMoved(QPointF slidePos);
     void fileDropped(QString path);
+    // Esc that neither the tool nor the view used (MainWindow leaves full screen).
+    void escapePressed();
 
 protected:
     void exposeEvent(QExposeEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
     bool event(QEvent* e) override;
     void mousePressEvent(QMouseEvent* e) override;
     void mouseMoveEvent(QMouseEvent* e) override;
@@ -250,4 +276,24 @@ private:
     ViewTool* m_tool = nullptr;
     bool m_dragging = false;
     QPointF m_lastPos;
+
+    // Motion: fling (inertia) and zoom animation, advanced once per frame
+    // with the real frame time so they feel the same at any refresh rate.
+    void applyView(const Viewport& v);  // set without stopping motion
+    void advanceMotion();
+    struct PanSample {
+        QPointF pos;  // logical window px
+        qint64 ns;
+    };
+    QElapsedTimer m_clock;
+    std::deque<PanSample> m_panSamples;
+    qint64 m_motionNs = 0;  // when motion was last advanced
+    bool m_flinging = false;
+    QPointF m_flingVel;     // logical px per ms, in the drag direction
+    bool m_zooming = false;
+    double m_zoomTarget = 1;
+    QPointF m_zoomAnchorWin;    // logical window px
+    QPointF m_zoomAnchorSlide;  // level-0 px kept under m_zoomAnchorWin
+    bool m_atFit = false;
+    quint64 m_gpuBudget = 1536ull << 20;
 };
