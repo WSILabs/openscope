@@ -10,6 +10,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QStandardPaths>
 
 #include "AnnotationTools.h"
@@ -71,12 +73,21 @@ private slots:
     void multiSelect();
     void locking();
     void autosaveRoundTrip();
+    void vertexEdits();
+    void cancelledEditLeavesNoUndo();
 
     void tools_data();
     void tools();
     void polygonTool();
     void selectAndDelete();
     void multiSelectTool();
+    void vertexHandles();
+    void moveAndNudge();
+    void resizeRectAndCircle();
+    void transformBox();
+    void clipboard();
+    void boxAndLassoSelect();
+    void vertexSelection();
     void wheelZoom();
     void zoomLimits();
     void escapeReachesWindow();
@@ -491,6 +502,56 @@ void TestAnnotations::autosaveRoundTrip() {
     QVERIFY(!autosave::restore(none, key, &err));
 }
 
+void TestAnnotations::vertexEdits() {
+    using geom::VertexRef;
+    Feature f;
+    f.geomType = "Polygon";
+    f.parts = {{QPolygonF{{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 0}}, QPolygonF{{2, 2}, {4, 2}, {4, 4}, {2, 2}}}};
+    geom::moveVertex(f, {0, 0, 0}, {-1, -1});
+    QCOMPARE(f.parts[0][0].first(), QPointF(-1, -1));
+    QCOMPARE(f.parts[0][0].last(), QPointF(-1, -1));  // closing point follows
+    const VertexRef v = geom::insertVertex(f, {0, 0, 1}, {12, 5});
+    QCOMPARE(v.index, 2);
+    QCOMPARE(f.parts[0][0][2], QPointF(12, 5));
+    QCOMPARE(geom::distinctCount(f.parts[0][0]), 5);
+    QVERIFY(geom::deleteVertex(f, {0, 0, 0}));
+    QCOMPARE(f.parts[0][0].first(), f.parts[0][0].last());
+    QCOMPARE(geom::distinctCount(f.parts[0][0]), 4);
+    QVERIFY(geom::deleteVertex(f, {0, 0, 0}));
+    QVERIFY(!geom::deleteVertex(f, {0, 0, 0}));  // an exterior keeps 3
+    // A triangular hole goes entirely.
+    QVERIFY(geom::deleteVertex(f, {0, 1, 1}));
+    QCOMPARE(f.parts[0].size(), size_t(1));
+    QVERIFY(!geom::deleteVertex(f, {0, 5, 0}));  // no such ring
+    Feature line;
+    line.geomType = "LineString";
+    line.parts = {{QPolygonF{{0, 0}, {5, 5}, {10, 0}}}};
+    QVERIFY(geom::deleteVertex(line, {0, 0, 1}));
+    QVERIFY(!geom::deleteVertex(line, {0, 0, 0}));  // a line keeps 2
+    geom::transform(line, QTransform::fromTranslate(1, 2));
+    QCOMPARE(line.parts[0][0][1], QPointF(11, 2));
+}
+
+void TestAnnotations::cancelledEditLeavesNoUndo() {
+    AnnotationModel m;
+    const FeatureId id = m.add(makeSquare(0, 0, 10), "a");
+    const Feature orig = *m.feature(id);
+    const int n = m.undoStack()->count();
+    Feature g = orig;
+    g.parts = squareMp(5, 5, 10);
+    m.modify(id, g, "drag", 99);
+    QCOMPARE(m.undoStack()->count(), n + 1);
+    m.modify(id, orig, "drag", 99);  // back where it started
+    QCOMPARE(m.undoStack()->count(), n);
+    QCOMPARE(m.feature(id)->bounds, QRectF(0, 0, 10, 10));
+    // addMany: one step.
+    const std::vector<FeatureId> ids = m.addMany({makeSquare(20, 0, 5), makeSquare(30, 0, 5)}, "two");
+    QCOMPARE(ids.size(), size_t(2));
+    QCOMPARE(m.undoStack()->count(), n + 1);
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(1));
+}
+
 // ---- tools ----------------------------------------------------------------
 
 std::unique_ptr<SlideView> TestAnnotations::makeView() {
@@ -643,6 +704,369 @@ void TestAnnotations::multiSelectTool() {
     QCOMPARE(m.selection().size(), size_t(1));
     QCOMPARE(m.feature(m.selected())->name(), QString("Rectangle"));
 }
+
+// Window px = (level-0 - 10000) / 2 + (400, 300) in makeView().
+static QPointF lv(QPointF win) { return (win - QPointF(400, 300)) * 2 + QPointF(10000, 10000); }
+
+static Feature triangle() {  // window (400,300) (500,300) (450,380)
+    Feature f;
+    f.geomType = "Polygon";
+    f.parts = {{QPolygonF{lv({400, 300}), lv({500, 300}), lv({450, 380}), lv({400, 300})}}};
+    return f;
+}
+
+static void drag(SlideView* v, QPoint from, QPoint to, Qt::KeyboardModifiers mods = {}) {
+    QTest::mousePress(v, Qt::LeftButton, mods, from);
+    for (int i = 1; i <= 4; ++i) QTest::mouseMove(v, from + (to - from) * i / 4);
+    QTest::mouseRelease(v, Qt::LeftButton, mods, to);
+}
+
+void TestAnnotations::vertexHandles() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    SelectEditor* ed = tool.editor();
+    const FeatureId id = m.add(triangle(), "tri");
+    m.setSelected(id);
+    QVERIFY(ed->handlesShown());
+    QCOMPARE(ed->hitAt({500, 300}), SelectEditor::Hit::Vertex);
+    QCOMPARE(ed->hitAt({450, 300}), SelectEditor::Hit::Edge);
+    QCOMPARE(ed->hitAt({450, 330}), SelectEditor::Hit::Inside);
+    QCOMPARE(ed->hitAt({100, 100}), SelectEditor::Hit::None);
+
+    // Drag a vertex: one undo step, and the view doesn't pan.
+    const Viewport before = view->viewport();
+    const int n0 = m.undoStack()->count();
+    drag(view.get(), {500, 300}, {520, 310});
+    QCOMPARE(view->viewport().cx, before.cx);
+    QCOMPARE(m.feature(id)->parts[0][0][1], lv({520, 310}));
+    QCOMPARE(m.undoStack()->count(), n0 + 1);
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(id)->parts[0][0][1], lv({500, 300}));
+
+    // Shift+drag from an edge inserts a vertex there and drags it.
+    drag(view.get(), {450, 300}, {450, 280}, Qt::ShiftModifier);
+    QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 4);
+    QCOMPARE(m.feature(id)->parts[0][0][1], lv({450, 280}));
+    QCOMPARE(m.undoStack()->count(), n0 + 1);
+    // Alt+click removes it again.
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::AltModifier, QPoint(450, 280));
+    QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 3);
+    // Double-click an edge inserts one; hover + Delete removes it.
+    QTest::mouseDClick(view.get(), Qt::LeftButton, {}, QPoint(425, 340));
+    QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 4);
+    QCOMPARE(m.featureCount(), size_t(1));
+    QTest::mouseMove(view.get(), QPoint(425, 340));
+    QCOMPARE(ed->hitAt({425, 340}), SelectEditor::Hit::Vertex);
+    QTest::keyClick(view.get(), Qt::Key_Delete);
+    QVERIFY(m.feature(id));
+    QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 3);
+
+
+    QCOMPARE(m.featureCount(), size_t(1));  // the shape stays
+
+    // Esc mid-drag puts the vertex back and leaves no undo step.
+    const int n1 = m.undoStack()->count();
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, QPoint(500, 300));
+    QTest::mouseMove(view.get(), QPoint(540, 330));
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, QPoint(540, 330));
+    QCOMPARE(m.feature(id)->parts[0][0][1], lv({500, 300}));
+    QCOMPARE(m.undoStack()->count(), n1);
+
+    // Zoomed far out the handles hide; locked shapes have none.
+    view->setViewport({10000, 10000, 0.02});
+    QVERIFY(!ed->handlesShown());
+    view->setViewport({10000, 10000, 0.5});
+    Feature locked = *m.feature(id);
+    locked.properties["isLocked"] = true;
+    m.modify(id, locked, "lock");
+    QVERIFY(!ed->handlesShown());
+    QCOMPARE(ed->hitAt({450, 330}), SelectEditor::Hit::None);
+}
+
+static void lasso(SlideView* v, const std::vector<QPoint>& pts, Qt::KeyboardModifiers mods = {}) {
+    QTest::mousePress(v, Qt::LeftButton, mods, pts[0]);
+    for (size_t i = 1; i < pts.size(); ++i) {
+        const QPoint a = pts[i - 1], b = pts[i];
+        for (int k = 1; k <= 4; ++k) QTest::mouseMove(v, a + (b - a) * k / 4);
+    }
+    QTest::mouseRelease(v, Qt::LeftButton, mods, pts.back());
+}
+
+void TestAnnotations::boxAndLassoSelect() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    const FeatureId a = m.add(triangle(), "a");
+    Feature bf = triangle();
+    geom::transform(bf, QTransform::fromTranslate(400, 0));  // window x 600-700
+    const FeatureId b = m.add(bf, "b");
+    const Viewport before = view->viewport();
+
+    tool.setMode(AnnotationTool::BoxSelect);
+    drag(view.get(), {390, 290}, {510, 390});
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    QCOMPARE(view->viewport().cx, before.cx);  // no pan
+    drag(view.get(), {590, 290}, {650, 390});  // only part of b
+    QVERIFY(m.selection().empty());
+    drag(view.get(), {390, 290}, {510, 390});
+    drag(view.get(), {590, 290}, {710, 390}, Qt::ShiftModifier);  // Shift adds
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b}));
+    drag(view.get(), {390, 290}, {510, 390}, Qt::AltModifier);  // Alt takes away
+    QCOMPARE(m.selection(), std::vector<FeatureId>{b});
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 330));  // a click selects
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+
+    tool.setMode(AnnotationTool::LassoSelect);
+    lasso(view.get(), {{380, 290}, {520, 290}, {520, 400}, {380, 400}, {380, 300}});
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    // A lasso round b's top edge only misses it.
+    lasso(view.get(), {{590, 290}, {710, 290}, {710, 320}, {590, 320}, {590, 295}});
+    QVERIFY(m.selection().empty());
+    // Esc drops a lasso in progress.
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, QPoint(380, 290));
+    QTest::mouseMove(view.get(), QPoint(520, 290));
+    QTest::mouseMove(view.get(), QPoint(520, 400));
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, QPoint(380, 400));
+    QVERIFY(m.selection().empty());
+}
+
+void TestAnnotations::vertexSelection() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    SelectEditor* ed = tool.editor();
+    const FeatureId a = m.add(triangle(), "a");
+    Feature bf = triangle();
+    geom::transform(bf, QTransform::fromTranslate(400, 0));  // window (600,300) (700,300) (650,380)
+    const FeatureId b = m.add(bf, "b");
+
+    tool.setMode(AnnotationTool::BoxSelect);
+    tool.setVertexMode(true);
+    drag(view.get(), {480, 290}, {620, 310});  // a's (500,300) and b's (600,300)
+    QCOMPARE(ed->selectedVertexCount(), 2);
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b}));
+    QCOMPARE(ed->hitAt({500, 300}), SelectEditor::Hit::SelectedVertex);
+
+    // Dragging one moves them all, in one undo step; they stay selected.
+    const int n0 = m.undoStack()->index();
+    drag(view.get(), {500, 300}, {510, 320});
+    QCOMPARE(m.feature(a)->parts[0][0][1], lv({510, 320}));
+    QCOMPARE(m.feature(b)->parts[0][0][0], lv({610, 320}));
+    QCOMPARE(m.feature(b)->parts[0][0].last(), lv({610, 320}));  // the closing point follows
+    QCOMPARE(m.undoStack()->index(), n0 + 1);
+    QCOMPARE(ed->selectedVertexCount(), 2);
+    // Arrow keys nudge them.
+    QTest::keyClick(view.get(), Qt::Key_Right);
+    QCOMPARE(m.feature(a)->parts[0][0][1], lv({511, 320}));
+    QCOMPARE(m.feature(b)->parts[0][0][0], lv({611, 320}));
+    QCOMPARE(m.feature(a)->parts[0][0][0], lv({400, 300}));  // the rest stay
+    // Shift adds, Alt takes away.
+    drag(view.get(), {440, 370}, {460, 390}, Qt::ShiftModifier);
+    QCOMPARE(ed->selectedVertexCount(), 3);
+    drag(view.get(), {440, 370}, {460, 390}, Qt::AltModifier);
+    QCOMPARE(ed->selectedVertexCount(), 2);
+    // Esc clears them; so does an undo.
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(ed->selectedVertexCount(), 0);
+    drag(view.get(), {480, 290}, {520, 330});
+    QCOMPARE(ed->selectedVertexCount(), 1);
+    m.undoStack()->undo();
+    QCOMPARE(ed->selectedVertexCount(), 0);
+
+    // Delete removes them in one step; a lasso round a whole shape deletes it.
+    Feature cf;
+    cf.geomType = "Polygon";
+    cf.parts = {{QPolygonF{lv({400, 500}), lv({450, 480}), lv({500, 500}), lv({500, 560}), lv({400, 560}), lv({400, 500})}}};
+    const FeatureId c = m.add(cf, "c");
+    drag(view.get(), {440, 470}, {510, 510});
+    QCOMPARE(ed->selectedVertexCount(), 2);
+    QCOMPARE(m.selection(), std::vector<FeatureId>{c});
+    const int n1 = m.undoStack()->index();
+    QTest::keyClick(view.get(), Qt::Key_Delete);
+    QCOMPARE(geom::distinctCount(m.feature(c)->parts[0][0]), 3);
+    QCOMPARE(m.undoStack()->index(), n1 + 1);
+    m.undoStack()->undo();
+    QCOMPARE(geom::distinctCount(m.feature(c)->parts[0][0]), 5);
+    tool.setMode(AnnotationTool::LassoSelect);
+    lasso(view.get(), {{390, 470}, {510, 470}, {510, 570}, {390, 570}, {390, 480}});
+    QCOMPARE(ed->selectedVertexCount(), 5);
+    const size_t count = m.featureCount();
+    QTest::keyClick(view.get(), Qt::Key_Delete);
+    QCOMPARE(m.featureCount(), count - 1);
+    QCOMPARE(m.undoStack()->index(), n1 + 1);
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), count);
+
+    // In the Select tool, Shift+click a handle adds that vertex.
+    tool.setMode(AnnotationTool::Select);
+    m.setSelected(a);
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(400, 300));
+    QCOMPARE(ed->selectedVertexCount(), 1);
+    QCOMPARE(ed->hitAt({400, 300}), SelectEditor::Hit::SelectedVertex);
+}
+
+void TestAnnotations::moveAndNudge() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    const FeatureId a = m.add(triangle(), "a");
+    Feature bf = triangle();
+    geom::transform(bf, QTransform::fromTranslate(400, 0));  // window +200 px
+    const FeatureId b = m.add(bf, "b");
+    m.setSelection({a, b});
+    const QRectF a0 = m.feature(a)->bounds, b0 = m.feature(b)->bounds;
+    const Viewport before = view->viewport();
+    const int n0 = m.undoStack()->count();
+    drag(view.get(), {450, 330}, {470, 340});  // inside a: moves both
+    QCOMPARE(view->viewport().cx, before.cx);
+    QCOMPARE(m.feature(a)->bounds, a0.translated(40, 20));
+    QCOMPARE(m.feature(b)->bounds, b0.translated(40, 20));
+    QCOMPARE(m.undoStack()->count(), n0 + 1);
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(a)->bounds, a0);
+    // A click inside (no drag) selects just that one.
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 330));
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    // Arrow keys nudge 1 screen px (Shift: 10); consecutive nudges are one step.
+    const int n1 = m.undoStack()->index();
+    QTest::keyClick(view.get(), Qt::Key_Right);
+    QTest::keyClick(view.get(), Qt::Key_Down, Qt::ShiftModifier);
+    QCOMPARE(m.feature(a)->bounds, a0.translated(2, 20));
+    QCOMPARE(m.undoStack()->index(), n1 + 1);
+
+    // Without a selection the arrows pan the view as before.
+    m.setSelected(0);
+    QTest::keyClick(view.get(), Qt::Key_Right);
+    QVERIFY(view->viewport().cx > before.cx);
+}
+
+void TestAnnotations::resizeRectAndCircle() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    SelectEditor* ed = tool.editor();
+    const FeatureId r = m.add(makeSquare(10000, 10000, 200), "rect");  // window (400,300)-(500,400)
+    m.setSelected(r);
+    QCOMPARE(ed->hitAt({500, 400}), SelectEditor::Hit::RectCorner);
+    QCOMPARE(ed->hitAt({450, 300}), SelectEditor::Hit::RectEdge);
+    drag(view.get(), {500, 400}, {520, 430});
+    QCOMPARE(m.feature(r)->bounds, QRectF(10000, 10000, 240, 260));
+    QCOMPARE(m.feature(r)->parts[0][0].size(), 5);  // still a rectangle
+    drag(view.get(), {400, 365}, {380, 365});  // left edge
+    QCOMPARE(m.feature(r)->bounds, QRectF(9960, 10000, 280, 260));
+    // Ctrl+drag a corner: a free vertex; no longer axis-aligned.
+    drag(view.get(), {380, 300}, {390, 290}, Qt::ControlModifier);
+    QCOMPARE(m.feature(r)->parts[0][0][0], lv({390, 290}));
+    QCOMPARE(ed->hitAt({520, 430}), SelectEditor::Hit::Vertex);
+
+    // Circle: the four handles change the radius.
+    Feature c;
+    c.geomType = "Polygon";
+    QPolygonF ring;
+    for (int i = 0; i <= 32; ++i) ring.append(QPointF(10000, 10000) + QPointF(std::cos(2 * 3.14159265358979 * (i % 32) / 32), std::sin(2 * 3.14159265358979 * (i % 32) / 32)) * 100);
+    c.parts = {{ring}};
+    c.properties["radius"] = 100;
+    const FeatureId ci = m.add(c, "circle");
+    m.setSelected(ci);
+    QCOMPARE(ed->hitAt({450, 300}), SelectEditor::Hit::CircleRadius);  // east, 50 px out
+    drag(view.get(), {450, 300}, {470, 300});
+    QVERIFY(qAbs(m.feature(ci)->properties["radius"].toDouble() - 140) < 1e-6);
+    QVERIFY(qAbs(m.feature(ci)->bounds.width() - 280) < 1e-6);
+}
+
+void TestAnnotations::transformBox() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    SelectEditor* ed = tool.editor();
+    const FeatureId a = m.add(makeSquare(10000, 10000, 200), "sq");  // window (400,300)-(500,400)
+    m.setSelected(a);
+    const int n0 = m.undoStack()->count();
+    ed->startTransform();
+    QVERIFY(ed->transforming());
+    QCOMPARE(ed->hitAt({500, 400}), SelectEditor::Hit::XScale);
+    QCOMPARE(ed->hitAt({450, 272}), SelectEditor::Hit::XRotate);
+    QCOMPARE(ed->hitAt({450, 350}), SelectEditor::Hit::XMove);
+    // Scale from the bottom-right corner (top-left stays).
+    drag(view.get(), {500, 400}, {550, 450});
+    QCOMPARE(m.feature(a)->bounds, QRectF(10000, 10000, 300, 300));
+    // Rotate by a quarter turn about the centre: the square's bounds stay.
+    const QPointF c = m.feature(a)->bounds.center();
+    const QPointF top((c.x() - 10000) / 2 + 400, (10000 - 10000) / 2 + 300 - 28);
+    drag(view.get(), top.toPoint(), QPoint(int(top.x() + ((c.y() - 10000) / 2 + 300 - top.y()) + 0.5), int((c.y() - 10000) / 2 + 300)));
+    QRectF rb = m.feature(a)->bounds;
+    QVERIFY(qAbs(rb.width() - 300) < 0.5 && qAbs(rb.center().x() - c.x()) < 0.5);
+    // The whole session is one undo step; Esc puts everything back.
+    QCOMPARE(m.undoStack()->count(), n0 + 1);
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QVERIFY(!ed->transforming());
+    QCOMPARE(m.feature(a)->bounds, QRectF(10000, 10000, 200, 200));
+    QCOMPARE(m.undoStack()->count(), n0);
+    // Enter keeps it.
+    ed->startTransform();
+    drag(view.get(), {500, 400}, {450, 350});
+    QTest::keyClick(view.get(), Qt::Key_Return);
+    QVERIFY(!ed->transforming());
+    QCOMPARE(m.feature(a)->bounds, QRectF(10000, 10000, 100, 100));
+    QCOMPARE(m.undoStack()->count(), n0 + 1);
+}
+
+void TestAnnotations::clipboard() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    SelectEditor* ed = tool.editor();
+    ed->slideKey = "slideA";
+    Feature f = makeSquare(10000, 10000, 200);
+    f.id = "rectangle_1700000000000";
+    f.properties["name"] = "Box";
+    const FeatureId a = m.add(f, "sq");
+    m.setSelected(a);
+    ed->copy();
+    // Same slide: the copy goes under the cursor.
+    ed->noteCursor({200, 200});  // level-0 (9600, 9800)
+    QCOMPARE(ed->paste(), 1);
+    QCOMPARE(m.featureCount(), size_t(2));
+    const Feature* p = m.feature(m.selected());
+    QVERIFY(m.selected() != a);
+    QCOMPARE(p->bounds.center(), QPointF(9600, 9800));
+    QCOMPARE(p->name(), QString("Box"));
+    QVERIFY(p->id.startsWith("rectangle_") && p->id != f.id);
+    // Another slide: the same place.
+    ed->slideKey = "slideB";
+    QCOMPARE(ed->paste(), 1);
+    QCOMPARE(m.feature(m.selected())->bounds, QRectF(10000, 10000, 200, 200));
+    // Duplicate: offset by 16 screen px; cut removes.
+    m.setSelected(a);
+    ed->duplicate();
+    QCOMPARE(m.featureCount(), size_t(4));
+    QCOMPARE(m.feature(m.selected())->bounds.topLeft(), QPointF(10032, 10032));
+    m.setSelected(a);
+    ed->cut();
+    QCOMPARE(m.featureCount(), size_t(3));
+    // Pasting plain GeoJSON text from elsewhere works too.
+    QGuiApplication::clipboard()->setText(QJsonDocument(square(5, 5, 10)).toJson());
+    QCOMPARE(ed->paste(), 1);
+    QCOMPARE(m.feature(m.selected())->bounds, QRectF(5, 5, 10, 10));
+}
+
 
 
 // ---- view navigation --------------------------------------------------------

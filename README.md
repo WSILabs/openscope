@@ -88,10 +88,27 @@ to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
 direction) and sets the GPU tile cache. Annotation tools
-are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8). Click
+are on the left toolbar (V P L A G R C F as in wsi-viewer, or 1–8; M and O
+for box and lasso select). Click
 selects, Ctrl+click adds or removes, Shift+drag selects everything inside a
 box (Ctrl+Shift+drag adds), Ctrl+A selects all; Delete removes the selection
 (locked annotations stay); Esc cancels. Right-click a layer to lock it.
+Editing, with the select tool: drag a selected shape to move it (arrow keys
+nudge it 1 px, Shift 10); drag its vertex handles (every ring, holes too;
+they show once you're zoomed in far enough), Shift+drag or double-click an
+edge to add a vertex, Alt+click a vertex (or hover it and press Delete) to
+remove it. Rectangles and circles keep their shape when resized from their
+handles; Ctrl+drag edits a vertex freely. Ctrl+T puts a scale/rotate box
+round the selection (Shift: keep proportions or snap to 15°; Alt: about
+the centre; Enter keeps, Esc puts it back). Cut, copy, paste (under the
+cursor) and duplicate (Ctrl+D) use GeoJSON on the clipboard.
+Box select (M) and lasso select (O) pick the shapes entirely inside (Shift
+adds, Alt takes away; a click picks the shape under it). With Select
+Vertices (Shift+V) on, they pick vertices instead, across shapes: drag one
+to move them all, arrow keys nudge them, Delete removes them (a shape with
+every vertex picked goes), Esc lets go. In the select tool, Shift+click a
+vertex handle to add it.
+
 
 
 ## Tests

@@ -286,7 +286,14 @@ public:
         const auto* o = static_cast<const ModifyFeaturesCmd*>(other);
         if (o->key != key || o->ids != ids) return false;
         after = o->after;  // keep our `before`
+        // Back where it started (e.g. a cancelled drag): drop the step.
+        bool same = true;
+        for (size_t i = 0; i < ids.size() && same; ++i) same = sameFeature(after[i], before[i]);
+        setObsolete(same);
         return true;
+    }
+    static bool sameFeature(const Feature& a, const Feature& b) {
+        return a.geomType == b.geomType && a.parts == b.parts && a.properties == b.properties && a.layer == b.layer && a.id == b.id;
     }
     AnnotationModel* m;
     int key;
@@ -464,6 +471,18 @@ FeatureId AnnotationModel::add(Feature f, const QString& text) {
     return cmd->ids[0];
 }
 
+std::vector<FeatureId> AnnotationModel::addMany(std::vector<Feature> fs, const QString& text) {
+    if (fs.empty()) return {};
+    const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    for (Feature& f : fs) {
+        if (!layer(f.layer)) f.layer = activeLayer();
+        if (!f.properties.contains(QLatin1String("created"))) f.properties[QLatin1String("created")] = now;
+    }
+    auto* cmd = new AddFeaturesCmd(this, std::move(fs), text);
+    m_undo.push(cmd);
+    return cmd->ids;
+}
+
 
 void AnnotationModel::remove(const std::vector<FeatureId>& ids, const QString& text) {
     std::vector<FeatureId> live;
@@ -596,37 +615,41 @@ static double segDist2(QPointF p, QPointF a, QPointF b) {
     return q.x() * q.x() + q.y() * q.y();
 }
 
-FeatureId AnnotationModel::hitTest(QPointF p, double tol) const {
-    const std::vector<FeatureId> cand = visibleIn(QRectF(p.x() - tol, p.y() - tol, 2 * tol, 2 * tol));
+bool hitsFeature(const Feature& f, QPointF p, double tol) {
     const double tol2 = tol * tol;
-    for (size_t i = cand.size(); i-- > 0;) {  // topmost first
-        const Feature& f = m_features.at(cand[i]);
-        for (const auto& part : f.parts) {
-            switch (f.kind()) {
-            case Feature::Kind::Point: {
-                const QPointF d = part[0][0] - p;
-                if (d.x() * d.x() + d.y() * d.y() <= tol2) return cand[i];
-                break;
-            }
-            case Feature::Kind::Line:
-                for (int k = 1; k < part[0].size(); ++k)
-                    if (segDist2(p, part[0][k - 1], part[0][k]) <= tol2) return cand[i];
-                break;
-            case Feature::Kind::Area: {
-                bool inside = part[0].containsPoint(p, Qt::OddEvenFill);
-                for (size_t h = 1; h < part.size() && inside; ++h)
-                    if (part[h].containsPoint(p, Qt::OddEvenFill)) inside = false;
-                if (inside) return cand[i];
-                for (const QPolygonF& ring : part)
-                    for (int k = 0; k < ring.size(); ++k)
-                        if (segDist2(p, ring[k], ring[(k + 1) % ring.size()]) <= tol2) return cand[i];
-                break;
-            }
-            }
+    for (const auto& part : f.parts) {
+        switch (f.kind()) {
+        case Feature::Kind::Point: {
+            const QPointF d = part[0][0] - p;
+            if (d.x() * d.x() + d.y() * d.y() <= tol2) return true;
+            break;
+        }
+        case Feature::Kind::Line:
+            for (int k = 1; k < part[0].size(); ++k)
+                if (segDist2(p, part[0][k - 1], part[0][k]) <= tol2) return true;
+            break;
+        case Feature::Kind::Area: {
+            bool inside = part[0].containsPoint(p, Qt::OddEvenFill);
+            for (size_t h = 1; h < part.size() && inside; ++h)
+                if (part[h].containsPoint(p, Qt::OddEvenFill)) inside = false;
+            if (inside) return true;
+            for (const QPolygonF& ring : part)
+                for (int k = 0; k < ring.size(); ++k)
+                    if (segDist2(p, ring[k], ring[(k + 1) % ring.size()]) <= tol2) return true;
+            break;
+        }
         }
     }
+    return false;
+}
+
+FeatureId AnnotationModel::hitTest(QPointF p, double tol) const {
+    const std::vector<FeatureId> cand = visibleIn(QRectF(p.x() - tol, p.y() - tol, 2 * tol, 2 * tol));
+    for (size_t i = cand.size(); i-- > 0;)  // topmost first
+        if (hitsFeature(m_features.at(cand[i]), p, tol)) return cand[i];
     return 0;
 }
+
 
 std::vector<FeatureId> AnnotationModel::visibleWithin(const QRectF& r) const {
     std::vector<FeatureId> out;

@@ -232,7 +232,7 @@ private:
     std::unique_ptr<QRhiTexture> m_overlayTex;
     std::unique_ptr<QRhiShaderResourceBindings> m_overlaySrb;
     bool m_overlayDirty = true;
-    double m_overlayScale = 0;
+    double m_overlayScale = 0, m_overlayCx = 0, m_overlayCy = 0;
     QRect m_overlayRect;  // logical
 
     // Slide layer tiles, keyed by (zoom step, tile x, tile y) in TileKey's

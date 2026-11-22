@@ -84,6 +84,8 @@ private:
     bool m_restoring = false;
 
     QAction* m_delAct = nullptr;
+    QAction* m_selectAct = nullptr;  // the Select / Pan tool
+
     QList<QAction*> m_annActs;  // enabled only with a slide open
     QAction* m_fullAct;
     QAction* m_viewerOnlyAct;

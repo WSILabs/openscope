@@ -547,7 +547,11 @@ void SlideView::updateOverlay(QRhiResourceUpdateBatch* u) {
         m_overlayTex.reset();
         return;
     }
-    if (!m_overlayDirty && m_overlayScale == m_view.scale && m_overlayRect == rect && m_overlayTex) return;
+    // The tool's preview (shapes in progress, edit handles) is anchored to the
+    // slide, so it also follows panning; the rest of the HUD isn't.
+    const bool toolPreview = m_tool && !m_tool->previewRect().isEmpty();
+    const bool moved = toolPreview && (m_overlayCx != m_view.cx || m_overlayCy != m_view.cy);
+    if (!m_overlayDirty && !moved && m_overlayScale == m_view.scale && m_overlayRect == rect && m_overlayTex) return;
     const qreal dpr = devicePixelRatio();
     const QSize px = (QSizeF(rect.size()) * dpr).toSize();
     QImage img(px, QImage::Format_RGBA8888_Premultiplied);
@@ -573,7 +577,10 @@ void SlideView::updateOverlay(QRhiResourceUpdateBatch* u) {
     u->uploadTexture(m_overlayTex.get(), img);
     m_overlayDirty = false;
     m_overlayScale = m_view.scale;
+    m_overlayCx = m_view.cx;
+    m_overlayCy = m_view.cy;
     m_overlayRect = rect;
+
 }
 
 void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {

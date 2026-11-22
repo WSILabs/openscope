@@ -37,6 +37,7 @@ qt_add_library(openscope_core STATIC
     src/Autosave.cpp src/Autosave.h
     src/Geometry.cpp src/Geometry.h
     src/PropertiesPanel.cpp src/PropertiesPanel.h
+    src/SelectEdit.cpp src/SelectEdit.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/Icons.cpp src/Icons.h

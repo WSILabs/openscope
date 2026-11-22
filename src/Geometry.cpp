@@ -201,4 +201,57 @@ bool setGeometry(Feature& f, MultiPolygon mp) {
     return true;
 }
 
+bool isClosed(const QPolygonF& ring) { return ring.size() > 1 && ring.first() == ring.last(); }
+
+int distinctCount(const QPolygonF& ring) { return int(ring.size()) - (isClosed(ring) ? 1 : 0); }
+
+static QPolygonF* ringOf(Feature& f, VertexRef v) {
+    if (v.part < 0 || v.part >= int(f.parts.size())) return nullptr;
+    auto& part = f.parts[size_t(v.part)];
+    if (v.ring < 0 || v.ring >= int(part.size())) return nullptr;
+    QPolygonF& r = part[size_t(v.ring)];
+    return v.index >= 0 && v.index < distinctCount(r) ? &r : nullptr;
+}
+
+void moveVertex(Feature& f, VertexRef v, QPointF p) {
+    QPolygonF* r = ringOf(f, v);
+    if (!r) return;
+    const bool closed = isClosed(*r);
+    (*r)[v.index] = p;
+    if (closed && v.index == 0) r->last() = p;
+}
+
+VertexRef insertVertex(Feature& f, VertexRef v, QPointF p) {
+    QPolygonF* r = ringOf(f, v);
+    if (!r) return {};
+    r->insert(v.index + 1, p);
+    return {v.part, v.ring, v.index + 1};
+}
+
+bool deleteVertex(Feature& f, VertexRef v) {
+    QPolygonF* r = ringOf(f, v);
+    if (!r) return false;
+    const bool closed = isClosed(*r);
+    const int n = distinctCount(*r);
+    if (f.kind() == Feature::Kind::Area) {
+        if (n <= 3) {
+            if (v.ring == 0) return false;  // an exterior keeps its triangle
+            auto& part = f.parts[size_t(v.part)];
+            part.erase(part.begin() + v.ring);  // a hole that small goes
+            return true;
+        }
+    } else if (n <= 2) {
+        return false;
+    }
+    r->remove(v.index);
+    if (closed && v.index == 0) r->last() = r->first();
+    return true;
+}
+
+void transform(Feature& f, const QTransform& t) {
+    for (auto& part : f.parts)
+        for (QPolygonF& ring : part) ring = t.map(ring);
+}
+
+
 }  // namespace geom

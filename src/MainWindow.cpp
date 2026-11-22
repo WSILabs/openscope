@@ -199,6 +199,11 @@ MainWindow::MainWindow() {
                               "Annotations: pick a tool on the left toolbar (V P L A G R C F, as in wsi-viewer, or 1–8); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
                               "Click to select, Ctrl+click to add or remove, Shift+drag for a box, Ctrl+A for all; Delete removes. Esc cancels. "
+                              "Drag a selected shape to move it (arrow keys nudge); drag its vertex handles, Shift+drag or double-click an edge to add a vertex, "
+                              "Alt+click one to remove it. Ctrl+T scales and rotates. Cut, copy, paste and duplicate work as usual. "
+                              "Box select (M) and lasso select (O) pick the shapes inside (Shift adds, Alt takes away); with Select Vertices (Shift+V) "
+                              "they pick vertices, which move, nudge and delete together. "
+
                               "Annotations are saved automatically for each slide; export them to share.<br><br>"
                               "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0."));
     });
@@ -283,6 +288,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     m_view->setSlide(std::move(s));
     // This slide's annotations from last time.
     m_slideKey = autosave::slideKey(path);
+    m_tool->editor()->slideKey = m_slideKey;
     if (m_autosave) {
         m_restoring = true;
         QString aerr;
@@ -301,6 +307,7 @@ void MainWindow::closeSlide() {
     flushAutosave();
     m_ann->clear();
     m_slideKey.clear();
+    m_tool->editor()->slideKey.clear();
     stopThumbnail();
     m_view->setSlide(nullptr);
     m_view->setNavigatorImage({});
@@ -599,6 +606,23 @@ void MainWindow::buildAnnotationUi() {
     delAct->setEnabled(false);
     connect(m_ann, &AnnotationModel::selectionChanged, delAct, [this] { m_delAct->setEnabled(m_view->slide() && !m_ann->editableSelection().empty()); });
     edit->addSeparator();
+    SelectEditor* ed = m_tool->editor();
+    QAction* cutAct = edit->addAction(tr("Cu&t"), ed, &SelectEditor::cut);
+    cutAct->setShortcut(QKeySequence::Cut);
+    QAction* copyAct = edit->addAction(tr("&Copy"), ed, &SelectEditor::copy);
+    copyAct->setShortcut(QKeySequence::Copy);
+    QAction* pasteAct = edit->addAction(tr("&Paste"), ed, &SelectEditor::paste);
+    pasteAct->setShortcut(QKeySequence::Paste);
+    QAction* dupAct = edit->addAction(tr("D&uplicate"), ed, &SelectEditor::duplicate);
+    dupAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    QAction* xformAct = edit->addAction(tr("&Transform"), this, [this] {
+        m_selectAct->trigger();  // the box belongs to the Select tool
+        m_tool->editor()->startTransform();
+    });
+    xformAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+    xformAct->setToolTip(tr("Scale and rotate the selection (Enter keeps it, Esc puts it back)"));
+    m_annActs << cutAct << copyAct << pasteAct << dupAct << xformAct;
+    edit->addSeparator();
     QAction* selAllAct = edit->addAction(tr("Select &All"), m_ann, &AnnotationModel::selectAll);
     selAllAct->setShortcut(QKeySequence::SelectAll);
     QAction* selNoneAct = edit->addAction(tr("Select &None"), this, [this] { m_ann->setSelected(0); });
@@ -614,6 +638,8 @@ void MainWindow::buildAnnotationUi() {
     auto* group = new QActionGroup(this);
     const struct { AnnotationTool::Mode mode; const char* label; const char* icon; Qt::Key key; } tools[] = {
         {AnnotationTool::Select, QT_TR_NOOP("Select / Pan"), "hand-pointer", Qt::Key_V},
+        {AnnotationTool::BoxSelect, QT_TR_NOOP("Box Select"), "select-box", Qt::Key_M},
+        {AnnotationTool::LassoSelect, QT_TR_NOOP("Lasso Select"), "select-lasso", Qt::Key_O},
         {AnnotationTool::Point, QT_TR_NOOP("Point"), "location-dot", Qt::Key_P},
         {AnnotationTool::Line, QT_TR_NOOP("Line"), "minus", Qt::Key_L},
         {AnnotationTool::Arrow, QT_TR_NOOP("Arrow"), "arrow-right", Qt::Key_A},
@@ -626,14 +652,31 @@ void MainWindow::buildAnnotationUi() {
     for (const auto& t : tools) {
         QAction* a = group->addAction(faIcon(QLatin1String(t.icon)), tr(t.label));
         a->setCheckable(true);
-        a->setShortcuts({QKeySequence(t.key), QKeySequence(Qt::Key_1 + n++)});
+        // 1-8 for the select tool and the drawing tools.
+        const bool areaSelect = t.mode == AnnotationTool::BoxSelect || t.mode == AnnotationTool::LassoSelect;
+        if (areaSelect) a->setShortcut(QKeySequence(t.key));
+        else a->setShortcuts({QKeySequence(t.key), QKeySequence(Qt::Key_1 + n++)});
         setTip(a);
         a->setChecked(t.mode == AnnotationTool::Select);
+        if (t.mode == AnnotationTool::Select) m_selectAct = a;
         const AnnotationTool::Mode mode = t.mode;
         connect(a, &QAction::triggered, this, [this, mode] { m_tool->setMode(mode); });
         bar->addAction(a);
         menu->addAction(a);
         m_annActs << a;
+        if (t.mode == AnnotationTool::LassoSelect) {
+            QAction* v = new QAction(faIcon(QStringLiteral("select-vertices")), tr("Select Vertices"), this);
+            v->setCheckable(true);
+            v->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_V));
+            setTip(v);
+            v->setToolTip(v->toolTip() + tr(": box and lasso select pick vertices instead of whole shapes. "
+                                            "Drag one to move them all; arrow keys nudge them, Delete removes them"));
+            connect(v, &QAction::toggled, this, [this](bool on) { m_tool->setVertexMode(on); });
+            bar->addAction(v);
+            menu->addAction(v);
+            menu->addSeparator();
+            m_annActs << v;
+        }
     }
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);

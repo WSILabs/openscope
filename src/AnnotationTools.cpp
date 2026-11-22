@@ -7,6 +7,7 @@
 #include <QPainterPath>
 
 #include <cmath>
+#include <unordered_set>
 
 namespace {
 
@@ -121,11 +122,13 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
 
 // ---- tools ----------------------------------------------------------------
 
-AnnotationTool::AnnotationTool(SlideView* view, AnnotationModel* model) : m_view(view), m_model(model) {}
+AnnotationTool::AnnotationTool(SlideView* view, AnnotationModel* model) : m_view(view), m_model(model), m_edit(view, model, this) {}
 
 void AnnotationTool::setMode(Mode m) {
     cancel();
+    m_edit.cancel();
     m_mode = m;
+    m_edit.setHoverFeedback(m == Select);
     m_view->setCursor(m == Select ? Qt::ArrowCursor : Qt::CrossCursor);
     // The selection stays: drawing tools will add to or cut from it.
 }
@@ -138,6 +141,8 @@ QPointF AnnotationTool::toWin(QPointF s) const {
 void AnnotationTool::cancel() {
     m_drawing = false;
     m_banding = false;
+    m_lassoing = false;
+    m_lasso.clear();
     m_pts.clear();
     m_view->invalidateOverlay();
 }
@@ -157,8 +162,12 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton || !m_view->slide()) return false;
     const QPointF p = m_view->toSlide(e->position());
     m_pressWin = e->position();
+    m_edit.noteCursor(e->position());
     switch (m_mode) {
+
     case Select:
+        // Handles, moving and the transform box first.
+        if (m_edit.press(e)) return true;
         // Shift+drag: rubber-band selection (Ctrl+Shift adds to it).
         // Otherwise the view pans; a click without drag selects on release.
         if (e->modifiers() & Qt::ShiftModifier) {
@@ -168,6 +177,19 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
             return true;
         }
         return false;
+    case BoxSelect:
+    case LassoSelect:
+        // A selected vertex: drag them all. Otherwise a box or lasso.
+        if (m_edit.pressSelectedVertex(e)) return true;
+        if (m_mode == BoxSelect) {
+            m_banding = true;
+            m_bandEnd = e->position();
+        } else {
+            m_lassoing = true;
+            m_lasso = {e->position()};
+        }
+        m_view->invalidateOverlay();
+        return true;
     case Point:
         commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"));
         return true;
@@ -193,11 +215,18 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
 }
 
 bool AnnotationTool::mouseMove(QMouseEvent* e) {
+    m_edit.noteCursor(e->position());  // where Paste goes
     if (m_banding) {
         m_bandEnd = e->position();
         m_view->invalidateOverlay();
         return true;
     }
+    if (m_lassoing) {
+        if (QLineF(m_lasso.last(), e->position()).length() >= 2) m_lasso.append(e->position());
+        m_view->invalidateOverlay();
+        return true;
+    }
+    if (m_mode == Select || (isAreaSelect() && m_edit.dragging())) return m_edit.move(e);
     if (!m_drawing) return false;
     const QPointF p = m_view->toSlide(e->position());
     m_hover = p;
@@ -208,6 +237,14 @@ bool AnnotationTool::mouseMove(QMouseEvent* e) {
 
 bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) return false;
+    if (isAreaSelect()) {
+        if (m_edit.release(e)) return true;
+        if (m_banding || m_lassoing) {
+            finishAreaSelect(e);
+            return true;
+        }
+        return false;
+    }
     if (m_mode == Select) {
         if (m_banding) {
             m_bandEnd = e->position();
@@ -222,6 +259,7 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
             cancel();
             return true;
         }
+        if (m_edit.release(e)) return true;
         if (QLineF(m_pressWin, e->position()).length() < 4 && m_view->slide()) {
             const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale());
             if (e->modifiers() & Qt::ControlModifier) m_model->toggleSelected(hit);  // Ctrl+click: add or remove
@@ -282,8 +320,75 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     return true;
 }
 
+void AnnotationTool::finishAreaSelect(QMouseEvent* e) {
+    const Qt::KeyboardModifiers mods = e->modifiers();
+    using Combine = SelectEditor::Combine;
+    const Combine how = (mods & Qt::AltModifier)                              ? Combine::Remove
+                      : (mods & (Qt::ShiftModifier | Qt::ControlModifier)) ? Combine::Add
+                                                                             : Combine::Replace;
+    QPolygonF area;  // level-0 px
+    if (m_banding) {
+        m_bandEnd = e->position();
+        if (QLineF(m_pressWin, m_bandEnd).length() >= 4) area = QPolygonF(QRectF(m_view->toSlide(m_pressWin), m_view->toSlide(m_bandEnd)).normalized());
+    } else {
+        m_lasso.append(e->position());
+        if (m_lasso.boundingRect().width() >= 4 || m_lasso.boundingRect().height() >= 4)
+            for (const QPointF& q : m_lasso) area.append(m_view->toSlide(q));
+        if (area.size() < 3) area.clear();
+    }
+    cancel();
+    if (!m_view->slide()) return;
+
+    if (area.isEmpty()) {
+        // A click: the shape under it, as in the Select tool.
+        const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale());
+        if (how == Combine::Replace) {
+            m_edit.clearVertexSelection();
+            m_model->setSelected(hit);
+        } else if (hit && (how == Combine::Add) != m_model->isSelected(hit)) {
+            m_model->toggleSelected(hit);
+        }
+        return;
+    }
+    if (m_vertexMode) {
+        m_edit.selectVertices(area, how);
+        return;
+    }
+    // Whole shapes: those entirely inside.
+    std::vector<FeatureId> ids;
+    const QRectF b = area.boundingRect();
+    for (FeatureId id : m_model->visibleWithin(b)) {
+        const Feature& f = *m_model->feature(id);
+        bool inside = true;
+        for (const auto& part : f.parts) {
+            for (const QPolygonF& ring : part)
+                for (const QPointF& q : ring)
+                    if (!area.containsPoint(q, Qt::OddEvenFill)) {
+                        inside = false;
+                        break;
+                    }
+            if (!inside) break;
+        }
+        if (inside) ids.push_back(id);
+    }
+    std::vector<FeatureId> sel;
+    if (how == Combine::Replace) {
+        sel = std::move(ids);
+    } else if (how == Combine::Add) {
+        sel = m_model->selection();
+        sel.insert(sel.end(), ids.begin(), ids.end());
+    } else {
+        const std::unordered_set<FeatureId> drop(ids.begin(), ids.end());
+        for (FeatureId id : m_model->selection())
+            if (!drop.count(id)) sel.push_back(id);
+    }
+    m_model->setSelection(std::move(sel));
+}
+
 bool AnnotationTool::mouseDoubleClick(QMouseEvent* e) {
-    if (m_mode != Polygon || !m_drawing || e->button() != Qt::LeftButton) return m_mode != Select;
+    if (m_mode == Select) return m_edit.doubleClick(e);
+    if (isAreaSelect()) return true;
+    if (m_mode != Polygon || !m_drawing || e->button() != Qt::LeftButton) return true;
     finishPolygon();
     return true;
 }
@@ -300,6 +405,11 @@ void AnnotationTool::finishPolygon() {
 }
 
 bool AnnotationTool::keyPress(QKeyEvent* e) {
+    if (e->key() == Qt::Key_Escape && (m_banding || m_lassoing)) {
+        cancel();
+        return true;
+    }
+    if ((m_mode == Select || isAreaSelect()) && m_edit.key(e)) return true;
     switch (e->key()) {
     case Qt::Key_Escape:
         // Only consumed when there's something to cancel, so a spare Esc can
@@ -336,8 +446,10 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
 }
 
 QRect AnnotationTool::previewRect() const {
-    if (m_banding) return QRectF(m_pressWin, m_bandEnd).normalized().toAlignedRect().adjusted(-4, -4, 4, 4);
-    if (!m_drawing) return {};
+    const QRect edit = m_mode == Select || isAreaSelect() ? m_edit.previewRect() : QRect();
+    if (m_lassoing) return edit.united(m_lasso.boundingRect().toAlignedRect().adjusted(-4, -4, 4, 4));
+    if (m_banding) return edit.united(QRectF(m_pressWin, m_bandEnd).normalized().toAlignedRect().adjusted(-4, -4, 4, 4));
+    if (!m_drawing) return edit;
     QPolygonF w;
     for (const QPointF& p : m_pts) w.append(toWin(p));
     w.append(toWin(m_hover));
@@ -350,7 +462,17 @@ QRect AnnotationTool::previewRect() const {
 }
 
 void AnnotationTool::paintPreview(QPainter& p) {
+    if (m_mode == Select || isAreaSelect()) m_edit.paint(p);
+    if (m_lassoing) {
+        QPen pen(QColor(0xFF, 0xFF, 0xFF), 1, Qt::DashLine);
+        pen.setCosmetic(true);
+        p.setPen(pen);
+        p.setBrush(QColor(0xFF, 0xFF, 0xFF, 40));
+        p.drawPolygon(m_lasso);
+        return;
+    }
     if (m_banding) {
+
         QPen pen(QColor(0xFF, 0xFF, 0xFF), 1, Qt::DashLine);
         pen.setCosmetic(true);
         p.setPen(pen);

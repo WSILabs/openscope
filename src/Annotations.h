@@ -115,6 +115,7 @@ public:
 
     // Undoable edits.
     FeatureId add(Feature f, const QString& text);  // returns the new id
+    std::vector<FeatureId> addMany(std::vector<Feature> fs, const QString& text);  // one undo step
 
     void remove(const std::vector<FeatureId>& ids, const QString& text);
     // Replaces features' geometry, properties and/or layer, keeping their
@@ -197,7 +198,11 @@ private:
 
 };
 
+// Whether p (level-0 px) is on or inside f, within tol.
+bool hitsFeature(const Feature& f, QPointF p, double tol);
+
 // GeoJSON <-> Feature.
+
 bool featureFromJson(const QJsonObject& o, Feature* f, QString* error);
 QJsonObject featureToJson(const Feature& f);
 QString newFeatureId(const QString& tool);

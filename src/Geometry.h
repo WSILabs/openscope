@@ -14,6 +14,7 @@
 
 #include <QPolygonF>
 #include <QRectF>
+#include <QTransform>
 
 #include <vector>
 
@@ -60,5 +61,25 @@ MultiPolygon fromFeature(const Feature& f);
 // Sets the geometry; geomType becomes Polygon for one polygon, else
 // MultiPolygon. Returns false (and leaves f alone) if `mp` is empty.
 bool setGeometry(Feature& f, MultiPolygon mp);
+
+// ---- vertex edits, any geometry type ----
+// A vertex (or, for insertVertex, the segment starting at `index`) of
+// f.parts[part][ring]. Closed rings (first point repeated last) keep their
+// closing point in step.
+struct VertexRef {
+    int part = -1, ring = -1, index = -1;
+    bool valid() const { return part >= 0; }
+    bool operator==(const VertexRef& o) const { return part == o.part && ring == o.ring && index == o.index; }
+};
+bool isClosed(const QPolygonF& ring);
+int distinctCount(const QPolygonF& ring);  // vertices, not counting the closing point
+void moveVertex(Feature& f, VertexRef v, QPointF p);
+// Inserts p after vertex v.index; returns the new vertex.
+VertexRef insertVertex(Feature& f, VertexRef v, QPointF p);
+// Removes a vertex. A hole down to two vertices goes entirely; an exterior
+// ring keeps at least 3, a line at least 2. Returns false if nothing changed.
+bool deleteVertex(Feature& f, VertexRef v);
+void transform(Feature& f, const QTransform& t);
+
 
 }  // namespace geom
