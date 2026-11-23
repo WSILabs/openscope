@@ -20,6 +20,13 @@ missing=0
 if [ -n "${AVIF_DECODE_PREFIX:-}" ]; then
     export PKG_CONFIG_PATH="$AVIF_DECODE_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
+# Diagnostics: which .pc files and flags the build sees.
+echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH:-}"
+for m in libavif libwebp libturbojpeg; do
+    echo "$m: $(pkg-config --path "$m" 2>&1)"
+    echo "  $(pkg-config --static --libs "$m" 2>&1)"
+done
+[ -n "${AVIF_DECODE_PREFIX:-}" ] && { echo "avif-decode tree:"; find "$(cygpath -u "$AVIF_DECODE_PREFIX")" -maxdepth 3 | head -30; }
 
 # The pkg-config modules libopentile.go and opentile-go's cgo files ask for
 # (htj2k is built out with -tags nohtj2k).
