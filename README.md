@@ -77,13 +77,12 @@ package.sh                     :: (bash) portable folder + zip in build\
 ## Releases
 
 `.github/workflows/release.yml` builds everything on a Windows runner,
-including libopentile from openscope-native (in MSYS2, with a decode-only
-libavif). Pushing a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`)
-publishes a GitHub release with the portable zip and the PDB. A tag with a
-`-` (`v0.1.0-rc1`) becomes a prerelease. Running it from the Actions tab
-makes the same build as an artifact only. It needs the repository secret
-`OPENSCOPE_NATIVE_TOKEN`: a fine-grained token with Contents: read on
-WSILabs/openscope-native.
+including libopentile from the temporary copy in `third_party/libopentile`
+(in MSYS2, with a decode-only libavif). Pushing a `v*` tag
+(`git tag v0.1.0 && git push origin v0.1.0`) publishes a GitHub release with
+the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
+prerelease. Running it from the Actions tab makes the same build as an
+artifact only.
 
 ## Running
 

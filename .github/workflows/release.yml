@@ -5,20 +5,14 @@
 #                            e.g. v0.1.0-rc1, become prereleases)
 #   Actions > Run workflow → the same build; the zip is a workflow artifact only
 #
-# Needs a repository secret OPENSCOPE_NATIVE_TOKEN: a fine-grained token with
-# Contents: read on WSILabs/openscope-native (private), where libopentile
-# lives. The workflow's own GITHUB_TOKEN can't read other private repos.
+# libopentile is built from the copy in third_party/libopentile (see its
+# README); no secrets are needed.
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      native_ref:
-        description: "openscope-native ref (branch, tag or SHA) to build libopentile from"
-        required: false
-        default: main
 
 permissions:
   contents: write
@@ -33,14 +27,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Check out openscope-native (libopentile)
-        uses: actions/checkout@v6
-        with:
-          repository: WSILabs/openscope-native
-          ref: ${{ inputs.native_ref || 'main' }}
-          token: ${{ secrets.OPENSCOPE_NATIVE_TOKEN }}
-          path: openscope-native
-
       - name: MSYS2 MinGW toolchain and codecs
         uses: msys2/setup-msys2@v2
         with:
@@ -54,7 +40,7 @@ jobs:
             git
 
       # MSYS2's libavif links the AV1 encoders; libopentile only decodes, so
-      # build a dav1d-only static libavif (openscope-native docs/building.md).
+      # build a dav1d-only static libavif (as in openscope-native docs/building.md).
       - name: Cache decode-only libavif
         id: avif-cache
         uses: actions/cache@v4
@@ -81,9 +67,9 @@ jobs:
         shell: msys2 {0}
         run: |
           export AVIF_DECODE_PREFIX="$(cygpath -m "$GITHUB_WORKSPACE/avif-decode")"
-          openscope-native/libopentile/build-dll.sh
+          third_party/libopentile/build-dll.sh
           # It must import only Windows system DLLs.
-          objdump -p openscope-native/libopentile/libopentile.dll | grep 'DLL Name'
+          objdump -p third_party/libopentile/libopentile.dll | grep 'DLL Name'
 
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -92,7 +78,7 @@ jobs:
 
       - name: Import library
         shell: pwsh
-        working-directory: openscope-native/libopentile
+        working-directory: third_party/libopentile
         run: lib /nologo /def:libopentile.def /machine:x64 /out:libopentile.lib
 
       - name: Qt
@@ -111,7 +97,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
-            -DLIBOPENTILE_DIR="$env:GITHUB_WORKSPACE/openscope-native/libopentile"
+            -DLIBOPENTILE_DIR="$env:GITHUB_WORKSPACE/third_party/libopentile"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -130,7 +116,6 @@ jobs:
           else
             echo "version=0.0.0-dev.$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           fi
-          echo "native_sha=$(git -C openscope-native rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Package
         shell: bash
@@ -152,14 +137,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-          NATIVE_SHA: ${{ steps.version.outputs.native_sha }}
         run: |
           zip="build/OpenScope-qt-$VERSION.zip"
           sha="$(sha256sum "$zip" | cut -d' ' -f1)"
           pre=""; [[ "$VERSION" == *-* ]] && pre="--prerelease"
           notes="Portable Windows x64 build: unzip and run openscope-qt.exe (no installer, not code-signed, so SmartScreen may warn).
 
-          libopentile from WSILabs/openscope-native@$NATIVE_SHA, Qt $QT_VERSION.
+          libopentile from third_party/libopentile (openscope-native@bf13a9b), Qt $QT_VERSION.
 
           SHA-256 of the zip: \`$sha\`
 

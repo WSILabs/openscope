@@ -1,0 +1,10 @@
+github.com/WSILabs/dicom v1.1.0-wsilabs.1 h1:lzpm77eSSLnepB0QmbZ7bh4ZqvzVLEQuHIJGfIchigc=
+github.com/WSILabs/dicom v1.1.0-wsilabs.1/go.mod h1:xSi6Eyn0p5BUZdFnedNUZgN9dgyQQDzOOddzl3i86aM=
+github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
+github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=
+github.com/wsilabs/opentile-go v0.61.0 h1:2suRyxrQvqIGCqnpE/87lpWG24/Pwsuv2HrDlMksWto=
+github.com/wsilabs/opentile-go v0.61.0/go.mod h1:JqBCAclmrPm79oonDV6bPZtX5f5lPYuprga8MrG162c=
+golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f h1:W3F4c+6OLc6H2lb//N1q4WpJkhzJCK5J6kUi1NTVXfM=
+golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f/go.mod h1:J1xhfL/vlindoeF/aINzNzt2Bket5bjo9sdOYzOsU80=
+golang.org/x/text v0.3.8 h1:nAL+RVCQ9uMn3vJZbV+MRnydTJFPf8qqY42YiA6MrqY=
+golang.org/x/text v0.3.8/go.mod h1:E6s5w1FMmriuDzIBO73fBruAKo1PCIq6d2Q6DHfQ8WQ=
