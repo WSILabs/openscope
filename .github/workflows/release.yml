@@ -68,15 +68,25 @@ jobs:
       - name: Build libopentile.dll
         shell: msys2 {0}
         run: |
-          export AVIF_DECODE_PREFIX="$(cygpath -m "$GITHUB_WORKSPACE/avif-decode")"
+          # A POSIX path: build-dll.sh prepends it to the PKG_CONFIG_PATH list
+          # setup-msys2 sets, and MSYS2 converts that list for the native
+          # pkg-config only if every entry is POSIX ("D:/..." splits at the colon).
+          export AVIF_DECODE_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE/avif-decode")"
           third_party/libopentile/build-dll.sh
-          # It must import only Windows system DLLs.
-          objdump -p third_party/libopentile/libopentile.dll | grep 'DLL Name'
+          dll=third_party/libopentile/libopentile.dll
+          # It must import only Windows system DLLs ...
+          objdump -p "$dll" | grep 'DLL Name'
+          # ... and carry no AV1 encoders (the decode-only libavif was used).
+          if grep -a -q -E 'SVT-AV1|rav1e|aom_codec_av1_cx' "$dll"; then
+            echo "::error::libopentile.dll contains AV1 encoder code: the decode-only libavif wasn't used"
+            exit 1
+          fi
+          ls -la "$dll"
 
       - name: Collect libopentile's third-party licenses
         shell: msys2 {0}
         run: |
-          export AVIF_DECODE_PREFIX="$(cygpath -m "$GITHUB_WORKSPACE/avif-decode")"
+          export AVIF_DECODE_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE/avif-decode")"
           licenses/collect-libopentile.sh build/licenses-libopentile
 
       - name: MSVC environment

@@ -57,6 +57,8 @@ COMPONENTS="$components" awk -v ver="$VERSION" -v qt="$QT_VERSION" \
       gsub(/@QT_MAJOR@/, qtmajor); print }' \
     licenses/THIRD-PARTY-NOTICES.txt | sed 's/$/\r/' > "$OUT/THIRD-PARTY-NOTICES.txt"
 
-(cd build && powershell -NoProfile -Command "Compress-Archive -Path 'OpenScope-qt-$VERSION' -DestinationPath 'OpenScope-qt-$VERSION.zip'")
+# Windows' own tar (bsdtar) writes the zip with forward slashes, which every
+# unzip reads; Windows PowerShell 5.1's Compress-Archive writes backslashes.
+(cd build && "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -a -c -f "OpenScope-qt-$VERSION.zip" "OpenScope-qt-$VERSION")
 echo "files:"; (cd "$OUT" && find . -type f | sort)
 sha256sum "$OUT.zip"

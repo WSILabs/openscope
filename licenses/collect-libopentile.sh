@@ -20,13 +20,7 @@ missing=0
 if [ -n "${AVIF_DECODE_PREFIX:-}" ]; then
     export PKG_CONFIG_PATH="$AVIF_DECODE_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
-# Diagnostics: which .pc files and flags the build sees.
-echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH:-}"
-for m in libavif libwebp libturbojpeg; do
-    echo "$m: $(pkg-config --path "$m" 2>&1)"
-    echo "  $(pkg-config --static --libs "$m" 2>&1)"
-done
-[ -n "${AVIF_DECODE_PREFIX:-}" ] && { echo "avif-decode tree:"; find "$(cygpath -u "$AVIF_DECODE_PREFIX")" -maxdepth 3 | head -30; }
+echo "libavif: $(pkg-config --path libavif)"
 
 # The pkg-config modules libopentile.go and opentile-go's cgo files ask for
 # (htj2k is built out with -tags nohtj2k).
@@ -35,10 +29,20 @@ MODULES="lcms2 libturbojpeg libopenjp2 libjxl libjxl_threads libavif libwebp"
 RUNTIME_LIBS="stdc++ gcc gcc_eh pthread winpthread mingw32 mingwex moldname msvcrt"
 libs="$(pkg-config --static --libs-only-l $MODULES | tr ' ' '\n' | sed -n 's/^-l//p')"
 
+# Look for each library as ld does: the -L directories first, then gcc's own.
+libdirs="$(pkg-config --static --libs-only-L $MODULES | tr ' ' '\n' | sed -n 's/^-L//p')"
+find_lib() {
+    local d
+    for d in $libdirs; do
+        [ -f "$d/lib$1.a" ] && { echo "$d/lib$1.a"; return; }
+    done
+    gcc -print-file-name="lib$1.a"
+}
+
 declare -A seen_pkg=()
 avif_done=0
 for lib in $libs $RUNTIME_LIBS; do
-    a="$(gcc -print-file-name="lib$lib.a")"
+    a="$(find_lib "$lib")"
     [ -f "$a" ] || continue  # a Windows import library or not static: nothing linked in
     a="$(cygpath -u "$a")"
     if [ -n "${AVIF_DECODE_PREFIX:-}" ] && [[ "$a" == "$(cygpath -u "$AVIF_DECODE_PREFIX")"/* ]]; then
