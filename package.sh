@@ -31,6 +31,32 @@ else
 fi
 cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime140_1.dll} "$OUT/"
 
+# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt. libopentile's components
+# come from licenses/collect-libopentile.sh (CI runs it after building the
+# DLL into build/licenses-libopentile); without that, say so in the notices.
+LIC="$OUT/LICENSES"
+mkdir -p "$LIC"
+cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt "$LIC/"
+cp third_party/clipper2/LICENSE "$LIC/Clipper2-LICENSE.txt"
+cp resources/icons/LICENSE-FontAwesome.txt "$LIC/FontAwesome-LICENSE.txt"
+COLLECTED="${LIBOPENTILE_LICENSES:-build/licenses-libopentile}"
+if [ -f "$COLLECTED/components.txt" ]; then
+    mkdir -p "$LIC/libopentile"
+    cp -r "$COLLECTED"/. "$LIC/libopentile/"
+    rm "$LIC/libopentile/components.txt"
+    components="$(sed 's/^/  /' "$COLLECTED/components.txt")"
+else
+    echo "package.sh: warning: no $COLLECTED/components.txt; libopentile's licenses are not included" >&2
+    components="  (not collected for this build: run licenses/collect-libopentile.sh)"
+fi
+QT_VERSION="$(basename "$(dirname "$QT_DIR")")"   # .../Qt/6.10.3/msvc2022_64
+COMPONENTS="$components" awk -v ver="$VERSION" -v qt="$QT_VERSION" \
+    -v qtminor="${QT_VERSION%.*}" -v qtmajor="${QT_VERSION%%.*}" '
+    /^@LIBOPENTILE_COMPONENTS@$/ { print ENVIRON["COMPONENTS"]; next }
+    { gsub(/@VERSION@/, ver); gsub(/@QT_VERSION@/, qt); gsub(/@QT_MINOR@/, qtminor);
+      gsub(/@QT_MAJOR@/, qtmajor); print }' \
+    licenses/THIRD-PARTY-NOTICES.txt | sed 's/$/\r/' > "$OUT/THIRD-PARTY-NOTICES.txt"
+
 (cd build && powershell -NoProfile -Command "Compress-Archive -Path 'OpenScope-qt-$VERSION' -DestinationPath 'OpenScope-qt-$VERSION.zip'")
 echo "files:"; (cd "$OUT" && find . -type f | sort)
 sha256sum "$OUT.zip"

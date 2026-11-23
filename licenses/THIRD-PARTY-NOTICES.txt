@@ -1,0 +1,55 @@
+OpenScope-qt @VERSION@ - third-party notices
+=============================================
+
+OpenScope-qt is built with the components below. Their license texts are in
+the LICENSES folder next to this file.
+
+
+Qt @QT_VERSION@
+---------
+Qt6Core.dll, Qt6Gui.dll, Qt6Widgets.dll, Qt6Svg.dll and the plugins in
+platforms\ and styles\ are the Qt framework, (c) The Qt Company Ltd and other
+contributors, used under the GNU Lesser General Public License version 3
+(LICENSES\Qt-LGPL-3.0.txt, which builds on LICENSES\Qt-GPL-3.0.txt). They are
+unmodified and dynamically linked: you may replace them with your own build of
+the same Qt version.
+
+The Qt source code is at
+  https://download.qt.io/archive/qt/@QT_MINOR@/@QT_VERSION@/single/
+and WSILabs will provide a copy on request.
+
+Qt contains third-party code under its own licenses; see
+  https://doc.qt.io/qt-@QT_MAJOR@/licenses-used-in-qt.html
+
+
+Microsoft runtime files
+-----------------------
+msvcp140*.dll and vcruntime140*.dll (the Visual C++ runtime), and
+dxcompiler.dll and dxil.dll (the DirectX Shader Compiler, which Qt's Direct3D
+12 backend loads), are redistributable files from Microsoft Visual Studio and
+the Windows SDK, (c) Microsoft Corporation, distributed under their license
+terms. The DirectX Shader Compiler is open source
+(https://github.com/microsoft/DirectXShaderCompiler).
+
+
+Clipper2
+--------
+Polygon clipping and offsetting, (c) Angus Johnson, under the Boost Software
+License 1.0 (LICENSES\Clipper2-LICENSE.txt).
+
+
+Font Awesome Free
+-----------------
+The toolbar icons are Font Awesome Free icons by Fonticons, Inc.
+(https://fontawesome.com), under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/); some are modified or combined
+(the select-box and select-lasso vertex icons). See
+LICENSES\FontAwesome-LICENSE.txt.
+
+
+libopentile.dll
+---------------
+libopentile (c) WSILabs, with these components statically linked in. Each
+one's license files are in LICENSES\libopentile\<name>\.
+
+@LIBOPENTILE_COMPONENTS@

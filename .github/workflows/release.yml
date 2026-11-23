@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: avif-decode
-          key: avif-decode-${{ env.AVIF_VERSION }}-${{ runner.os }}
+          key: avif-decode-${{ env.AVIF_VERSION }}-${{ runner.os }}-2
 
       - name: Build decode-only libavif
         if: steps.avif-cache.outputs.cache-hit != 'true'
@@ -62,6 +62,8 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$prefix"
           cmake --build "$RUNNER_TEMP/libavif-build"
           cmake --install "$RUNNER_TEMP/libavif-build"
+          mkdir -p "$prefix/share/licenses/libavif"
+          cp "$RUNNER_TEMP/libavif/LICENSE" "$prefix/share/licenses/libavif/"
 
       - name: Build libopentile.dll
         shell: msys2 {0}
@@ -70,6 +72,12 @@ jobs:
           third_party/libopentile/build-dll.sh
           # It must import only Windows system DLLs.
           objdump -p third_party/libopentile/libopentile.dll | grep 'DLL Name'
+
+      - name: Collect libopentile's third-party licenses
+        shell: msys2 {0}
+        run: |
+          export AVIF_DECODE_PREFIX="$(cygpath -m "$GITHUB_WORKSPACE/avif-decode")"
+          licenses/collect-libopentile.sh build/licenses-libopentile
 
       - name: MSVC environment
         uses: ilammy/msvc-dev-cmd@v1

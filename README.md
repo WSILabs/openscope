@@ -84,6 +84,12 @@ the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
 prerelease. Running it from the Actions tab makes the same build as an
 artifact only.
 
+Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
+`package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
+and from what `licenses/collect-libopentile.sh` finds linked into
+libopentile.dll: the MSYS2 packages behind each static library, the
+decode-only libavif, the GCC/MinGW runtime, Go and its modules.
+
 ## Running
 
 ```
