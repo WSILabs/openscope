@@ -66,8 +66,15 @@ done
 # Go: the standard library and every module in the build.
 GOROOT="$(go env GOROOT)"
 mkdir -p "$OUT/go"
-cp "$GOROOT/LICENSE" "$OUT/go/"
-[ -f "$GOROOT/PATENTS" ] && cp "$GOROOT/PATENTS" "$OUT/go/"
+# Go's own install keeps LICENSE in GOROOT; MSYS2's package moves it to
+# /mingw64/share/licenses/go.
+go_lic=""
+for d in "$GOROOT" "$(cygpath -u "$GOROOT")/../../share/licenses/go" /mingw64/share/licenses/go; do
+    [ -f "$d/LICENSE" ] && { go_lic="$d"; break; }
+done
+[ -n "$go_lic" ] || { echo "error: can't find Go's LICENSE (GOROOT=$GOROOT)" >&2; exit 1; }
+cp "$go_lic/LICENSE" "$OUT/go/"
+[ -f "$go_lic/PATENTS" ] && cp "$go_lic/PATENTS" "$OUT/go/"
 echo "Go standard library and runtime $(go env GOVERSION)" >> "$COMPONENTS"
 (cd "$SRC" && CGO_ENABLED=1 go list -tags nohtj2k -deps \
     -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' . ) \
