@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 VERSION="${1:-0.0.1}"
 QT_DIR="${QT_DIR:-$HOME/tools/Qt/6.10.3/msvc2022_64}"
+QT_DIR="$(cygpath -u "$QT_DIR" 2>/dev/null || echo "$QT_DIR")"  # CI passes a Windows path
 VS="${VS:-/c/Program Files/Microsoft Visual Studio/2022/Community}"
 OUT="build/OpenScope-qt-$VERSION"
 
@@ -20,7 +21,14 @@ cp build/openscope-qt.exe build/libopentile.dll "$OUT/"
 # copy of Windows' own icuuc.dll (present since Windows 10 1903). Qt6Svg.dll
 # stays: the toolbar icons are SVGs rendered by our own icon engine.
 rm -rf "$OUT"/{Qt6Network.dll,icuuc.dll,generic,iconengines,imageformats,networkinformation,tls}
-CRT="$(ls -d "$VS"/VC/Redist/MSVC/*/x64/Microsoft.VC143.CRT | tail -1)"
+# VCToolsRedistDir is set by vcvars (and in CI by msvc-dev-cmd); otherwise
+# look in the VS install. The CRT folder is VC143 for VS 2022, VC145 later.
+if [ -n "${VCToolsRedistDir:-}" ]; then
+    REDIST="$(cygpath -u "$VCToolsRedistDir" 2>/dev/null || echo "$VCToolsRedistDir")"
+    CRT="$(ls -d "$REDIST"/x64/Microsoft.VC14*.CRT | tail -1)"
+else
+    CRT="$(ls -d "$VS"/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT | tail -1)"
+fi
 cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime140_1.dll} "$OUT/"
 
 (cd build && powershell -NoProfile -Command "Compress-Archive -Path 'OpenScope-qt-$VERSION' -DestinationPath 'OpenScope-qt-$VERSION.zip'")

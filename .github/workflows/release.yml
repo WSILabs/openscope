@@ -1,0 +1,168 @@
+# Windows build and release of openscope-qt.
+#
+#   push a tag v*          → build, test, package, and publish a GitHub release
+#                            with OpenScope-qt-<version>.zip (tags with a '-',
+#                            e.g. v0.1.0-rc1, become prereleases)
+#   Actions > Run workflow → the same build; the zip is a workflow artifact only
+#
+# Needs a repository secret OPENSCOPE_NATIVE_TOKEN: a fine-grained token with
+# Contents: read on WSILabs/openscope-native (private), where libopentile
+# lives. The workflow's own GITHUB_TOKEN can't read other private repos.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      native_ref:
+        description: "openscope-native ref (branch, tag or SHA) to build libopentile from"
+        required: false
+        default: main
+
+permissions:
+  contents: write
+
+env:
+  QT_VERSION: 6.10.3
+  AVIF_VERSION: v1.4.2
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check out openscope-native (libopentile)
+        uses: actions/checkout@v6
+        with:
+          repository: WSILabs/openscope-native
+          ref: ${{ inputs.native_ref || 'main' }}
+          token: ${{ secrets.OPENSCOPE_NATIVE_TOKEN }}
+          path: openscope-native
+
+      - name: MSYS2 MinGW toolchain and codecs
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-go mingw-w64-x86_64-gcc mingw-w64-x86_64-pkg-config
+            mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-libjxl
+            mingw-w64-x86_64-libavif mingw-w64-x86_64-openjpeg2
+            mingw-w64-x86_64-libjpeg-turbo mingw-w64-x86_64-dav1d mingw-w64-x86_64-lcms2
+            git
+
+      # MSYS2's libavif links the AV1 encoders; libopentile only decodes, so
+      # build a dav1d-only static libavif (openscope-native docs/building.md).
+      - name: Cache decode-only libavif
+        id: avif-cache
+        uses: actions/cache@v4
+        with:
+          path: avif-decode
+          key: avif-decode-${{ env.AVIF_VERSION }}-${{ runner.os }}
+
+      - name: Build decode-only libavif
+        if: steps.avif-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          prefix="$(cygpath -m "$GITHUB_WORKSPACE/avif-decode")"
+          git clone --depth 1 --branch "$AVIF_VERSION" https://github.com/AOMediaCodec/libavif "$RUNNER_TEMP/libavif"
+          cmake -G Ninja -S "$RUNNER_TEMP/libavif" -B "$RUNNER_TEMP/libavif-build" -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DAVIF_CODEC_DAV1D=SYSTEM \
+            -DAVIF_CODEC_AOM=OFF -DAVIF_CODEC_RAV1E=OFF -DAVIF_CODEC_SVT=OFF \
+            -DAVIF_LIBYUV=OFF -DAVIF_LIBSHARPYUV=OFF \
+            -DAVIF_BUILD_APPS=OFF -DAVIF_BUILD_TESTS=OFF -DAVIF_BUILD_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX="$prefix"
+          cmake --build "$RUNNER_TEMP/libavif-build"
+          cmake --install "$RUNNER_TEMP/libavif-build"
+
+      - name: Build libopentile.dll
+        shell: msys2 {0}
+        run: |
+          export AVIF_DECODE_PREFIX="$(cygpath -m "$GITHUB_WORKSPACE/avif-decode")"
+          openscope-native/libopentile/build-dll.sh
+          # It must import only Windows system DLLs.
+          objdump -p openscope-native/libopentile/libopentile.dll | grep 'DLL Name'
+
+      - name: MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Import library
+        shell: pwsh
+        working-directory: openscope-native/libopentile
+        run: lib /nologo /def:libopentile.def /machine:x64 /out:libopentile.lib
+
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+
+      # pwsh, not bash: Git Bash's coreutils `link` would shadow MSVC's link.exe.
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DLIBOPENTILE_DIR="$env:GITHUB_WORKSPACE/openscope-native/libopentile"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The tool tests need a slide and skip without one; the rest run.
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev.$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "native_sha=$(git -C openscope-native rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Package
+        shell: bash
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+        run: ./package.sh "${{ steps.version.outputs.version }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpenScope-qt-${{ steps.version.outputs.version }}
+          path: |
+            build/OpenScope-qt-${{ steps.version.outputs.version }}.zip
+            build/openscope-qt.pdb
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NATIVE_SHA: ${{ steps.version.outputs.native_sha }}
+        run: |
+          zip="build/OpenScope-qt-$VERSION.zip"
+          sha="$(sha256sum "$zip" | cut -d' ' -f1)"
+          pre=""; [[ "$VERSION" == *-* ]] && pre="--prerelease"
+          notes="Portable Windows x64 build: unzip and run openscope-qt.exe (no installer, not code-signed, so SmartScreen may warn).
+
+          libopentile from WSILabs/openscope-native@$NATIVE_SHA, Qt $QT_VERSION.
+
+          SHA-256 of the zip: \`$sha\`
+
+          openscope-qt.pdb is the matching debug symbols, for crash stacks."
+          gh release create "$GITHUB_REF_NAME" "$zip" build/openscope-qt.pdb \
+            --title "OpenScope-qt $VERSION" --notes "$notes" --verify-tag $pre
