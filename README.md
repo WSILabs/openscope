@@ -61,18 +61,26 @@ openscope-native's `--bench` (Rust: tour ~3.7 s, pan 60 fps).
 
 ## Building (Windows)
 
-Needs Visual Studio 2022 (MSVC, CMake, Ninja), Qt 6.7+ for MSVC 2022 x64
+Needs Visual Studio 2022 or 2026 with the C++ tools (Build Tools is enough;
+it includes MSVC, CMake and Ninja), Qt 6.7+ for MSVC 2022 x64
 (tested with 6.10.3 from aqtinstall), and libopentile built in a sibling
 `openscope-native` checkout (`libopentile/build-dll.sh`, then
 `lib /def:libopentile.def /machine:x64 /out:libopentile.lib`).
 
 ```
-set QT_DIR=C:\path\to\Qt\6.10.3\msvc2022_64
-build.cmd                      :: Release build in build\
+setx QT_DIR C:\path\to\Qt\6.10.3\msvc2022_64   :: once (new terminals see it)
+.\build.cmd                    :: Release build in build\
+.\build.cmd debug              :: Debug build in build-debug\
+ctest --preset release         :: tests (in a Developer PowerShell)
 package.sh                     :: (bash) portable folder + zip in build\
 ```
 
-`LIBOPENTILE_DIR` (CMake cache) points elsewhere if needed.
+`build.cmd` finds Visual Studio with vswhere (the newest with the C++ x64
+tools; set `VS_DIR` to choose one) and uses the presets in
+`CMakePresets.json`, which Visual Studio and VS Code also pick up. From a
+Developer PowerShell, `cmake --preset release` and `cmake --build --preset
+release` do the same. Machine-specific settings go in `CMakeUserPresets.json`
+(not committed). `LIBOPENTILE_DIR` (CMake cache) points elsewhere if needed.
 
 ## Releases
 
