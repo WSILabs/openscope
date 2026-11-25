@@ -2,42 +2,63 @@
 
 #include <opentile.h>
 
+// Slides are read from their first pyramid (multi-pyramid formats such as
+// Leica SCN or OME-TIFF series aren't offered yet).
+static constexpr int32_t kPyramid = 0;
+
 QString lastOpentileError() {
-    char buf[1024];
-    size_t n = ot_last_error(buf, sizeof buf);
-    return QString::fromUtf8(buf, int(qMin(n, sizeof buf - 1)));
+    size_t n = 0;
+    ot_last_error(nullptr, 0, &n);  // size query
+    QByteArray buf(qsizetype(n) + 1, '\0');
+    if (n == 0 || ot_last_error(buf.data(), size_t(buf.size()), &n) != OT_OK)
+        return QStringLiteral("libopentile error %1").arg(ot_last_error_code());
+    return QString::fromUtf8(buf.constData(), qsizetype(n));
 }
 
 std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     std::unique_ptr<Slide> s(new Slide);
     QByteArray p = path.toUtf8();
-    if (ot_open(p.data(), &s->m_handle) != OT_OK) {
+    ot_slide h = 0;
+    if (ot_open(p.constData(), nullptr, &h) != OT_OK) {
         if (error) *error = lastOpentileError();
-        s->m_handle = 0;
         return nullptr;
     }
+    s->m_handle = h;
     s->m_path = path;
-    ot_slide_info_t si{};
-    if (ot_slide_info(s->m_handle, &si) != OT_OK || si.level_count < 1) {
-        if (error) *error = si.level_count < 1 ? QStringLiteral("slide has no levels") : lastOpentileError();
+    ot_slide_info si{};
+    si.struct_size = sizeof si;
+    ot_pyramid_info pi{};
+    pi.struct_size = sizeof pi;
+    if (ot_slide_info_get(h, &si) != OT_OK || ot_pyramid_info_get(h, kPyramid, &pi) != OT_OK) {
+        if (error) *error = lastOpentileError();
+        return nullptr;
+    }
+    if (pi.level_count < 1) {
+        if (error) *error = QStringLiteral("slide has no levels");
         return nullptr;
     }
     s->m_magnification = si.magnification;
     s->m_mppX = si.mpp_x;
     s->m_mppY = si.mpp_y;
     if (si.icc_size > 0) {
-        s->m_icc.resize(si.icc_size);
-        if (ot_icc_profile(s->m_handle, reinterpret_cast<uint8_t*>(s->m_icc.data()), size_t(s->m_icc.size())) != OT_OK)
+        s->m_icc.resize(qsizetype(si.icc_size));
+        size_t n = 0;
+        if (ot_icc_profile(h, reinterpret_cast<uint8_t*>(s->m_icc.data()), size_t(s->m_icc.size()), &n) != OT_OK)
             s->m_icc.clear();
+        else
+            s->m_icc.resize(qsizetype(n));
     }
-    for (int i = 0; i < si.level_count; ++i) {
-        ot_level_info_t li{};
-        if (ot_level_info(s->m_handle, i, &li) != OT_OK) {
+    int32_t cmAvailable = 0;
+    s->m_cmAvailable = ot_color_management_available(&cmAvailable) == OT_OK && cmAvailable && !s->m_icc.isEmpty();
+    for (int32_t i = 0; i < pi.level_count; ++i) {
+        ot_level_info li{};
+        li.struct_size = sizeof li;
+        if (ot_level_info_get(h, kPyramid, i, &li) != OT_OK) {
             if (error) *error = lastOpentileError();
             return nullptr;
         }
-        if (li.overlapping) {
-            if (error) *error = QStringLiteral("level %1 is stitched/overlapping (e.g. BIF); not supported yet").arg(i);
+        if (li.overlap_mode != OT_OVERLAP_NONE) {
+            if (error) *error = QStringLiteral("level %1 has overlapping tiles (e.g. BIF or bordered DZI); not supported yet").arg(i);
             return nullptr;
         }
         LevelInfo l;
@@ -61,17 +82,26 @@ Slide::~Slide() {
 QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
     const LevelInfo& l = m_levels[level];
     QImage img(l.tileW, l.tileH, QImage::Format_RGBA8888);
-    int32_t w = 0, h = 0;
-    // QImage rows are 32-bit aligned; RGBA8 rows are already tightly packed.
-    if (ot_decode_tile_rgba(m_handle, level, x, y, img.bits(), size_t(img.sizeInBytes()), &w, &h) != OT_OK) {
+    ot_decode_opts opts{};
+    opts.struct_size = sizeof opts;
+    opts.pixel_format = OT_PIXEL_RGBA8;
+    opts.flags = m_colorManaged.load(std::memory_order_relaxed) ? OT_DECODE_SRGB : 0u;
+    ot_image out{};
+    out.struct_size = sizeof out;
+    out.data = img.bits();
+    out.capacity = size_t(img.sizeInBytes());
+    out.stride = int32_t(img.bytesPerLine());
+    if (ot_tile_decoded(m_handle, kPyramid, level, x, y, &opts, &out) != OT_OK) {
         if (error) *error = lastOpentileError();
         return {};
     }
-    if (w != l.tileW || h != l.tileH) img = img.copy(0, 0, w, h);
+    if (out.width != l.tileW || out.height != l.tileH) img = img.copy(0, 0, out.width, out.height);
     return img;
 }
 
 bool Slide::setColorManagement(bool enable) {
-    m_colorManaged = ot_set_color_management(m_handle, enable ? 1 : 0) == 1;
+    // Per decode (OT_DECODE_SRGB); active only with lcms2 in the library and
+    // a profile in the slide.
+    m_colorManaged = enable && m_cmAvailable;
     return m_colorManaged;
 }

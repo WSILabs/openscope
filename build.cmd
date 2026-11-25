@@ -4,7 +4,7 @@ rem   build.cmd           Release build in build\
 rem   build.cmd debug     Debug build in build-debug\
 rem QT_DIR: the Qt msvc2022_64 kit (required; set it once as a user environment
 rem variable). Visual Studio is found with vswhere; set VS_DIR to pick one.
-rem LIBOPENTILE_DIR defaults to ../openscope-native/libopentile.
+rem libopentile is downloaded (the release pinned in cmake/libopentile.cmake).
 setlocal
 set "PRESET=%~1"
 if "%PRESET%"=="" set "PRESET=release"

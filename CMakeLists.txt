@@ -9,15 +9,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Svg ShaderTools)
 qt_standard_project_setup()
 
-# libopentile: opentile-go + codecs + lcms2 as a self-contained DLL with a C
-# API (WSILabs/openscope-native, libopentile/build-dll.sh). Point this at the
-# directory holding opentile.h, libopentile.lib and libopentile.dll.
-set(LIBOPENTILE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../openscope-native/libopentile" CACHE PATH "libopentile directory")
-add_library(opentile SHARED IMPORTED)
-set_target_properties(opentile PROPERTIES
-    IMPORTED_IMPLIB "${LIBOPENTILE_DIR}/libopentile.lib"
-    IMPORTED_LOCATION "${LIBOPENTILE_DIR}/libopentile.dll"
-    INTERFACE_INCLUDE_DIRECTORIES "${LIBOPENTILE_DIR}")
+# libopentile (opentile-go's C API): the pinned release, downloaded.
+include(cmake/libopentile.cmake)
 
 # Clipper2 2.0.1 (Boost license): polygon booleans and offsetting.
 add_library(clipper2 STATIC
@@ -89,10 +82,10 @@ find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DI
 # the two windeployqt runs don't copy the same DLLs at once.
 add_dependencies(test_annotations openscope-qt)
 add_custom_command(TARGET test_annotations POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DIR}/libopentile.dll" "$<TARGET_FILE_DIR:test_annotations>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
 add_custom_command(TARGET openscope-qt POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DIR}/libopentile.dll" "$<TARGET_FILE_DIR:openscope-qt>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope-qt>")

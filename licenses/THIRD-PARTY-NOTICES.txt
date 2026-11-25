@@ -49,7 +49,9 @@ LICENSES\FontAwesome-LICENSE.txt.
 
 libopentile.dll
 ---------------
-libopentile (c) WSILabs, with these components statically linked in. Each
-one's license files are in LICENSES\libopentile\<name>\.
+libopentile is the C library of opentile-go, (c) Toby C. Cornish, with the
+components below linked in. Its LICENSE and NOTICE are in
+LICENSES\libopentile\, and each component's license text is in
+LICENSES\libopentile\licenses\.
 
 @LIBOPENTILE_COMPONENTS@

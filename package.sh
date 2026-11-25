@@ -9,8 +9,22 @@ cd "$(dirname "$0")"
 VERSION="${1:-0.0.1}"
 QT_DIR="${QT_DIR:-$HOME/tools/Qt/6.10.3/msvc2022_64}"
 QT_DIR="$(cygpath -u "$QT_DIR" 2>/dev/null || echo "$QT_DIR")"  # CI passes a Windows path
-VS="${VS:-/c/Program Files/Microsoft Visual Studio/2022/Community}"
+VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+if [ -z "${VS:-}" ] && [ -x "$VSWHERE" ]; then
+    VS="$(cygpath -u "$("$VSWHERE" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | tr -d '\r')")"
+fi
 OUT="build/OpenScope-qt-$VERSION"
+
+# windeployqt copies the DirectX shader compiler (dxcompiler.dll, dxil.dll)
+# from the Windows SDK named by a developer shell's WindowsSdkDir; outside one,
+# point it at the newest installed SDK.
+if [ -z "${WindowsSdkDir:-}" ]; then
+    KITS="/c/Program Files (x86)/Windows Kits/10"
+    SDKVER="$(ls -d "$KITS"/bin/10.* 2>/dev/null | sort -V | tail -1 | xargs -r -d '\n' basename)"
+    if [ -n "$SDKVER" ]; then
+        export WindowsSdkDir="$(cygpath -w "$KITS")\\" WindowsSDKVersion="$SDKVER\\"
+    fi
+fi
 
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
@@ -31,24 +45,24 @@ else
 fi
 cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime140_1.dll} "$OUT/"
 
-# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt. libopentile's components
-# come from licenses/collect-libopentile.sh (CI runs it after building the
-# DLL into build/licenses-libopentile); without that, say so in the notices.
+# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt. libopentile's come from its
+# release archive (CMake stages them in build/libopentile-licenses).
 LIC="$OUT/LICENSES"
 mkdir -p "$LIC"
 cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt "$LIC/"
 cp third_party/clipper2/LICENSE "$LIC/Clipper2-LICENSE.txt"
 cp resources/icons/LICENSE-FontAwesome.txt "$LIC/FontAwesome-LICENSE.txt"
-COLLECTED="${LIBOPENTILE_LICENSES:-build/licenses-libopentile}"
-if [ -f "$COLLECTED/components.txt" ]; then
-    mkdir -p "$LIC/libopentile"
-    cp -r "$COLLECTED"/. "$LIC/libopentile/"
-    rm "$LIC/libopentile/components.txt"
-    components="$(sed 's/^/  /' "$COLLECTED/components.txt")"
-else
-    echo "package.sh: warning: no $COLLECTED/components.txt; libopentile's licenses are not included" >&2
-    components="  (not collected for this build: run licenses/collect-libopentile.sh)"
+OTLIC=build/libopentile-licenses
+if [ ! -f "$OTLIC/VERSION" ]; then
+    echo "package.sh: no $OTLIC (configure with CMake first)" >&2
+    exit 1
 fi
+mkdir -p "$LIC/libopentile"
+cp -r "$OTLIC"/{LICENSE,NOTICE,licenses} "$LIC/libopentile/"
+names() { for f in "$1"/*.txt; do [ -e "$f" ] && basename "$f" .txt; done | paste -sd, - | sed 's/,/, /g'; }
+components="  libopentile $(tr -d '\r\n' < "$OTLIC/VERSION"), from opentile-go (LICENSE, NOTICE)
+  Statically linked C libraries: $(names "$OTLIC/licenses/vcpkg")
+  Go runtime and modules: $(names "$OTLIC/licenses/go")"
 QT_VERSION="$(basename "$(dirname "$QT_DIR")")"   # .../Qt/6.10.3/msvc2022_64
 COMPONENTS="$components" awk -v ver="$VERSION" -v qt="$QT_VERSION" \
     -v qtminor="${QT_VERSION%.*}" -v qtmajor="${QT_VERSION%%.*}" '

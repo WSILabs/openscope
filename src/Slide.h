@@ -6,6 +6,7 @@
 #include <QString>
 #include <QVector>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -43,12 +44,13 @@ public:
 
 private:
     Slide() = default;
-    int64_t m_handle = 0;
+    uint64_t m_handle = 0;  // ot_slide; 0 = none
     QString m_path;
     QVector<LevelInfo> m_levels;
     double m_magnification = 0, m_mppX = 0, m_mppY = 0;
     QByteArray m_icc;
-    bool m_colorManaged = false;
+    bool m_cmAvailable = false;              // lcms2 in the library and a profile in the slide
+    std::atomic<bool> m_colorManaged{false};  // read by decode threads
 };
 
 QString lastOpentileError();

@@ -63,9 +63,10 @@ openscope-native's `--bench` (Rust: tour ~3.7 s, pan 60 fps).
 
 Needs Visual Studio 2022 or 2026 with the C++ tools (Build Tools is enough;
 it includes MSVC, CMake and Ninja), Qt 6.7+ for MSVC 2022 x64
-(tested with 6.10.3 from aqtinstall), and libopentile built in a sibling
-`openscope-native` checkout (`libopentile/build-dll.sh`, then
-`lib /def:libopentile.def /machine:x64 /out:libopentile.lib`).
+(tested with 6.10.3 from aqtinstall), and an internet connection the first
+time: CMake downloads libopentile, the release of
+[opentile-go](https://github.com/WSILabs/opentile-go)'s C library pinned in
+`cmake/libopentile.cmake` (version and SHA-256). Nothing here builds it.
 
 ```
 setx QT_DIR C:\path\to\Qt\6.10.3\msvc2022_64   :: once (new terminals see it)
@@ -80,13 +81,18 @@ tools; set `VS_DIR` to choose one) and uses the presets in
 `CMakePresets.json`, which Visual Studio and VS Code also pick up. From a
 Developer PowerShell, `cmake --preset release` and `cmake --build --preset
 release` do the same. Machine-specific settings go in `CMakeUserPresets.json`
-(not committed). `LIBOPENTILE_DIR` (CMake cache) points elsewhere if needed.
+(not committed). To try another libopentile build (a pre-release or a CI
+artifact), unpack its archive and configure with
+`-DLIBOPENTILE_ROOT=<folder with bin\, lib\ and include\>`.
+
+To move to a new libopentile release, change `LIBOPENTILE_VERSION` and
+`LIBOPENTILE_SHA256` in `cmake/libopentile.cmake` (the SHA-256 is in the
+release's `SHA256SUMS` file).
 
 ## Releases
 
-`.github/workflows/release.yml` builds everything on a Windows runner,
-including libopentile from the temporary copy in `third_party/libopentile`
-(in MSYS2, with a decode-only libavif). Pushing a `v*` tag
+`.github/workflows/release.yml` builds openscope-qt on a Windows runner with
+MSVC and the pinned libopentile release. Pushing a `v*` tag
 (`git tag v0.1.0 && git push origin v0.1.0`) publishes a GitHub release with
 the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
 prerelease. Running it from the Actions tab makes the same build as an
@@ -94,9 +100,8 @@ artifact only.
 
 Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
-and from what `licenses/collect-libopentile.sh` finds linked into
-libopentile.dll: the MSYS2 packages behind each static library, the
-decode-only libavif, the GCC/MinGW runtime, Go and its modules.
+and from the libopentile archive's `LICENSE`, `NOTICE` and `licenses/`
+(every C library and Go module linked into libopentile.dll).
 
 ## Running
 
