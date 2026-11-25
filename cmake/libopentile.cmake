@@ -20,7 +20,10 @@ if(NOT LIBOPENTILE_ROOT)
     FetchContent_Declare(libopentile
         URL "https://github.com/WSILabs/opentile-go/releases/download/${LIBOPENTILE_VERSION}/libopentile-${LIBOPENTILE_VERSION}-windows-x86_64.zip"
         URL_HASH "SHA256=${LIBOPENTILE_SHA256}"
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        # Extraction time, not the archive's: zip times are local times with
+        # no zone, so a zip made on a UTC runner can be dated in the future
+        # here, and Ninja would rebuild everything until then.
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
     FetchContent_MakeAvailable(libopentile)
     set(_ot_root "${libopentile_SOURCE_DIR}")
 else()
