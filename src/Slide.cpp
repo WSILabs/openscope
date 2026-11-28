@@ -50,6 +50,12 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     }
     int32_t cmAvailable = 0;
     s->m_cmAvailable = ot_color_management_available(&cmAvailable) == OT_OK && cmAvailable && !s->m_icc.isEmpty();
+#if OT_API_VERSION_MAJOR > 1 || OT_API_VERSION_MINOR >= 1
+    // Since API 1.1 an OT_DECODE_SRGB read fails (OT_ERR_UNSUPPORTED) when
+    // lcms2 can't use the slide's profile, so only offer color management
+    // when ot_srgb_check says those reads will succeed.
+    if (s->m_cmAvailable && ot_srgb_check(h) != OT_OK) s->m_cmAvailable = false;
+#endif
     for (int32_t i = 0; i < pi.level_count; ++i) {
         ot_level_info li{};
         li.struct_size = sizeof li;
