@@ -9,8 +9,8 @@
 # executables), and stages the archive's LICENSE, NOTICE and licenses/ in
 # <build>/libopentile-licenses, with its version in VERSION, for package.sh.
 
-set(LIBOPENTILE_VERSION "v0.64.0")
-set(LIBOPENTILE_SHA256 "d4b2027179e73aae33613cf3a52eb3d6d91188bd16ed8616277477850d47118b")
+set(LIBOPENTILE_VERSION "v0.65.0")
+set(LIBOPENTILE_SHA256 "c77cd285c90d5c6d1c93b694ca704f672408ab0c9b03cfb41d5026cd42d5a2dc")
 
 set(LIBOPENTILE_ROOT "" CACHE PATH
     "Unpacked libopentile release (bin/, lib/, include/); empty = download ${LIBOPENTILE_VERSION}")
