@@ -2,6 +2,8 @@
 
 #include <opentile.h>
 
+#include <algorithm>
+
 // Slides are read from their first pyramid (multi-pyramid formats such as
 // Leica SCN or OME-TIFF series aren't offered yet).
 static constexpr int32_t kPyramid = 0;
@@ -63,22 +65,27 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
             if (error) *error = lastOpentileError();
             return nullptr;
         }
-        if (li.overlap_mode != OT_OVERLAP_NONE) {
-            if (error) *error = QStringLiteral("level %1 has overlapping tiles (e.g. BIF or bordered DZI); not supported yet").arg(i);
-            return nullptr;
-        }
         LevelInfo l;
         l.width = li.width;
         l.height = li.height;
         l.tileW = li.tile_w;
         l.tileH = li.tile_h;
-        l.gridW = li.grid_w;
-        l.gridH = li.grid_h;
+        // Overlapping tiles (BIF, bordered DZI/SZI) aren't a clean partition of
+        // the level; the stitched grid is, with tiles of the stored tile size.
+        l.stitched = li.overlap_mode != OT_OVERLAP_NONE;
+        l.gridW = l.stitched ? li.stitched_grid_w : li.grid_w;
+        l.gridH = l.stitched ? li.stitched_grid_h : li.grid_h;
         s->m_levels.push_back(l);
     }
     const double w0 = s->m_levels[0].width;
     for (auto& l : s->m_levels) l.downsample = w0 / l.width;
     return s;
+}
+
+int Slide::overviewLevel() const {
+    for (int i = int(m_levels.size()) - 1; i > 0; --i)
+        if (std::max(m_levels[i].width, m_levels[i].height) >= 512) return i;
+    return 0;
 }
 
 Slide::~Slide() {
@@ -97,7 +104,9 @@ QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
     out.data = img.bits();
     out.capacity = size_t(img.sizeInBytes());
     out.stride = int32_t(img.bytesPerLine());
-    if (ot_tile_decoded(m_handle, kPyramid, level, x, y, &opts, &out) != OT_OK) {
+    const int st = l.stitched ? ot_tile_stitched(m_handle, kPyramid, level, x, y, &opts, &out)
+                              : ot_tile_decoded(m_handle, kPyramid, level, x, y, &opts, &out);
+    if (st != OT_OK) {
         if (error) *error = lastOpentileError();
         return {};
     }

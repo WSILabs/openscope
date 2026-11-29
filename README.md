@@ -110,6 +110,13 @@ openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
              [--bench tour|pan] [--out results.json]
 ```
 
+It opens what libopentile reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
+OME-TIFF, Ventana BIF, Leica SCN, Iris IFE, SZI, COG-WSI, generic tiled TIFF,
+DZI and DICOM WSI. A DICOM series or a DZI directory is a folder: use
+File → Open Folder… (Ctrl+Shift+O), drop the folder on the window, or pass it
+as `slide`. BIF frames and bordered DZI/SZI tiles overlap; they're read
+through `ot_tile_stitched`, which composites them into a clean grid.
+
 Drag (or middle-drag) to pan, and flick to let it coast; wheel to zoom (animated,
 about the cursor); Home to fit; `[` / `]` step through the 4/10/20/40×
 objectives (also on the toolbar); N toggles the navigator (click or drag on it

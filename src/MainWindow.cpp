@@ -108,6 +108,8 @@ MainWindow::MainWindow() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
     QAction* openAct = file->addAction(faIcon(QStringLiteral("folder-open")), tr("&Open…"), this, &MainWindow::openDialog);
     openAct->setShortcut(QKeySequence::Open);
+    QAction* openDirAct = file->addAction(tr("Open &Folder…"), this, &MainWindow::openFolderDialog);
+    openDirAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
     m_closeAct = file->addAction(tr("&Close"), this, &MainWindow::closeSlide);
     m_closeAct->setShortcut(QKeySequence::Close);
     file->addSeparator();
@@ -484,7 +486,14 @@ void MainWindow::openDialog() {
     QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
     const QString path = QFileDialog::getOpenFileName(
         this, tr("Open Slide"), dir,
-        tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.dcm *.mrxs *.vms *.vmu *.dzi *.szi *.iris);;All files (*)"));
+        tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.dcm *.dzi *.szi *.iris);;All files (*)"));
+    if (!path.isEmpty()) openSlide(path);
+}
+
+// A slide stored as a directory: a DICOM-WSI series or a DZI folder.
+void MainWindow::openFolderDialog() {
+    QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
+    const QString path = QFileDialog::getExistingDirectory(this, tr("Open Slide Folder (DICOM series or DZI)"), dir);
     if (!path.isEmpty()) openSlide(path);
 }
 
@@ -567,8 +576,8 @@ void MainWindow::startThumbnail() {
     m_thumbCancel = cancel;
     QPointer<MainWindow> self(this);
     m_thumbThread = std::thread([self, s, cancel] {
-        // Compose the coarsest level, then shrink it to ~512 px.
-        const int top = int(s->levels().size()) - 1;
+        // Compose the overview level, then shrink it to ~512 px.
+        const int top = s->overviewLevel();
         const LevelInfo& l = s->levels()[top];
         QImage img(l.width, l.height, QImage::Format_RGBA8888);
         img.fill(Qt::white);

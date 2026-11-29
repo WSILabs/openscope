@@ -66,6 +66,7 @@ private:
     void stepObjective(int dir);
 
     void openDialog();
+    void openFolderDialog();
     void closeSlide();
     void showInfo();
     void updateStatus();

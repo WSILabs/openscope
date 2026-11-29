@@ -115,7 +115,7 @@ void SlideView::setSlide(std::unique_ptr<Slide> slide) {
     m_overview.clear();
     m_tilesLoaded = 0;
     if (m_slide) {
-        const int top = int(m_slide->levels().size()) - 1;
+        const int top = m_slide->overviewLevel();
         const LevelInfo& l = m_slide->levels()[top];
         for (int y = 0; y < l.gridH; ++y)
             for (int x = 0; x < l.gridW; ++x) m_overview.push_back({top, x, y});

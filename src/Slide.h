@@ -13,8 +13,11 @@
 struct LevelInfo {
     int width = 0, height = 0;    // level size in pixels
     int tileW = 0, tileH = 0;     // tile size
-    int gridW = 0, gridH = 0;     // tiles per axis
+    int gridW = 0, gridH = 0;     // tiles per axis (the stitched grid when `stitched`)
     double downsample = 1.0;      // level-0 width / this level's width
+    // Stored tiles overlap (BIF frames, bordered DZI/SZI): read display tiles
+    // with ot_tile_stitched, which composites/crops them into a clean grid.
+    bool stitched = false;
 };
 
 class Slide {
@@ -28,6 +31,10 @@ public:
     const QString& path() const { return m_path; }
     const QVector<LevelInfo>& levels() const { return m_levels; }
     QSizeF size() const { return QSizeF(m_levels[0].width, m_levels[0].height); }
+    // The level for the always-loaded backdrop and the navigator thumbnail:
+    // the coarsest one at least 512 px on its long side (or level 0). DZI
+    // pyramids run down to 1×1, and BIF's smallest levels show frame gaps.
+    int overviewLevel() const;
     double magnification() const { return m_magnification; }
     double mppX() const { return m_mppX; }
     double mppY() const { return m_mppY; }
