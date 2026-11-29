@@ -408,6 +408,9 @@ void MainWindow::changeEvent(QEvent* e) {
 }
 
 void MainWindow::keyPressEvent(QKeyEvent* e) {
+    // An Esc the canvas didn't get (it hasn't the focus, e.g. after a
+    // toolbar click) still steps the tool back first, as on the canvas.
+    if (e->key() == Qt::Key_Escape && m_view->slide() && m_tool->keyPress(e)) return;
     if (e->key() == Qt::Key_Escape && m_screen != Screen::Normal) {
         setScreen(Screen::Normal);
         return;
@@ -927,6 +930,10 @@ void MainWindow::buildAnnotationUi() {
         updateToolOptions();
     });
     connect(m_tool, &AnnotationTool::modeChanged, this, &MainWindow::updateToolOptions);
+    // Esc in a drawing tool drops back to Select: show it on the toolbar.
+    connect(m_tool, &AnnotationTool::modeChanged, this, [this](AnnotationTool::Mode mode) {
+        if (mode == AnnotationTool::Select && m_selectAct) m_selectAct->setChecked(true);
+    });
     updateToolOptions();
     viewMenu->addAction(m_layerDock->toggleViewAction());
     viewMenu->addAction(m_classesDock->toggleViewAction());

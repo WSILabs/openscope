@@ -123,6 +123,9 @@ private slots:
     void wheelZoom();
     void zoomLimits();
     void escapeReachesWindow();
+    void hitPriority();
+    void clickSteppingDown();
+    void escapeToSelect();
     void pointAndArrowStyle();
     void toolOptionsPages();
     void toolOptionsApply();
@@ -309,7 +312,7 @@ void TestAnnotations::drawingOrderAndVisibility() {
     std::vector<FeatureId> vis = m.visibleIn(QRectF(0, 0, 50, 50));
     QCOMPARE(vis.size(), size_t(2));
     QCOMPARE(m.feature(vis[0])->layer, lb);  // bottom layer first despite being added later
-    QCOMPARE(m.hitTest({15, 15}, 1), vis[1]);
+    QCOMPARE(m.hitTest({15, 15}, 1), vis[0]);  // the smaller, though it's under
     m.setLayerVisible(lt, false);
     vis = m.visibleIn(QRectF(0, 0, 50, 50));
     QCOMPARE(vis.size(), size_t(1));
@@ -1844,6 +1847,101 @@ void TestAnnotations::escapeReachesWindow() {
     QTest::keyClick(view.get(), Qt::Key_Escape);
     QCOMPARE(m.selected(), FeatureId(0));
     QCOMPARE(esc.count(), 0);
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(esc.count(), 1);
+}
+
+// ---- picking what's under a click -----------------------------------------
+
+void TestAnnotations::hitPriority() {
+    AnnotationModel m;
+    // Added first, so under everything in the old drawing order.
+    Feature pt;
+    pt.geomType = "Point";
+    pt.parts = {{QPolygonF{QPointF(500, 500)}}};
+    const FeatureId p = m.add(pt, "pt");
+    Feature ln;
+    ln.geomType = "LineString";
+    ln.parts = {{QPolygonF{QPointF(100, 300), QPointF(900, 300)}}};
+    const FeatureId l = m.add(ln, "line");
+    const FeatureId small = m.add(makeSquare(400, 400, 200), "small");
+    const FeatureId big = m.add(makeSquare(0, 0, 1000), "big");
+    const FeatureId edge = m.add(makeSquare(-50, 700, 100), "edge");  // across big's left side
+
+    // Drawing order: areas, then lines, then points.
+    const std::vector<FeatureId> vis = m.visibleIn(QRectF(0, 0, 1000, 1000));
+    QCOMPARE(vis.size(), size_t(5));
+    QCOMPARE(vis[3], l);
+    QCOMPARE(vis[4], p);
+
+    // A point and a line beat the areas they sit on.
+    QCOMPARE(m.hitTest({500, 500}, 2, 1), p);
+    QCOMPARE(m.hitStack({500, 500}, 2, 1), (std::vector<FeatureId>{p, small, big}));
+    QCOMPARE(m.hitTest({200, 301}, 2), l);
+    // Inside two areas: the smaller first.
+    QCOMPARE(m.hitStack({450, 450}, 2), (std::vector<FeatureId>{small, big}));
+    QCOMPARE(m.hitTest({100, 100}, 2), big);
+    // On big's border, inside `edge`: the border.
+    QCOMPARE(m.hitStack({1, 750}, 2), (std::vector<FeatureId>{big, edge}));
+    QCOMPARE(m.hitTest({2000, 2000}, 2), FeatureId(0));
+}
+
+void TestAnnotations::clickSteppingDown() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    // Window (400,300)-(500,400) and (300,200)-(600,500).
+    const FeatureId small = m.add(makeSquare(10000, 10000, 200), "small");
+    const FeatureId big = m.add(makeSquare(9800, 9800, 600), "big");
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 350));
+    QCOMPARE(m.selected(), small);
+    // Again in the same spot: the next one down, then round again.
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(451, 350));
+    QCOMPARE(m.selected(), big);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 350));
+    QCOMPARE(m.selected(), small);
+    // Elsewhere on the small one: it stays (no stepping).
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(420, 320));
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(480, 380));
+    QCOMPARE(m.selected(), small);
+    // Ctrl+click doesn't step: it adds.
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(350, 250));
+    QCOMPARE(m.selection().size(), size_t(2));
+    // Box select's click steps too.
+    tool.setMode(AnnotationTool::BoxSelect);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 350));
+    QCOMPARE(m.selected(), small);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(450, 350));
+    QCOMPARE(m.selected(), big);
+}
+
+void TestAnnotations::escapeToSelect() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    QSignalSpy esc(view.get(), &SlideView::escapePressed);
+    tool.setSubtract(true);
+    tool.setMode(AnnotationTool::Rectangle);
+    // A rectangle in progress, then the selection it leaves, then the tool.
+    QTest::mousePress(view.get(), Qt::LeftButton, {}, QPoint(100, 100));
+    QTest::mouseMove(view.get(), QPoint(200, 200));
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(m.featureCount(), size_t(0));
+    QTest::mouseRelease(view.get(), Qt::LeftButton, {}, QPoint(200, 200));
+    QCOMPARE(tool.mode(), AnnotationTool::Rectangle);
+    m.setSelected(m.add(makeSquare(10000, 10000, 200), "sq"));
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(m.selected(), FeatureId(0));
+    QCOMPARE(tool.mode(), AnnotationTool::Rectangle);
+    QTest::keyClick(view.get(), Qt::Key_Escape);
+    QCOMPARE(tool.mode(), AnnotationTool::Select);
+    QVERIFY(!tool.subtract());
+    QCOMPARE(esc.count(), 0);
+    // In Select with nothing to do, Esc goes on to the window.
     QTest::keyClick(view.get(), Qt::Key_Escape);
     QCOMPARE(esc.count(), 1);
 }

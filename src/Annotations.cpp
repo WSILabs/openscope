@@ -942,14 +942,17 @@ std::vector<FeatureId> AnnotationModel::visibleIn(const QRectF& r) const {
     std::unordered_map<LayerId, int> layerRank;
     for (size_t i = 0; i < m_layers.size(); ++i)
         if (m_layers[i].visible) layerRank[m_layers[i].uid] = int(i);
+    // Areas, then lines, then points: markers and lines stay on top.
+    auto kindRank = [](const Feature& f) { return f.kind() == Feature::Kind::Area ? 0 : f.kind() == Feature::Kind::Line ? 1 : 2; };
     std::vector<std::pair<int, FeatureId>> hits;
+    const int layers = int(m_layers.size());
     for (FeatureId id : m_grid.query(r)) {
         const Feature& f = m_features.at(id);
         auto rank = layerRank.find(f.layer);
         if (rank == layerRank.end() || !shown(f)) continue;
         // Points and axis-aligned lines have zero-area bounds: compare edges.
         if (f.bounds.left() <= r.right() && f.bounds.right() >= r.left() && f.bounds.top() <= r.bottom() && f.bounds.bottom() >= r.top())
-            hits.push_back({rank->second, id});
+            hits.push_back({kindRank(f) * layers + rank->second, id});
     }
     std::sort(hits.begin(), hits.end());
     std::vector<FeatureId> out;
@@ -980,41 +983,86 @@ static double segDist2(QPointF p, QPointF a, QPointF b) {
     return q.x() * q.x() + q.y() * q.y();
 }
 
-bool hitsFeature(const Feature& f, QPointF p, double tol, double screenPx) {
+HitKind hitKind(const Feature& f, QPointF p, double tol, double screenPx) {
     const double tol2 = tol * tol;
+    bool inside = false;
     for (const auto& part : f.parts) {
         switch (f.kind()) {
         case Feature::Kind::Point: {
             const QPointF d = part[0][0] - p;
             const double r = std::max(tol, screenPx * f.markerSize() / 2);
-            if (d.x() * d.x() + d.y() * d.y() <= r * r) return true;
+            if (d.x() * d.x() + d.y() * d.y() <= r * r) return HitKind::On;
             break;
         }
         case Feature::Kind::Line:
             for (int k = 1; k < part[0].size(); ++k)
-                if (segDist2(p, part[0][k - 1], part[0][k]) <= tol2) return true;
+                if (segDist2(p, part[0][k - 1], part[0][k]) <= tol2) return HitKind::On;
             break;
         case Feature::Kind::Area: {
-            bool inside = part[0].containsPoint(p, Qt::OddEvenFill);
-            for (size_t h = 1; h < part.size() && inside; ++h)
-                if (part[h].containsPoint(p, Qt::OddEvenFill)) inside = false;
-            if (inside) return true;
             for (const QPolygonF& ring : part)
                 for (int k = 0; k < ring.size(); ++k)
-                    if (segDist2(p, ring[k], ring[(k + 1) % ring.size()]) <= tol2) return true;
+                    if (segDist2(p, ring[k], ring[(k + 1) % ring.size()]) <= tol2) return HitKind::On;
+            bool in = part[0].containsPoint(p, Qt::OddEvenFill);
+            for (size_t h = 1; h < part.size() && in; ++h)
+                if (part[h].containsPoint(p, Qt::OddEvenFill)) in = false;
+            inside = inside || in;
             break;
         }
         }
     }
-    return false;
+    return inside ? HitKind::Inside : HitKind::None;
+}
+
+bool hitsFeature(const Feature& f, QPointF p, double tol, double screenPx) { return hitKind(f, p, tol, screenPx) != HitKind::None; }
+
+namespace {
+// An area's size, for picking the smallest of those a click is inside.
+double areaOf(const Feature& f) {
+    double a = 0;
+    for (const auto& part : f.parts)
+        for (size_t r = 0; r < part.size(); ++r) {
+            const QPolygonF& ring = part[r];
+            double s = 0;
+            for (int k = 0; k < ring.size(); ++k) {
+                const QPointF& u = ring[k];
+                const QPointF& v = ring[(k + 1) % ring.size()];
+                s += u.x() * v.y() - v.x() * u.y();
+            }
+            a += (r == 0 ? 1 : -1) * std::abs(s) / 2;
+        }
+    return a;
+}
+}  // namespace
+
+std::vector<FeatureId> AnnotationModel::hitStack(QPointF p, double tol, double screenPx) const {
+    const double reach = std::max(tol, screenPx * Feature::kMaxMarkerSize / 2);
+    const std::vector<FeatureId> cand = visibleIn(QRectF(p.x() - reach, p.y() - reach, 2 * reach, 2 * reach));
+    struct Hit {
+        int group;    // points, lines, area borders, area insides
+        double size;  // insides: smallest first
+        size_t depth;  // topmost first
+        FeatureId id;
+    };
+    std::vector<Hit> hits;
+    for (size_t i = cand.size(); i-- > 0;) {
+        const Feature& f = m_features.at(cand[i]);
+        const HitKind k = hitKind(f, p, tol, screenPx);
+        if (k == HitKind::None) continue;
+        const int group = f.kind() == Feature::Kind::Point ? 0 : f.kind() == Feature::Kind::Line ? 1 : k == HitKind::On ? 2 : 3;
+        hits.push_back({group, group == 3 ? areaOf(f) : 0, cand.size() - i, cand[i]});
+    }
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+        return a.group != b.group ? a.group < b.group : a.size != b.size ? a.size < b.size : a.depth < b.depth;
+    });
+    std::vector<FeatureId> out;
+    out.reserve(hits.size());
+    for (const Hit& h : hits) out.push_back(h.id);
+    return out;
 }
 
 FeatureId AnnotationModel::hitTest(QPointF p, double tol, double screenPx) const {
-    const double reach = std::max(tol, screenPx * Feature::kMaxMarkerSize / 2);
-    const std::vector<FeatureId> cand = visibleIn(QRectF(p.x() - reach, p.y() - reach, 2 * reach, 2 * reach));
-    for (size_t i = cand.size(); i-- > 0;)  // topmost first
-        if (hitsFeature(m_features.at(cand[i]), p, tol, screenPx)) return cand[i];
-    return 0;
+    const std::vector<FeatureId> s = hitStack(p, tol, screenPx);
+    return s.empty() ? 0 : s.front();
 }
 
 

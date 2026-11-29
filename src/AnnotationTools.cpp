@@ -277,6 +277,7 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton || !m_view->slide()) return false;
     const QPointF p = m_view->toSlide(e->position());
     m_pressWin = e->position();
+    m_doubleClicked = false;
     m_edit.noteCursor(e->position());
     switch (m_mode) {
 
@@ -417,9 +418,11 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
             return true;
         }
         if (m_edit.release(e)) return true;
+        if (m_doubleClicked) return false;  // the editor's (an inserted vertex)
         if (QLineF(m_pressWin, e->position()).length() < 4 && m_view->slide()) {
-            const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale(), 1 / scale());
-            if (e->modifiers() & Qt::ControlModifier) m_model->toggleSelected(hit);  // Ctrl+click: add or remove
+            const bool ctrl = e->modifiers() & Qt::ControlModifier;
+            const FeatureId hit = clickPick(e->position(), !ctrl);
+            if (ctrl) m_model->toggleSelected(hit);  // Ctrl+click: add or remove
             else m_model->setSelected(hit);
         }
         return false;
@@ -517,7 +520,7 @@ void AnnotationTool::finishAreaSelect(QMouseEvent* e) {
 
     if (area.isEmpty()) {
         // A click: the shape under it, as in the Select tool.
-        const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale(), 1 / scale());
+        const FeatureId hit = clickPick(e->position(), how == Combine::Replace);
         if (how == Combine::Replace) {
             m_edit.clearVertexSelection();
             m_model->setSelected(hit);
@@ -561,8 +564,26 @@ void AnnotationTool::finishAreaSelect(QMouseEvent* e) {
     m_model->setSelection(std::move(sel));
 }
 
+FeatureId AnnotationTool::clickPick(QPointF win, bool cycle) {
+    const std::vector<FeatureId> stack = m_model->hitStack(m_view->toSlide(win), 6 / scale(), 1 / scale());
+    const bool again = QLineF(win, m_lastClickWin).length() < 4;
+    m_lastClickWin = win;
+    if (stack.empty()) return 0;
+    // Clicking again where the selected shape was picked: the next one down.
+    const std::vector<FeatureId>& sel = m_model->selection();
+    if (cycle && again && sel.size() == 1) {
+        const auto it = std::find(stack.begin(), stack.end(), sel[0]);
+        if (it != stack.end()) return stack[size_t(it - stack.begin() + 1) % stack.size()];
+    }
+    return stack.front();
+}
+
 bool AnnotationTool::mouseDoubleClick(QMouseEvent* e) {
-    if (m_mode == Select) return m_edit.doubleClick(e);
+    if (m_mode == Select) {
+        // Unused, it's a second click (which may step down to the next shape).
+        m_doubleClicked = m_edit.doubleClick(e);
+        return m_doubleClicked;
+    }
     if (isAreaSelect()) return true;
     if (m_mode != Polygon || !m_drawing || e->button() != Qt::LeftButton) return true;
     finishPolygon();
@@ -679,11 +700,19 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
     if ((m_mode == Select || isAreaSelect()) && m_edit.key(e)) return true;
     switch (e->key()) {
     case Qt::Key_Escape:
-        // Only consumed when there's something to cancel, so a spare Esc can
-        // leave full screen.
-        if (m_drawing || m_banding) cancel();
-        else if (m_model->selected()) m_model->setSelected(0);
-        else return false;
+        // Cancels the shape being drawn, then clears the selection, then
+        // drops back to Select / Pan. Only consumed when it does one of
+        // those, so a spare Esc can leave full screen.
+        if (m_drawing || m_banding) {
+            cancel();
+        } else if (m_model->selected()) {
+            m_model->setSelected(0);
+        } else if (m_mode != Select) {
+            m_vertexMode = m_subtract = false;
+            setMode(Select);
+        } else {
+            return false;
+        }
         return true;
     case Qt::Key_Return:
     case Qt::Key_Enter:

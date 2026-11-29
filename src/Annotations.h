@@ -192,12 +192,18 @@ public:
     void modify(FeatureId id, Feature f, const QString& text, int mergeKey = 0);
     void clear();  // everything; not undoable (clears the stack)
 
-    // Visible features whose bounds intersect r, in drawing order.
+    // Visible features whose bounds intersect r, in drawing order: areas,
+    // then lines, then points (so markers and lines stay on top), each by
+    // layer from the bottom, then by id.
     std::vector<FeatureId> visibleIn(const QRectF& r) const;
     bool anyVisibleIn(const QRectF& r) const;
-    // Topmost visible feature at p within tol (level-0 px), or 0. With
-    // `screenPx` (level-0 px per screen px), a point also counts as hit
-    // anywhere on its marker.
+    // The visible features at p within tol (level-0 px), best pick first:
+    // points, lines, areas whose border is within tol (each topmost first),
+    // then areas p is inside, smallest first, so what's on or inside
+    // something bigger can still be clicked. With `screenPx` (level-0 px per
+    // screen px), a point counts as hit anywhere on its marker.
+    std::vector<FeatureId> hitStack(QPointF p, double tol, double screenPx = 0) const;
+    // The first of hitStack, or 0.
     FeatureId hitTest(QPointF p, double tol, double screenPx = 0) const;
     // Visible features entirely inside r, in drawing order.
     std::vector<FeatureId> visibleWithin(const QRectF& r) const;
@@ -282,6 +288,10 @@ private:
 // Whether p (level-0 px) is on or inside f, within tol (or, for a point
 // and nonzero screenPx, its marker; see AnnotationModel::hitTest).
 bool hitsFeature(const Feature& f, QPointF p, double tol, double screenPx = 0);
+// How: not at all, on it (a point's marker, a line, an area's border), or
+// inside an area.
+enum class HitKind { None, On, Inside };
+HitKind hitKind(const Feature& f, QPointF p, double tol, double screenPx = 0);
 
 // GeoJSON <-> Feature.
 

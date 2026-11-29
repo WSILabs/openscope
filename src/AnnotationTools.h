@@ -101,6 +101,7 @@ public:
     void leave() override;
 
 signals:
+    // Also when Esc drops a drawing tool back to Select.
     void modeChanged(Mode m);
     // From the tool itself (Alt+wheel), not from setOptions.
     void optionsChanged();
@@ -110,6 +111,9 @@ private:
     void finishPolygon();
     bool isAreaSelect() const { return m_mode == BoxSelect || m_mode == LassoSelect; }
     void finishAreaSelect(QMouseEvent* e);
+    // What a click at `win` selects: the best hit, or, clicking again in the
+    // same spot, the next one under the selected shape (`cycle`).
+    FeatureId clickPick(QPointF win, bool cycle);
     void commit(const QString& tool, const QString& geomType, std::vector<QPolygonF> rings, const QString& name, QJsonObject extra = {});
     // A finished area shape, with the operation its modifiers ask for.
     areaedit::Op areaOp(Qt::KeyboardModifiers mods) const;
@@ -154,6 +158,8 @@ private:
     QPolygonF m_pts;       // level-0 px
     QPointF m_hover;       // level-0 px
     QPointF m_pressWin;    // window px (select: click vs drag)
+    QPointF m_lastClickWin{-100, -100};  // select: the last click, for stepping down
+    bool m_doubleClicked = false;         // select: this press was a double-click the editor used
     QRect m_lastPreview;
     SelectEditor m_edit;
 

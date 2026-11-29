@@ -130,8 +130,12 @@ direction) and sets the GPU tile cache. Annotation tools
 are on the left toolbar (V P L A G R C F as in wsi-viewer, B for the
 brushes, or 1–9; M and O for box and lasso select). A tool with a small
 corner triangle has versions: press and hold or right-click it to pick one,
-or press its key again to cycle through them. Click
-selects, Ctrl+click adds or removes, Shift+drag selects everything inside a
+or press its key again to cycle through them. Esc cancels a shape in
+progress, then clears the selection, then goes back to Select / Pan. Click
+selects: a point or line before an area, an area's border before another
+area's inside, and the smallest of the areas it's inside, so a shape under
+a bigger one can still be picked; clicking again in the same spot picks the
+next one down. Points and lines are drawn above areas. Ctrl+click adds or removes, Shift+drag selects everything inside a
 box (Ctrl+Shift+drag adds), Ctrl+A selects all, Ctrl+Shift+I inverts the selection; Delete removes the selection
 (locked annotations stay); Esc cancels.
 The Layers dock shows each layer's visibility, lock, color, shape count and
