@@ -31,6 +31,11 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
 // A point marker of `size` (diameter, logical px) centered on c, with the
 // painter's pen and brush.
 void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size);
+// A measurement's end ticks, perpendicular to its first and last segments,
+// and its label on the longest segment (when it fits), in logical px; the
+// line itself is the caller's. Everything stays within 8 px of the line,
+// inside SlideView::slideLayerMargin.
+void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label);
 
 // The tools' settings (issue #10). Screen px unless the name says µm.
 struct ToolOptions {
@@ -67,7 +72,7 @@ struct ToolOptions {
 class AnnotationTool : public QObject, public ViewTool {
     Q_OBJECT
 public:
-    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge };
+    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge };
     AnnotationTool(SlideView* view, AnnotationModel* model);
 
     Mode mode() const { return m_mode; }

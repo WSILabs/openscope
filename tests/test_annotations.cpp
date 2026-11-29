@@ -28,6 +28,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QPainter>
 #include <QSettings>
 #include <QSpinBox>
 
@@ -126,6 +127,7 @@ private slots:
     void hitPriority();
     void clickSteppingDown();
     void escapeToSelect();
+    void measurePaint();
     void pointAndArrowStyle();
     void toolOptionsPages();
     void toolOptionsApply();
@@ -1023,6 +1025,7 @@ void TestAnnotations::tools_data() {
     // Drag from window (400,300) to (500,350): level-0 (10000,10000) -> (10200,10100).
     QTest::newRow("line") << int(AnnotationTool::Line) << "LineString" << "Line" << QRectF(10000, 10000, 200, 100);
     QTest::newRow("arrow") << int(AnnotationTool::Arrow) << "LineString" << "Arrow" << QRectF(10000, 10000, 200, 100);
+    QTest::newRow("measure") << int(AnnotationTool::Measure) << "LineString" << "Measurement" << QRectF(10000, 10000, 200, 100);
     QTest::newRow("rectangle") << int(AnnotationTool::Rectangle) << "Polygon" << "Rectangle" << QRectF(10000, 10000, 200, 100);
     // The longer side, toward the cursor.
     QTest::newRow("square") << int(AnnotationTool::Square) << "Polygon" << "Square" << QRectF(10000, 10000, 200, 200);
@@ -1055,6 +1058,7 @@ void TestAnnotations::tools() {
     QVERIFY(qAbs(f->bounds.width() - bounds.width()) < 0.5 && qAbs(f->bounds.height() - bounds.height()) < 0.5);
     QVERIFY(f->id.startsWith(name.section(' ', 0, 0).toLower() + "_"));
     if (mode == AnnotationTool::Arrow) QVERIFY(f->isArrow());
+    if (mode == AnnotationTool::Measure) QVERIFY(f->isMeasure() && !f->isArrow());
     if (mode == AnnotationTool::Circle || mode == AnnotationTool::Ellipse) {
         QCOMPARE(f->parts[0][0].size(), geom::kEllipseSegments + 1);  // closed
         // Exactly the area of the true circle or ellipse.
@@ -1946,6 +1950,53 @@ void TestAnnotations::escapeToSelect() {
     QCOMPARE(esc.count(), 1);
 }
 
+void TestAnnotations::measurePaint() {
+    AnnotationModel m;
+    m.setUmPerPx(0.5);
+    auto measure = [&](double x0, double x1) {
+        Feature f;
+        f.geomType = "LineString";
+        f.parts = {{QPolygonF{QPointF(x0, 50), QPointF(x1, 50)}}};
+        f.properties["type"] = "measure";
+        return m.add(f, "measure");
+    };
+    measure(50, 350);    // 300 px: 150.0 µm, room for its label
+    measure(400, 420);   // too short for one
+    QImage img(500, 100, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    {
+        QPainter p(&img);
+        paintAnnotations(p, m, QRectF(0, 0, 500, 100), 1);
+    }
+    // The label's dark box around the middle of the long one only.
+    auto darkIn = [&](int x0, int x1) {
+        int n = 0;
+        for (int y = 40; y <= 60; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const QRgb c = img.pixel(x, y);
+                n += qAlpha(c) > 150 && qRed(c) < 60 && qGreen(c) < 60 && qBlue(c) < 60;
+            }
+        return n;
+    };
+    QVERIFY(darkIn(180, 220) > 100);
+    QCOMPARE(darkIn(400, 420), 0);
+    // End ticks, across the line, 5 px out; nothing beside them.
+    QVERIFY(qAlpha(img.pixel(50, 45)) > 100 && qAlpha(img.pixel(350, 55)) > 100);
+    QVERIFY(qAlpha(img.pixel(400, 45)) > 100);
+    QCOMPARE(qAlpha(img.pixel(70, 45)), 0);
+    // A plain line has no ticks.
+    Feature line;
+    line.geomType = "LineString";
+    line.parts = {{QPolygonF{QPointF(50, 90), QPointF(350, 90)}}};
+    m.add(line, "line");
+    img.fill(Qt::transparent);
+    {
+        QPainter p(&img);
+        paintAnnotations(p, m, QRectF(0, 0, 500, 100), 1);
+    }
+    QCOMPARE(qAlpha(img.pixel(50, 84)), 0);
+}
+
 // ---- tool options (issue #10) ----------------------------------------------
 
 void TestAnnotations::pointAndArrowStyle() {
@@ -2004,7 +2055,7 @@ void TestAnnotations::toolOptionsPages() {
     // Settings only for the tools that have them.
     for (T::Mode mode : {T::Brush, T::Eraser, T::Nudge, T::Point, T::Arrow, T::Freehand, T::Rectangle, T::Square, T::Ellipse, T::Circle})
         QVERIFY2(ToolOptionsBar::hasOptions(mode), qPrintable(QString::number(int(mode))));
-    for (T::Mode mode : {T::Select, T::BoxSelect, T::LassoSelect, T::Line, T::Polygon})
+    for (T::Mode mode : {T::Select, T::BoxSelect, T::LassoSelect, T::Line, T::Measure, T::Polygon})
         QVERIFY2(!ToolOptionsBar::hasOptions(mode), qPrintable(QString::number(int(mode))));
 
     auto view = makeView();

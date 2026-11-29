@@ -13,6 +13,8 @@
 #include <cmath>
 #include <unordered_set>
 
+#include "PropertiesPanel.h"
+
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
@@ -65,6 +67,55 @@ void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size) {
     }
 }
 
+void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label) {
+    if (line.size() < 2) return;
+    auto tick = [&p](QPointF at, QPointF dir) {
+        const double len = std::hypot(dir.x(), dir.y());
+        if (len <= 0) return;
+        const QPointF n(-dir.y() / len * 6, dir.x() / len * 6);
+        p.drawLine(at - n, at + n);
+    };
+    tick(line.first(), line[1] - line[0]);
+    tick(line.last(), line.last() - line[line.size() - 2]);
+    if (label.isEmpty()) return;
+    int best = 0;
+    double bestLen = 0;
+    for (int k = 0; k + 1 < line.size(); ++k) {
+        const double len = QLineF(line[k], line[k + 1]).length();
+        if (len > bestLen) {
+            bestLen = len;
+            best = k;
+        }
+    }
+    QFont font = p.font();
+    font.setPixelSize(11);
+    const double tw = QFontMetricsF(font).horizontalAdvance(label);
+    if (bestLen < tw + 24) return;  // no room: zoom in to read it
+    const QPointF a = line[best], b = line[best + 1];
+    double deg = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180 / kPi;
+    if (deg > 90) deg -= 180;  // never upside down
+    else if (deg < -90) deg += 180;
+    p.save();
+    p.translate((a + b) / 2);
+    p.rotate(deg);
+    p.setFont(font);
+    const QRectF box(-tw / 2 - 4, -8, tw + 8, 16);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 170));
+    p.drawRoundedRect(box, 3, 3);
+    p.setPen(Qt::white);
+    p.drawText(box, Qt::AlignCenter, label);
+    p.restore();
+}
+
+// A measurement's label: its length.
+static QString measureLabel(const Feature& f, double umPerPx) {
+    double len = 0;
+    for (const auto& part : f.parts)
+        for (int k = 1; k < part[0].size(); ++k) len += QLineF(part[0][k - 1], part[0][k]).length();
+    return PropertiesPanel::formatLength(len, umPerPx);
+}
+
 void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale) {
     // Look a little beyond the rect so strokes and markers that cross into it
     // from outside are drawn too.
@@ -114,6 +165,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
                 p.setBrush(Qt::NoBrush);
                 p.drawPolyline(line);
                 if (f.isArrow() && line.size() >= 2) arrowHead(p, line[line.size() - 2], line.last(), f.arrowSize());
+                if (f.isMeasure()) drawMeasure(p, line, measureLabel(f, m.umPerPx()));
                 break;
             }
             case Feature::Kind::Area: {
@@ -439,6 +491,11 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     const double dragPx = QLineF(toWin(a), e->position()).length();
     m_drawing = false;
     switch (m_mode) {
+    case Measure:
+        if (dragPx >= 3)
+            commit(QStringLiteral("measurement"), QStringLiteral("LineString"), {QPolygonF{a, b}}, tr("Measurement"),
+                   QJsonObject{{QStringLiteral("type"), QStringLiteral("measure")}});
+        break;
     case Line:
     case Arrow:
         if (dragPx >= 3) {
@@ -834,6 +891,10 @@ void AnnotationTool::paintPreview(QPainter& p) {
     const QPointF a = toWin(m_pts[0]), h = toWin(m_hover);
     switch (m_mode) {
     case Line: p.drawLine(a, h); break;
+    case Measure:
+        p.drawLine(a, h);
+        if (QLineF(a, h).length() > 1) drawMeasure(p, QPolygonF{a, h}, PropertiesPanel::formatLength(QLineF(m_pts[0], m_hover).length(), umPerPx()));
+        break;
     case Arrow:
         p.drawLine(a, h);
         if (QLineF(a, h).length() > 1) arrowHead(p, a, h, m_opt.arrowSize);

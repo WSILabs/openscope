@@ -47,6 +47,8 @@ struct Feature {
     enum class Kind { Point, Line, Area };
     Kind kind() const;
     bool isArrow() const;
+    // A measurement: a line drawn with end ticks and its length.
+    bool isMeasure() const;
     QString name() const;
     QString className() const;
     // The feature's own color (properties.color, as QuPath's object
@@ -118,6 +120,11 @@ public:
     // (annotation tile painters) must hold the read lock while reading;
     // the GUI thread can read without it.
     QReadWriteLock& lock() const { return m_lock; }
+
+    // The slide's µm per level-0 px (0 when unknown), for measurements'
+    // labels. Read under the lock by the tile painters.
+    void setUmPerPx(double v);
+    double umPerPx() const { return m_umPerPx; }
 
     // Layers (bottom to top).
     const std::vector<Layer>& layers() const { return m_layers; }
@@ -263,6 +270,7 @@ private:
 
     QUndoStack m_undo;
     mutable QReadWriteLock m_lock{QReadWriteLock::Recursive};
+    double m_umPerPx = 0;
     std::vector<Layer> m_layers;
     std::unordered_map<FeatureId, Feature> m_features;
     SpatialGrid m_grid;

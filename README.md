@@ -19,8 +19,8 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   (QUndoStack). Formats: QuPath GeoJSON (FeatureCollection or array;
   classification, objectType, unknown properties kept) and wsi-viewer's layer
   file, both read and written. Tools match wsi-viewer's: point, line, arrow,
-  polygon, rectangle, circle, freehand, plus select/delete; and square and
-  ellipse. Multi-select,
+  polygon, rectangle, circle, freehand, plus select/delete; and square,
+  ellipse and measure. Multi-select,
   locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
   (name, class, layer, color, lock; area, perimeter and length in µm).
   Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
@@ -128,7 +128,7 @@ remembered between runs. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
 direction) and sets the GPU tile cache. Annotation tools
 are on the left toolbar (V P L A G R C F as in wsi-viewer, B for the
-brushes, or 1–9; M and O for box and lasso select). A tool with a small
+brushes, or 1–9; M and O for box and lasso select; I to measure). A tool with a small
 corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Esc cancels a shape in
 progress, then clears the selection, then goes back to Select / Pan. Click
@@ -176,6 +176,10 @@ subtracting cuts the unlocked shapes of the current layer under it.
 Ctrl+Shift clips the new shape to the selection. The preview turns red when
 subtracting, green when adding to a shape. A freehand stroke from a selected
 shape's border back to it redraws that stretch of border.
+Measure (I) draws a line with a tick across each end and its length (µm
+or mm, px if the slide's resolution is unknown) along it; it's a line
+annotation like any other (moved, edited and saved), and the label shows
+whenever there's room for it on screen.
 Brush (B) paints into the selected shape (or starts a new one), the eraser
 cuts holes and pieces out of it (or out of whatever is under it), and Nudge
 Border pushes the selected shape's border with the circle: out when you

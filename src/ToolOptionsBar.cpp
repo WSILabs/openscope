@@ -254,6 +254,7 @@ int ToolOptionsBar::pageFor(AnnotationTool::Mode m) {
     case T::BoxSelect:
     case T::LassoSelect:
     case T::Line:
+    case T::Measure:
     case T::Polygon: break;
     }
     return -1;

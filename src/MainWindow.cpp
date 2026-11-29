@@ -322,6 +322,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     stopThumbnail();
     if (m_colorAct->isChecked()) s->setColorManagement(true);
     m_ann->clear();
+    m_ann->setUmPerPx(s->mppX() > 0 && s->mppY() > 0 ? std::sqrt(s->mppX() * s->mppY()) : 0);
     m_view->setSlide(std::move(s));
     // This slide's annotations from last time.
     m_slideKey = autosave::slideKey(path);
@@ -715,6 +716,7 @@ void MainWindow::buildAnnotationUi() {
         {Qt::Key_P, true, {{T::Point, false, QT_TR_NOOP("Point"), "location-dot"}}},
         {Qt::Key_L, true, {{T::Line, false, QT_TR_NOOP("Line"), "minus"}}},
         {Qt::Key_A, true, {{T::Arrow, false, QT_TR_NOOP("Arrow"), "arrow-right"}}},
+        {Qt::Key_I, false, {{T::Measure, false, QT_TR_NOOP("Measure"), "ruler"}}},
         {Qt::Key_G, true, {{T::Polygon, false, QT_TR_NOOP("Polygon"), "draw-polygon"},
                            {T::Polygon, true, QT_TR_NOOP("Polygon (Subtract)"), "draw-polygon"}}},
         {Qt::Key_R, true, {{T::Rectangle, false, QT_TR_NOOP("Rectangle"), "rectangle"},
@@ -784,7 +786,7 @@ void MainWindow::buildAnnotationUi() {
             m_selectAct = acts[0];
             m_selectAct->setChecked(true);
         }
-        if (slot.key == Qt::Key_O || slot.key == Qt::Key_A || slot.key == Qt::Key_F) menu->addSeparator();
+        if (slot.key == Qt::Key_O || slot.key == Qt::Key_I || slot.key == Qt::Key_F) menu->addSeparator();
     }
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);

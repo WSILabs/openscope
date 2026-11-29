@@ -22,6 +22,8 @@ Feature::Kind Feature::kind() const {
 
 bool Feature::isArrow() const { return properties.value(QLatin1String("type")).toString() == QLatin1String("arrow"); }
 
+bool Feature::isMeasure() const { return properties.value(QLatin1String("type")).toString() == QLatin1String("measure"); }
+
 QString Feature::markerName(Marker m) {
     switch (m) {
     case Marker::Square: return QStringLiteral("square");
@@ -1058,6 +1060,15 @@ std::vector<FeatureId> AnnotationModel::hitStack(QPointF p, double tol, double s
     out.reserve(hits.size());
     for (const Hit& h : hits) out.push_back(h.id);
     return out;
+}
+
+void AnnotationModel::setUmPerPx(double v) {
+    {
+        QWriteLocker l(&m_lock);
+        if (m_umPerPx == v) return;
+        m_umPerPx = v;
+    }
+    emit changed(QRectF());  // measurements' labels
 }
 
 FeatureId AnnotationModel::hitTest(QPointF p, double tol, double screenPx) const {
