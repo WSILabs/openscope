@@ -46,6 +46,7 @@
 #include "Annotations.h"
 #include "LayerClassPanels.h"
 #include "PropertiesPanel.h"
+#include "ToolOptionsBar.h"
 #include "Slide.h"
 #include "SlideView.h"
 
@@ -210,7 +211,7 @@ MainWindow::MainWindow() {
                               "Alt+click one to remove it. Ctrl+T scales and rotates. Cut, copy, paste and duplicate work as usual. "
                               "Box select (M) and lasso select (O) pick the shapes inside (Shift adds, Alt takes away); their vertex versions "
                               "pick vertices, which move, nudge and delete together. "
-                              "Polygon, rectangle, circle and freehand: Shift adds to the selected shape, Alt subtracts (or use the subtract version), "
+                              "Polygon, rectangle, square, ellipse, circle and freehand: Shift adds to the selected shape, Alt subtracts (or use the subtract version), "
                               "Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch. "
                               "Brush (B) paints into the selected shape, the eraser cuts, Nudge Border pushes the border; Alt+wheel sizes the brush. "
                               "Hold or right-click a tool for its versions; pressing its key again cycles them. "
@@ -281,7 +282,13 @@ bool MainWindow::restoreLayout() {
     QSettings st;
     const bool geometry = restoreGeometry(st.value("window/geometry").toByteArray());
     restoreState(st.value("window/state").toByteArray(), kLayoutVersion);
+    updateToolOptions();
     return geometry;
+}
+
+void MainWindow::updateToolOptions() {
+    if (!m_toolOptions) return;
+    m_toolOptions->setVisible(m_toolOptionsAct->isChecked() && m_toolOptions->hasOptions() && m_screen != Screen::ViewerOnly && !m_benchLayout);
 }
 
 void MainWindow::saveLayout() {
@@ -370,7 +377,8 @@ void MainWindow::setScreen(Screen s) {
         }
         if (s == Screen::ViewerOnly) {
             QList<QWidget*> chrome{menuBar(), statusBar()};
-            for (QToolBar* t : findChildren<QToolBar*>()) chrome << t;
+            for (QToolBar* t : findChildren<QToolBar*>())
+                if (t != m_toolOptions) chrome << t;
             for (QDockWidget* d : findChildren<QDockWidget*>()) chrome << d;
             for (QWidget* w : chrome)
                 if (w->isVisible()) {
@@ -388,6 +396,7 @@ void MainWindow::setScreen(Screen s) {
     }
     m_fullAct->setChecked(m_screen == Screen::Full);
     m_viewerOnlyAct->setChecked(m_screen == Screen::ViewerOnly);
+    updateToolOptions();
     m_canvas->setFocus();
 }
 
@@ -705,10 +714,14 @@ void MainWindow::buildAnnotationUi() {
         {Qt::Key_A, true, {{T::Arrow, false, QT_TR_NOOP("Arrow"), "arrow-right"}}},
         {Qt::Key_G, true, {{T::Polygon, false, QT_TR_NOOP("Polygon"), "draw-polygon"},
                            {T::Polygon, true, QT_TR_NOOP("Polygon (Subtract)"), "draw-polygon"}}},
-        {Qt::Key_R, true, {{T::Rectangle, false, QT_TR_NOOP("Rectangle"), "square"},
-                           {T::Rectangle, true, QT_TR_NOOP("Rectangle (Subtract)"), "square"}}},
+        {Qt::Key_R, true, {{T::Rectangle, false, QT_TR_NOOP("Rectangle"), "rectangle"},
+                           {T::Square, false, QT_TR_NOOP("Square"), "square"},
+                           {T::Rectangle, true, QT_TR_NOOP("Rectangle (Subtract)"), "rectangle"},
+                           {T::Square, true, QT_TR_NOOP("Square (Subtract)"), "square"}}},
         {Qt::Key_C, true, {{T::Circle, false, QT_TR_NOOP("Circle"), "circle"},
-                           {T::Circle, true, QT_TR_NOOP("Circle (Subtract)"), "circle"}}},
+                           {T::Ellipse, false, QT_TR_NOOP("Ellipse"), "ellipse"},
+                           {T::Circle, true, QT_TR_NOOP("Circle (Subtract)"), "circle"},
+                           {T::Ellipse, true, QT_TR_NOOP("Ellipse (Subtract)"), "ellipse"}}},
         {Qt::Key_F, true, {{T::Freehand, false, QT_TR_NOOP("Freehand"), "pen"},
                            {T::Freehand, true, QT_TR_NOOP("Freehand (Subtract)"), "pen"}}},
         {Qt::Key_B, true, {{T::Brush, false, QT_TR_NOOP("Brush"), "paintbrush"},
@@ -770,8 +783,6 @@ void MainWindow::buildAnnotationUi() {
         }
         if (slot.key == Qt::Key_O || slot.key == Qt::Key_A || slot.key == Qt::Key_F) menu->addSeparator();
     }
-    m_tool->setBrushSize(QSettings().value("annotations/brushSize", 40).toDouble());
-    connect(m_tool, &AnnotationTool::brushSizeChanged, this, [](double px) { QSettings().setValue("annotations/brushSize", px); });
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});
@@ -902,6 +913,21 @@ void MainWindow::buildAnnotationUi() {
     m_propsDock->setWidget(m_props);
     addDockWidget(Qt::RightDockWidgetArea, m_propsDock);
     QMenu* viewMenu = menuBar()->actions()[1]->menu();
+    // Tool options: beside the main toolbar, shown only for tools with
+    // settings. (In a row of its own, the canvas would jump by a toolbar's
+    // height whenever a tool with settings came or went.)
+    m_toolOptions = new ToolOptionsBar(m_tool, m_view, this);
+    m_toolOptions->setIconSize(QSize(18, 18));
+    addToolBar(Qt::TopToolBarArea, m_toolOptions);
+    m_toolOptionsAct = viewMenu->addAction(tr("&Tool Options"));
+    m_toolOptionsAct->setCheckable(true);
+    m_toolOptionsAct->setChecked(QSettings().value("view/toolOptions", true).toBool());
+    connect(m_toolOptionsAct, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("view/toolOptions", on);
+        updateToolOptions();
+    });
+    connect(m_tool, &AnnotationTool::modeChanged, this, &MainWindow::updateToolOptions);
+    updateToolOptions();
     viewMenu->addAction(m_layerDock->toggleViewAction());
     viewMenu->addAction(m_classesDock->toggleViewAction());
     viewMenu->addAction(m_propsDock->toggleViewAction());
@@ -918,7 +944,7 @@ void MainWindow::buildAnnotationUi() {
     viewMenuCtx->addMenu(operationsMenu(viewMenuCtx, tr("&Operations"), [this] { return m_ann->selection(); }));
     connect(m_view, &SlideView::contextMenuRequested, this, [this, viewMenuCtx](QPointF win, QPoint global) {
         if (!m_view->slide()) return;
-        const FeatureId hit = m_ann->hitTest(m_view->toSlide(win), 6 / m_view->viewport().scale);
+        const FeatureId hit = m_ann->hitTest(m_view->toSlide(win), 6 / m_view->viewport().scale, 1 / m_view->viewport().scale);
         if (hit && !m_ann->isSelected(hit)) m_ann->setSelected(hit);
         m_tool->editor()->noteCursor(win);  // Paste goes here
         viewMenuCtx->exec(global);

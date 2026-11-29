@@ -45,17 +45,8 @@ QPointF ringCenter(const QPolygonF& r) {
     return n ? c / n : c;
 }
 
-QPolygonF circleRing(QPointF c, double radius) {
-    // As the circle tool: 32 points from angle 0, closed.
-    QPolygonF ring;
-    for (int i = 0; i <= 32; ++i) {
-        const double t = 2 * kPi * (i % 32) / 32;
-        ring.append(c + QPointF(std::cos(t), std::sin(t)) * radius);
-    }
-    return ring;
-}
-
-QPolygonF rectRing(const QRectF& r) { return {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()}; }
+// A circle's quarter points (e s w n) are every quarter of its ring.
+int circleQuarter(const QPolygonF& ring) { return (int(ring.size()) - 1) / 4; }
 
 // Rect handle positions: 0-3 corners tl tr br bl, 4-7 edge midpoints t r b l.
 QPointF rectHandle(const QRectF& r, int i) {
@@ -162,14 +153,27 @@ SelectEditor::Shape SelectEditor::shapeOf(const Feature& f) {
     }
     if (f.parts.size() != 1 || f.parts[0].size() != 1) return Shape::Polygon;
     const QPolygonF& r = f.parts[0][0];
-    if (f.properties.contains(QLatin1String("radius")) && r.size() == 33 && geom::isClosed(r)) return Shape::Circle;
-    if (r.size() == 5 && geom::isClosed(r)) {
+    const int n = int(r.size());
+    if (!geom::isClosed(r)) return Shape::Polygon;
+    const QRectF box = r.boundingRect();
+    const double tol = 1e-6 * std::max({1.0, box.width(), box.height()});
+    const QString hint = f.properties.value(QLatin1String("shape")).toString();
+    if (hint == QLatin1String("ellipse") && n == geom::kEllipseSegments + 1) {
+        // Still axis-aligned: its east and south points where its box says.
+        const QPointF e = r[0], s = r[geom::kEllipseSegments / 4];
+        if (std::abs(e.x() - box.right()) <= tol && std::abs(e.y() - box.center().y()) <= tol && std::abs(s.y() - box.bottom()) <= tol &&
+            std::abs(s.x() - box.center().x()) <= tol)
+            return Shape::Ellipse;
+    }
+    // Circles had 32 points before they had kEllipseSegments.
+    if (f.properties.contains(QLatin1String("radius")) && (n == 33 || n == geom::kEllipseSegments + 1)) return Shape::Circle;
+    if (n == 5) {
         for (int i = 0; i < 4; ++i) {
             const QPointF a = r[i], b = r[i + 1];
             if (a == b || (a.x() != b.x() && a.y() != b.y())) return Shape::Polygon;
         }
         if (r[0].x() == r[1].x() && r[1].x() == r[2].x()) return Shape::Polygon;  // degenerate
-        return Shape::Rect;
+        return hint == QLatin1String("square") && std::abs(box.width() - box.height()) <= tol ? Shape::Square : Shape::Rect;
     }
     return Shape::Polygon;
 }
@@ -185,6 +189,8 @@ bool SelectEditor::showsHandles(const Feature& f) const {
     switch (shapeOf(f)) {
     case Shape::Point: return false;
     case Shape::Rect:
+    case Shape::Square:
+    case Shape::Ellipse:
     case Shape::Circle: return f.bounds.width() * s >= 12 && f.bounds.height() * s >= 12;
     case Shape::Line: {
         double len = 0;
@@ -255,20 +261,23 @@ SelectEditor::Pick SelectEditor::pick(QPointF win) const {
         const Feature& f = *m_model->feature(t);
         const Shape s = shapeOf(f);
         if (showsHandles(f)) {
-            if (s == Shape::Rect) {
-                for (int i = 0; i < 8; ++i)
-                    if (QLineF(toWin(rectHandle(f.bounds, i)), win).length() <= kHandleHit) {
+            if (s == Shape::Rect || s == Shape::Square || s == Shape::Ellipse) {
+                // A square resizes from its corners only.
+                const QRectF box = s == Shape::Ellipse ? geom::ellipseBox(f.parts[0][0]) : f.bounds;
+                for (int i = 0; i < (s == Shape::Square ? 4 : 8); ++i)
+                    if (QLineF(toWin(rectHandle(box, i)), win).length() <= kHandleHit) {
                         r.type = i < 4 ? Hit::RectCorner : Hit::RectEdge;
                         r.handle = i;
                         return r;
                     }
             } else if (s == Shape::Circle) {
                 const QPolygonF& ring = f.parts[0][0];
+                const int q = circleQuarter(ring);
                 for (int i = 0; i < 4; ++i)
-                    if (QLineF(toWin(ring[i * 8]), win).length() <= kHandleHit) {
+                    if (QLineF(toWin(ring[i * q]), win).length() <= kHandleHit) {
                         r.type = Hit::CircleRadius;
                         r.handle = i;
-                        r.v = {0, 0, i * 8};
+                        r.v = {0, 0, i * q};
                         return r;
                     }
             } else {
@@ -369,11 +378,21 @@ void SelectEditor::update(QPointF win, Qt::KeyboardModifiers mods) {
         break;
     }
     case Drag::Rect: {
-        const QRectF b0 = m_orig[0].second.bounds;
+        const Feature& f0 = m_orig[0].second;
+        const Shape shape = shapeOf(f0);
+        const QRectF b0 = shape == Shape::Ellipse ? geom::ellipseBox(f0.parts[0][0]) : f0.bounds;
         QRectF r = b0;
         const int h = m_pick.handle;
         if (h < 4) {
-            r = QRectF(rectHandle(b0, oppositeHandle(h)), p).normalized();
+            const QPointF a = rectHandle(b0, oppositeHandle(h));
+            QPointF q = p;
+            if (shape == Shape::Square) {
+                // The larger of the two sides, toward the cursor.
+                const QPointF d = p - a;
+                const double side = std::max(std::abs(d.x()), std::abs(d.y()));
+                q = a + QPointF(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side);
+            }
+            r = QRectF(a, q).normalized();
         } else {
             if (h == 4) r.setTop(p.y());
             else if (h == 5) r.setRight(p.x());
@@ -384,21 +403,22 @@ void SelectEditor::update(QPointF win, Qt::KeyboardModifiers mods) {
         const double minSide = 1;  // level-0 px; keeps it a rectangle
         if (r.width() < minSide) r.setWidth(minSide);
         if (r.height() < minSide) r.setHeight(minSide);
-        m_work[0].second.parts = {{rectRing(r)}};
+        if (shape == Shape::Square) r.setSize(QSizeF(std::max(r.width(), r.height()), std::max(r.width(), r.height())));
+        m_work[0].second.parts = {{shape == Shape::Ellipse ? geom::ellipseRing(r.center(), r.width() / 2, r.height() / 2) : geom::rectRing(r)}};
         break;
     }
     case Drag::Circle: {
         Feature& f = m_work[0].second;
         const QPointF c = ringCenter(f.parts[0][0]);
         const double radius = std::max(QLineF(c, p).length(), 0.5);
-        f.parts = {{circleRing(c, radius)}};
+        f.parts = {{geom::ellipseRing(c, radius, radius)}};
         f.properties[QStringLiteral("radius")] = radius;
         break;
     }
     case Drag::Transform: {
         QTransform t;
         double radiusScale = 1;
-        bool keepsCircles = true;
+        bool uniform = true, rotated = false;
         if (m_pick.type == Hit::XMove) {
             const QPointF d = p - m_startSlide;
             t = QTransform::fromTranslate(d.x(), d.y());
@@ -407,6 +427,7 @@ void SelectEditor::update(QPointF win, Qt::KeyboardModifiers mods) {
             const QPointF a = m_startSlide - c, b = p - c;
             double deg = (std::atan2(b.y(), b.x()) - std::atan2(a.y(), a.x())) * 180 / kPi;
             if (mods & Qt::ShiftModifier) deg = std::round(deg / 15) * 15;
+            rotated = std::fmod(deg, 360) != 0;
             t.translate(c.x(), c.y());
             t.rotate(deg);
             t.translate(-c.x(), -c.y());
@@ -426,16 +447,35 @@ void SelectEditor::update(QPointF win, Qt::KeyboardModifiers mods) {
             t.translate(a.x(), a.y());
             t.scale(sx, sy);
             t.translate(-a.x(), -a.y());
-            keepsCircles = std::abs(std::abs(sx) - std::abs(sy)) < 1e-9;
+            uniform = std::abs(std::abs(sx) - std::abs(sy)) < 1e-9;
             radiusScale = std::abs(sx);
         }
         m_boxT = t;
         for (auto& e : m_work) {
-            geom::transform(e.second, t);
-            QJsonObject& props = e.second.properties;
-            if (props.contains(QLatin1String("radius"))) {
-                if (keepsCircles) props[QStringLiteral("radius")] = props.value(QLatin1String("radius")).toDouble() * radiusScale;
-                else props.remove(QStringLiteral("radius"));
+            Feature& f = e.second;
+            const Shape before = shapeOf(f);
+            geom::transform(f, t);
+            QJsonObject& props = f.properties;
+            // Rebuilt from their new box, so a flip keeps their points in order.
+            auto asEllipse = [&f] {
+                const QRectF box = geom::ellipseBox(f.parts[0][0]);
+                f.parts = {{geom::ellipseRing(box.center(), box.width() / 2, box.height() / 2)}};
+            };
+            if (before == Shape::Circle) {
+                if (uniform) {
+                    props[QStringLiteral("radius")] = props.value(QLatin1String("radius")).toDouble() * radiusScale;
+                } else if (!rotated) {  // stretched: an ellipse
+                    geom::dropShapeHints(props);
+                    asEllipse();
+                    props[QStringLiteral("shape")] = QStringLiteral("ellipse");
+                }
+            } else if (before == Shape::Ellipse) {
+                if (rotated) geom::dropShapeHints(props);
+                else asEllipse();
+            } else if (before == Shape::Square && (rotated || !uniform)) {
+                geom::dropShapeHints(props);
+            } else if (before == Shape::Polygon || before == Shape::Rect) {
+                geom::dropShapeHints(props);  // stale hints
             }
         }
         break;
@@ -562,7 +602,7 @@ bool SelectEditor::press(QMouseEvent* e) {
         }
         if (mods & Qt::AltModifier) {
             Feature f = *m_model->feature(p.id);
-            f.properties.remove(QStringLiteral("radius"));
+            geom::dropShapeHints(f.properties);
             if (geom::deleteVertex(f, p.v)) m_model->modify(p.id, f, tr("Delete vertex"));
             m_hover = Pick();
             m_drag = Drag::Consumed;
@@ -586,7 +626,7 @@ bool SelectEditor::press(QMouseEvent* e) {
         begin(Drag::Vertex, {t}, win);
         return true;
     case Hit::RectCorner:
-        if (mods & Qt::ControlModifier) {
+        if ((mods & Qt::ControlModifier) && shapeOf(*m_model->feature(t)) != Shape::Ellipse) {
             // Free vertex edit: the corner's vertex; it becomes a polygon.
             const QPolygonF& ring = m_model->feature(t)->parts[0][0];
             const QPointF corner = rectHandle(m_model->feature(t)->bounds, p.handle);
@@ -596,18 +636,31 @@ bool SelectEditor::press(QMouseEvent* e) {
             m_pick.type = Hit::Vertex;
             m_pick.v = {0, 0, best};
             begin(Drag::Vertex, {t}, win);
+            geom::dropShapeHints(m_orig[0].second.properties);
+            m_work = m_orig;
             return true;
         }
         begin(Drag::Rect, {t}, win);
         return true;
     case Hit::RectEdge:
+        if ((mods & Qt::ControlModifier) && shapeOf(*m_model->feature(t)) == Shape::Ellipse) {
+            // An ellipse's edge handles are vertices (t r b l): edit freely.
+            const int q = geom::kEllipseSegments / 4;
+            const int at[] = {3 * q, 0, q, 2 * q};
+            m_pick.type = Hit::Vertex;
+            m_pick.v = {0, 0, at[p.handle - 4]};
+            begin(Drag::Vertex, {t}, win);
+            geom::dropShapeHints(m_orig[0].second.properties);
+            m_work = m_orig;
+            return true;
+        }
         begin(Drag::Rect, {t}, win);
         return true;
     case Hit::CircleRadius:
         if (mods & Qt::ControlModifier) {
             m_pick.type = Hit::Vertex;
             begin(Drag::Vertex, {t}, win);
-            m_orig[0].second.properties.remove(QStringLiteral("radius"));  // now a polygon
+            geom::dropShapeHints(m_orig[0].second.properties);  // now a polygon
             m_work = m_orig;
             return true;
         }
@@ -618,7 +671,7 @@ bool SelectEditor::press(QMouseEvent* e) {
             // Insert a vertex there and drag it.
             begin(Drag::Vertex, {t}, win);
             Feature& f = m_orig[0].second;
-            f.properties.remove(QStringLiteral("radius"));
+            geom::dropShapeHints(f.properties);
             m_pick.type = Hit::Vertex;
             m_pick.v = geom::insertVertex(f, p.v, p.at);
             m_work = m_orig;
@@ -692,7 +745,7 @@ bool SelectEditor::doubleClick(QMouseEvent* e) {
     const FeatureId t = target();
     if (p.type == Hit::Edge) {
         Feature f = *m_model->feature(t);
-        f.properties.remove(QStringLiteral("radius"));
+        geom::dropShapeHints(f.properties);
         geom::insertVertex(f, p.v, p.at);
         m_model->modify(t, f, tr("Insert vertex"));
         return true;
@@ -902,7 +955,7 @@ void SelectEditor::beginVertices(QPointF win) {
     // A circle whose vertices don't all move together isn't a circle any more.
     for (auto& o : m_orig) {
         const VertexSel* s = vselOf(o.first);
-        if (s && int(s->v.size()) < totalVertices(o.second)) o.second.properties.remove(QStringLiteral("radius"));
+        if (s && int(s->v.size()) < totalVertices(o.second)) geom::dropShapeHints(o.second.properties);
     }
     m_work = m_orig;
 }
@@ -913,7 +966,7 @@ void SelectEditor::nudgeSelectedVertices(QPointF d) {
         const Feature* f0 = m_model->feature(s.id);
         if (!f0) continue;
         Feature f = *f0;
-        if (int(s.v.size()) < totalVertices(f)) f.properties.remove(QStringLiteral("radius"));
+        if (int(s.v.size()) < totalVertices(f)) geom::dropShapeHints(f.properties);
         for (const geom::VertexRef& v : s.v)
             if (validRef(*f0, v)) geom::moveVertex(f, v, vertexAt(*f0, v) + d);
         edits.emplace_back(s.id, std::move(f));
@@ -937,7 +990,7 @@ void SelectEditor::deleteSelectedVertices() {
             continue;
         }
         Feature f = *f0;
-        f.properties.remove(QStringLiteral("radius"));
+        geom::dropShapeHints(f.properties);
         std::vector<geom::VertexRef> v = s.v;
         std::sort(v.begin(), v.end(), [](const geom::VertexRef& a, const geom::VertexRef& b) { return refLess(b, a); });
         // From the back, so the indices still to come stay put; a hole that
@@ -1173,14 +1226,15 @@ void SelectEditor::paintHandles(QPainter& p) {
         return;
     }
     const Pick& hot = editing ? m_pick : m_hover;
-    if (shape == Shape::Rect) {
-        const QRectF b = boundsOf(f);
-        for (int i = 0; i < 8; ++i)
+    if (shape == Shape::Rect || shape == Shape::Square || shape == Shape::Ellipse) {
+        const QRectF b = shape == Shape::Ellipse ? geom::ellipseBox(f.parts[0][0]) : boundsOf(f);
+        for (int i = 0; i < (shape == Shape::Square ? 4 : 8); ++i)
             drawHandle(p, toWin(rectHandle(b, i)), (hot.type == Hit::RectCorner || hot.type == Hit::RectEdge) && hot.handle == i);
         return;
     }
     if (shape == Shape::Circle) {
-        for (int i = 0; i < 4; ++i) drawHandle(p, toWin(f.parts[0][0][i * 8]), hot.type == Hit::CircleRadius && hot.handle == i, true);
+        const int q = circleQuarter(f.parts[0][0]);
+        for (int i = 0; i < 4; ++i) drawHandle(p, toWin(f.parts[0][0][i * q]), hot.type == Hit::CircleRadius && hot.handle == i, true);
         return;
     }
     for (int pi = 0; pi < int(f.parts.size()); ++pi)

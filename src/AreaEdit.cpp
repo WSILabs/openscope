@@ -85,7 +85,7 @@ bool apply(AnnotationModel& m, Op op, const geom::MultiPolygon& drawn, Feature p
         if (!t) return apply(m, Op::New, shape, std::move(proto), text);
         Feature f = *m.feature(t);
         geom::setGeometry(f, geom::unite(geom::fromFeature(f), shape));
-        f.properties.remove(QStringLiteral("radius"));
+        geom::dropShapeHints(f.properties);
         m.modify(t, std::move(f), text);
         return true;
     }
@@ -111,7 +111,7 @@ bool apply(AnnotationModel& m, Op op, const geom::MultiPolygon& drawn, Feature p
                 continue;
             }
             geom::setGeometry(f, std::move(res));
-            f.properties.remove(QStringLiteral("radius"));
+            geom::dropShapeHints(f.properties);
             edits.emplace_back(id, std::move(f));
         }
         if (edits.empty() && gone.empty()) return false;
@@ -188,7 +188,7 @@ bool redrawBorder(Feature& f, const QPolygonF& stroke, double tol) {
     Feature g = f;
     g.parts[size_t(bp)][size_t(br)] = geom::ringArea(a) >= geom::ringArea(b) ? a : b;
     if (!geom::setGeometry(g, geom::normalized(geom::fromFeature(g)))) return false;
-    g.properties.remove(QStringLiteral("radius"));
+    geom::dropShapeHints(g.properties);
     f = std::move(g);
     return true;
 }
@@ -295,7 +295,7 @@ void BrushStroke::update(double tol, bool final) {
         if (t.empty) continue;
         t.work = t.orig;
         geom::setGeometry(t.work, std::move(res));
-        t.work.properties.remove(QStringLiteral("radius"));
+        geom::dropShapeHints(t.work.properties);
     }
     if (m_hasNew) geom::setGeometry(m_new, sw);
     commit(final);

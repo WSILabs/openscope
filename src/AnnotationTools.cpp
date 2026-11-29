@@ -52,6 +52,19 @@ QPolygonF simplified(const QPolygonF& in, double tol) {
 
 }  // namespace
 
+void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size) {
+    const double r = size / 2;
+    switch (m) {
+    case Feature::Marker::Circle: p.drawEllipse(c, r, r); break;
+    case Feature::Marker::Square: p.drawRect(QRectF(c - QPointF(r, r), c + QPointF(r, r))); break;
+    case Feature::Marker::Diamond: p.drawPolygon(QPolygonF{c + QPointF(0, -r), c + QPointF(r, 0), c + QPointF(0, r), c + QPointF(-r, 0)}); break;
+    case Feature::Marker::Cross:
+        p.drawLine(c - QPointF(r, 0), c + QPointF(r, 0));
+        p.drawLine(c - QPointF(0, r), c + QPointF(0, r));
+        break;
+    }
+}
+
 void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale) {
     // Look a little beyond the rect so strokes and markers that cross into it
     // from outside are drawn too.
@@ -92,7 +105,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
             switch (f.kind()) {
             case Feature::Kind::Point:
                 p.setBrush(fill);
-                p.drawEllipse(map(part[0][0]), 5, 5);
+                drawMarker(p, map(part[0][0]), f.markerShape(), f.markerSize());
                 break;
             case Feature::Kind::Line: {
                 QPolygonF line;
@@ -100,7 +113,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
                 for (const QPointF& q : part[0]) line.append(map(q));
                 p.setBrush(Qt::NoBrush);
                 p.drawPolyline(line);
-                if (f.isArrow() && line.size() >= 2) arrowHead(p, line[line.size() - 2], line.last(), 15);
+                if (f.isArrow() && line.size() >= 2) arrowHead(p, line[line.size() - 2], line.last(), f.arrowSize());
                 break;
             }
             case Feature::Kind::Area: {
@@ -137,6 +150,100 @@ void AnnotationTool::setMode(Mode m) {
     if (!isBrush()) m_cursorWin = {-1, -1};
     m_view->invalidateOverlay();
     // The selection stays: drawing tools will add to or cut from it.
+    emit modeChanged(m);
+}
+
+void AnnotationTool::setOptions(const ToolOptions& o) {
+    m_opt = o;
+    m_opt.brushPx = std::clamp(o.brushPx, ToolOptions::kMinBrushPx, ToolOptions::kMaxBrushPx);
+    m_opt.brushUm = std::clamp(o.brushUm, ToolOptions::kMinBrushUm, ToolOptions::kMaxBrushUm);
+    m_opt.markerSize = std::clamp(o.markerSize, Feature::kMinMarkerSize, Feature::kMaxMarkerSize);
+    m_opt.arrowSize = std::clamp(o.arrowSize, Feature::kMinArrowSize, Feature::kMaxArrowSize);
+    m_opt.freehandTolerance = std::max(0.0, o.freehandTolerance);
+    m_opt.penSnap = std::max(1.0, o.penSnap);
+    for (ToolOptions::FixedSize* fs : {&m_opt.rect, &m_opt.square, &m_opt.ellipse, &m_opt.circle}) {
+        fs->w = std::max(0.01, fs->w);
+        fs->h = std::max(0.01, fs->h);
+    }
+    if (!fixedSizeMode() && !isBrush()) m_cursorWin = {-1, -1};
+    m_view->invalidateOverlay();
+}
+
+double AnnotationTool::umPerPx() const {
+    const Slide* s = m_view->slide();
+    return s && s->mppX() > 0 && s->mppY() > 0 ? std::sqrt(s->mppX() * s->mppY()) : 0;
+}
+
+double AnnotationTool::brushPx() const {
+    const double um = umPerPx();
+    if (m_opt.brushFixedUm && um > 0) return std::max(1.0, m_opt.brushUm / um * scale());
+    return m_opt.brushPx;
+}
+
+ToolOptions::FixedSize* AnnotationTool::fixedSizeOf(ToolOptions& o, Mode m) {
+    switch (m) {
+    case Rectangle: return &o.rect;
+    case Square: return &o.square;
+    case Ellipse: return &o.ellipse;
+    case Circle: return &o.circle;
+    default: return nullptr;
+    }
+}
+
+QPolygonF AnnotationTool::fixedShape(QPointF c, double* radius) const {
+    const ToolOptions::FixedSize* fs = fixedSizeOf(m_opt, m_mode);
+    if (!fs || !fs->on) return {};
+    double perUnit = 1;  // level-0 px
+    if (m_opt.shapeUnit == ToolOptions::Unit::Um) {
+        const double um = umPerPx();
+        if (um <= 0) return {};
+        perUnit = 1 / um;
+    }
+    const bool twoSides = m_mode == Rectangle || m_mode == Ellipse;
+    const double w = fs->w * perUnit, h = (twoSides ? fs->h : fs->w) * perUnit;
+    if (m_mode == Rectangle || m_mode == Square) return geom::rectRing(QRectF(c - QPointF(w / 2, h / 2), QSizeF(w, h)));
+    if (radius) *radius = w / 2;
+    return geom::ellipseRing(c, w / 2, h / 2);
+}
+
+QPolygonF AnnotationTool::dragShape(QPointF a, QPointF b) const {
+    switch (m_mode) {
+    case Rectangle: return geom::rectRing(QRectF(a, b).normalized());
+    case Square: {
+        const QPointF d = b - a;
+        const double side = std::max(std::abs(d.x()), std::abs(d.y()));
+        return geom::rectRing(QRectF(a, a + QPointF(d.x() < 0 ? -side : side, d.y() < 0 ? -side : side)).normalized());
+    }
+    case Ellipse: {
+        const QRectF r = QRectF(a, b).normalized();
+        return geom::ellipseRing(r.center(), r.width() / 2, r.height() / 2);
+    }
+    case Circle: {
+        const double radius = QLineF(a, b).length();
+        return geom::ellipseRing(a, radius, radius);
+    }
+    default: return {};
+    }
+}
+
+void AnnotationTool::finishShape(QPolygonF ring, double radius, Qt::KeyboardModifiers mods) {
+    QJsonObject extra;
+    switch (m_mode) {
+    case Rectangle: finishArea(QStringLiteral("rectangle"), std::move(ring), tr("Rectangle"), extra, mods); break;
+    case Square:
+        extra[QStringLiteral("shape")] = QStringLiteral("square");
+        finishArea(QStringLiteral("square"), std::move(ring), tr("Square"), extra, mods);
+        break;
+    case Ellipse:
+        extra[QStringLiteral("shape")] = QStringLiteral("ellipse");
+        finishArea(QStringLiteral("ellipse"), std::move(ring), tr("Ellipse"), extra, mods);
+        break;
+    case Circle:
+        extra[QStringLiteral("radius")] = radius;
+        finishArea(QStringLiteral("circle"), std::move(ring), tr("Circle"), extra, mods);
+        break;
+    default: break;
+    }
 }
 
 QPointF AnnotationTool::toWin(QPointF s) const {
@@ -209,12 +316,13 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
         proto.properties[QStringLiteral("name")] = tr("Brush");
         m_model->applyCurrentClass(proto);
         m_cursorWin = e->position();
-        if (!m_stroke.begin(k, p, m_brushPx / 2 / scale(), proto)) flash(tr("Select a shape to nudge its border"));
+        if (!m_stroke.begin(k, p, brushPx() / 2 / scale(), proto)) flash(tr("Select a shape to nudge its border"));
         m_view->invalidateOverlay();
         return true;
     }
     case Point:
-        commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"));
+        commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"),
+               QJsonObject{{QStringLiteral("markerShape"), Feature::markerName(m_opt.marker)}, {QStringLiteral("markerSize"), m_opt.markerSize}});
         return true;
     case Polygon:
         if (!m_drawing) {
@@ -229,6 +337,18 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
         m_hover = p;
         m_view->invalidateOverlay();
         return true;
+    case Rectangle:
+    case Square:
+    case Ellipse:
+    case Circle: {
+        // A fixed size: the click places it, centered.
+        double radius = 0;
+        if (QPolygonF ring = fixedShape(p, &radius); !ring.isEmpty()) {
+            finishShape(std::move(ring), radius, e->modifiers());
+            return true;
+        }
+    }
+        [[fallthrough]];
     default:  // drag tools
         m_drawing = true;
         m_startMods = e->modifiers();
@@ -257,6 +377,11 @@ bool AnnotationTool::mouseMove(QMouseEvent* e) {
         if (m_stroke.active()) m_stroke.extend(m_view->toSlide(e->position()));
         m_view->invalidateOverlay();
         return m_stroke.active();
+    }
+    if (fixedSizeMode()) {
+        m_cursorWin = e->position();
+        m_view->invalidateOverlay();
+        return false;
     }
     if (!m_drawing) return false;
     if (isAreaTool()) m_view->invalidateOverlay();  // the preview's color follows the modifiers
@@ -293,7 +418,7 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
         }
         if (m_edit.release(e)) return true;
         if (QLineF(m_pressWin, e->position()).length() < 4 && m_view->slide()) {
-            const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale());
+            const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale(), 1 / scale());
             if (e->modifiers() & Qt::ControlModifier) m_model->toggleSelected(hit);  // Ctrl+click: add or remove
             else m_model->setSelected(hit);
         }
@@ -315,32 +440,25 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     case Arrow:
         if (dragPx >= 3) {
             const bool arrow = m_mode == Arrow;
+            QJsonObject extra{{QStringLiteral("type"), arrow ? QStringLiteral("arrow") : QStringLiteral("line")}};
+            if (arrow) extra[QStringLiteral("arrowSize")] = m_opt.arrowSize;
             commit(arrow ? QStringLiteral("arrow") : QStringLiteral("line"), QStringLiteral("LineString"), {QPolygonF{a, b}},
-                   arrow ? tr("Arrow") : tr("Line"), QJsonObject{{QStringLiteral("type"), arrow ? QStringLiteral("arrow") : QStringLiteral("line")}});
+                   arrow ? tr("Arrow") : tr("Line"), extra);
         }
         break;
     case Rectangle:
-        if (dragPx >= 3) {
-            const QRectF r = QRectF(a, b).normalized();
-            finishArea(QStringLiteral("rectangle"), QPolygonF{r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()},
-                       tr("Rectangle"), {}, mods);
-        }
+    case Square:
+    case Ellipse:
+        if (dragPx >= 3) finishShape(dragShape(a, b), 0, mods);
         break;
     case Circle: {
         const double radius = QLineF(a, b).length();
-        if (radius * scale() >= 1) {
-            QPolygonF ring;
-            for (int i = 0; i <= 32; ++i) {
-                const double t = 2 * kPi * (i % 32) / 32;
-                ring.append(a + QPointF(std::cos(t), std::sin(t)) * radius);
-            }
-            finishArea(QStringLiteral("circle"), ring, tr("Circle"), QJsonObject{{QStringLiteral("radius"), radius}}, mods);
-        }
+        if (radius * scale() >= 1) finishShape(dragShape(a, b), radius, mods);
         break;
     }
     case Freehand: {
         m_pts.append(b);
-        const QPolygonF s = simplified(m_pts, 2 / scale());
+        const QPolygonF s = simplified(m_pts, m_opt.freehandTolerance / scale());
         if (areaOp(mods) != areaedit::Op::New) {
             if (s.size() >= 3) {
                 QPolygonF ring = s;
@@ -351,10 +469,10 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
         }
         // The pen: from the selected shape's border back to it redraws
         // that stretch of border.
-        if (s.size() >= 2 && m_model->selection().size() == 1) {
+        if (m_opt.penRedraw && s.size() >= 2 && m_model->selection().size() == 1) {
             if (const FeatureId t = areaedit::unionTarget(*m_model)) {
                 Feature f = *m_model->feature(t);
-                if (areaedit::redrawBorder(f, s, 10 / scale())) {
+                if (areaedit::redrawBorder(f, s, m_opt.penSnap / scale())) {
                     m_model->modify(t, std::move(f), tr("Redraw border"));
                     break;
                 }
@@ -399,7 +517,7 @@ void AnnotationTool::finishAreaSelect(QMouseEvent* e) {
 
     if (area.isEmpty()) {
         // A click: the shape under it, as in the Select tool.
-        const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale());
+        const FeatureId hit = m_model->hitTest(m_view->toSlide(e->position()), 6 / scale(), 1 / scale());
         if (how == Combine::Replace) {
             m_edit.clearVertexSelection();
             m_model->setSelected(hit);
@@ -469,6 +587,17 @@ areaedit::Op AnnotationTool::areaOp(Qt::KeyboardModifiers mods) const {
     return bool(mods & Qt::AltModifier) != m_subtract ? Op::Subtract : Op::New;
 }
 
+// Subtracting shows red, adding to a shape green, clipping cyan.
+QColor AnnotationTool::previewColor(Qt::KeyboardModifiers mods) const {
+    switch (areaOp(mods)) {
+    case areaedit::Op::Subtract: return QColor(0xFF, 0x50, 0x50);
+    case areaedit::Op::Union: return QColor(0x40, 0xE0, 0x60);
+    case areaedit::Op::Clip: return QColor(0x40, 0xD0, 0xFF);
+    case areaedit::Op::New: break;
+    }
+    return QColor(0xFF, 0xD0, 0x00);
+}
+
 void AnnotationTool::finishArea(const QString& tool, QPolygonF ring, const QString& name, QJsonObject extra, Qt::KeyboardModifiers mods) {
     using Op = areaedit::Op;
     const Op op = areaOp(mods);
@@ -479,7 +608,7 @@ void AnnotationTool::finishArea(const QString& tool, QPolygonF ring, const QStri
     Feature proto;
     proto.geomType = QStringLiteral("Polygon");
     proto.id = newFeatureId(tool);
-    extra.remove(QStringLiteral("radius"));  // the result is a polygon
+    geom::dropShapeHints(extra);  // the result is a polygon
     extra[QStringLiteral("name")] = name;
     proto.properties = extra;
     m_model->applyCurrentClass(proto);
@@ -487,14 +616,6 @@ void AnnotationTool::finishArea(const QString& tool, QPolygonF ring, const QStri
     const QString text = op == Op::Subtract ? tr("Subtract %1").arg(what) : op == Op::Union ? tr("Add %1 to annotation").arg(what) : tr("Add clipped %1").arg(what);
     if (!areaedit::apply(*m_model, op, {{std::move(ring)}}, std::move(proto), text) && op == Op::Subtract)
         flash(tr("Nothing to subtract from here"));
-}
-
-void AnnotationTool::setBrushSize(double px) {
-    px = std::clamp(px, 4.0, 800.0);
-    if (px == m_brushPx) return;
-    m_brushPx = px;
-    m_view->invalidateOverlay();
-    emit brushSizeChanged(px);
 }
 
 void AnnotationTool::flash(const QString& text) {
@@ -513,19 +634,31 @@ bool AnnotationTool::wheel(QWheelEvent* e) {
     if (!isBrush() || !(e->modifiers() & Qt::AltModifier)) return false;
     // Alt turns the wheel horizontal on some platforms.
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
-    if (d) setBrushSize(m_brushPx * std::pow(1.15, d / 120.0));
-    m_cursorWin = e->position();
-    QString size = tr("Brush %1 px").arg(int(std::lround(m_brushPx)));
-    if (const Slide* sl = m_view->slide(); sl && sl->mppX() > 0) {
-        const double um = m_brushPx / scale() * sl->mppX();
-        size += um >= 1000 ? tr(" (%1 mm)").arg(um / 1000, 0, 'f', 2) : tr(" (%1 µm)").arg(um, 0, 'f', um < 10 ? 1 : 0);
+    const double umPx = umPerPx();
+    const bool fixedUm = m_opt.brushFixedUm && umPx > 0;
+    if (d) {
+        ToolOptions o = m_opt;
+        const double f = std::pow(1.15, d / 120.0);
+        if (fixedUm) o.brushUm *= f;
+        else o.brushPx *= f;
+        setOptions(o);
+        emit optionsChanged();
     }
+    m_cursorWin = e->position();
+    auto um = [](double v) {
+        return v >= 1000 ? tr("%1 mm").arg(v / 1000, 0, 'f', 2) : tr("%1 µm").arg(v, 0, 'f', v < 10 ? 1 : 0);
+    };
+    const QString px = tr("%1 px").arg(int(std::lround(brushPx())));
+    QString size;
+    if (fixedUm) size = tr("Brush %1 (%2)").arg(um(m_opt.brushUm), px);
+    else if (umPx > 0) size = tr("Brush %1 (%2)").arg(px, um(brushPx() / scale() * umPx));
+    else size = tr("Brush %1").arg(px);
     flash(size);
     return true;
 }
 
 void AnnotationTool::leave() {
-    if (!isBrush() || m_stroke.active()) return;
+    if (!(isBrush() || fixedSizeMode()) || m_stroke.active()) return;
     m_cursorWin = {-1, -1};
     m_view->invalidateOverlay();
 }
@@ -582,10 +715,16 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
 QRect AnnotationTool::previewRect() const {
     if (isBrush()) {
         if (m_cursorWin.x() < 0) return {};
-        const double r = m_brushPx / 2 + 4;
+        const double r = brushPx() / 2 + 4;
         QRectF b(m_cursorWin - QPointF(r, r), m_cursorWin + QPointF(r, r));
         if (!m_note.isEmpty()) b = b.united(QRectF(m_cursorWin + QPointF(r - 4, r - 4), QSizeF(260, 30)));
         return b.toAlignedRect();
+    }
+    if (fixedSizeMode()) {
+        if (m_cursorWin.x() < 0) return {};
+        QPolygonF w;
+        for (const QPointF& q : fixedShape(m_view->toSlide(m_cursorWin))) w.append(toWin(q));
+        return w.boundingRect().toAlignedRect().adjusted(-4, -4, 4, 4);
     }
     const QRect edit = m_mode == Select || isAreaSelect() ? m_edit.previewRect() : QRect();
     if (m_lassoing) return edit.united(m_lasso.boundingRect().toAlignedRect().adjusted(-4, -4, 4, 4));
@@ -595,9 +734,10 @@ QRect AnnotationTool::previewRect() const {
     for (const QPointF& p : m_pts) w.append(toWin(p));
     w.append(toWin(m_hover));
     QRectF r = w.boundingRect();
-    if (m_mode == Circle) {
-        const double rad = QLineF(w.first(), w.last()).length();
-        r = QRectF(w.first() - QPointF(rad, rad), w.first() + QPointF(rad, rad));
+    if (isShapeTool()) {
+        QPolygonF s;
+        for (const QPointF& q : dragShape(m_pts[0], m_hover)) s.append(toWin(q));
+        r = s.boundingRect();
     }
     return r.toAlignedRect().adjusted(-24, -24, 24, 24);
 }
@@ -605,7 +745,7 @@ QRect AnnotationTool::previewRect() const {
 void AnnotationTool::paintPreview(QPainter& p) {
     if (isBrush()) {
         if (m_cursorWin.x() < 0) return;
-        const double r = m_brushPx / 2;
+        const double r = brushPx() / 2;
         const Qt::KeyboardModifiers mods = QGuiApplication::queryKeyboardModifiers();
         QColor c = Qt::white;
         if (m_mode == Nudge) c = QColor(0xFF, 0xD0, 0x00);
@@ -623,6 +763,18 @@ void AnnotationTool::paintPreview(QPainter& p) {
             p.setPen(Qt::white);
             p.drawText(box, Qt::AlignCenter, m_note);
         }
+        return;
+    }
+    if (fixedSizeMode()) {
+        // Where a click would place the shape, colored by what it would do.
+        if (m_cursorWin.x() < 0) return;
+        QPen pen(previewColor(QGuiApplication::queryKeyboardModifiers()), 1.5, Qt::DashLine);
+        pen.setCosmetic(true);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        QPolygonF w;
+        for (const QPointF& q : fixedShape(m_view->toSlide(m_cursorWin))) w.append(toWin(q));
+        p.drawPolygon(w);
         return;
     }
     if (m_mode == Select || isAreaSelect()) m_edit.paint(p);
@@ -645,16 +797,7 @@ void AnnotationTool::paintPreview(QPainter& p) {
     }
     if (!m_drawing) return;
 
-    // Subtracting shows red, adding to a shape green, clipping cyan.
-    QColor col(0xFF, 0xD0, 0x00);
-    if (isAreaTool()) {
-        switch (areaOp(m_startMods | QGuiApplication::queryKeyboardModifiers())) {
-        case areaedit::Op::Subtract: col = QColor(0xFF, 0x50, 0x50); break;
-        case areaedit::Op::Union: col = QColor(0x40, 0xE0, 0x60); break;
-        case areaedit::Op::Clip: col = QColor(0x40, 0xD0, 0xFF); break;
-        case areaedit::Op::New: break;
-        }
-    }
+    const QColor col = isAreaTool() ? previewColor(m_startMods | QGuiApplication::queryKeyboardModifiers()) : QColor(0xFF, 0xD0, 0x00);
     QPen pen(col, 2);
     pen.setCosmetic(true);
     p.setPen(pen);
@@ -664,12 +807,15 @@ void AnnotationTool::paintPreview(QPainter& p) {
     case Line: p.drawLine(a, h); break;
     case Arrow:
         p.drawLine(a, h);
-        if (QLineF(a, h).length() > 1) arrowHead(p, a, h, 15);
+        if (QLineF(a, h).length() > 1) arrowHead(p, a, h, m_opt.arrowSize);
         break;
-    case Rectangle: p.drawRect(QRectF(a, h).normalized()); break;
+    case Rectangle:
+    case Square:
+    case Ellipse:
     case Circle: {
-        const double r = QLineF(a, h).length();
-        p.drawEllipse(a, r, r);
+        QPolygonF w;
+        for (const QPointF& q : dragShape(m_pts[0], m_hover)) w.append(toWin(q));
+        p.drawPolygon(w);
         break;
     }
     case Polygon:

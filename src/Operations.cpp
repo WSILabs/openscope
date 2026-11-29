@@ -36,7 +36,7 @@ Operands operands(const AnnotationModel& m, const std::vector<FeatureId>& ids) {
 Feature withGeometry(const Feature& f, geom::MultiPolygon mp) {
     Feature g = f;
     geom::setGeometry(g, std::move(mp));
-    g.properties.remove(QStringLiteral("radius"));
+    geom::dropShapeHints(g.properties);
     return g;
 }
 

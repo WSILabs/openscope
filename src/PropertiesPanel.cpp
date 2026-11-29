@@ -10,8 +10,10 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSet>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -77,11 +79,32 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     m_locked = new QCheckBox(tr("Locked"));
     m_locked->setToolTip(tr("Locked annotations can be selected and measured, but not edited or deleted"));
 
+    // Style: points' markers and arrows' heads, in screen px.
+    m_marker = new QComboBox;
+    m_marker->addItem(tr("Circle"), int(Feature::Marker::Circle));
+    m_marker->addItem(tr("Square"), int(Feature::Marker::Square));
+    m_marker->addItem(tr("Diamond"), int(Feature::Marker::Diamond));
+    m_marker->addItem(tr("Cross"), int(Feature::Marker::Cross));
+    auto pxSpin = [](double lo, double hi, const QString& tip) {
+        auto* s = new QSpinBox;
+        s->setRange(int(lo), int(hi));
+        s->setSuffix(QStringLiteral(" px"));
+        s->setKeyboardTracking(false);
+        s->setToolTip(tip);
+        return s;
+    };
+    m_markerSize = pxSpin(Feature::kMinMarkerSize, Feature::kMaxMarkerSize, tr("Marker diameter on screen"));
+    m_arrowSize = pxSpin(Feature::kMinArrowSize, Feature::kMaxArrowSize, tr("Arrowhead length on screen"));
+
     auto* form = new QFormLayout;
+    m_form = form;
     form->addRow(tr("Name:"), m_name);
     form->addRow(tr("Class:"), m_class);
     form->addRow(tr("Layer:"), m_layer);
     form->addRow(tr("Color:"), colorRow);
+    form->addRow(tr("Marker:"), m_marker);
+    form->addRow(tr("Marker size:"), m_markerSize);
+    form->addRow(tr("Arrowhead:"), m_arrowSize);
     form->addRow(QString(), m_locked);
 
     m_measure = new QFormLayout;
@@ -139,6 +162,17 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     });
     connect(m_colorReset, &QPushButton::clicked, this, [this] {
         editSelected(tr("Reset color"), [](Feature& f) { f.properties.remove(QStringLiteral("color")); });
+    });
+    connect(m_marker, &QComboBox::activated, this, [this] {
+        if (m_refreshing) return;
+        const QString name = Feature::markerName(Feature::Marker(m_marker->currentData().toInt()));
+        editSelected(tr("Set marker"), [&](Feature& f) { f.properties[QStringLiteral("markerShape")] = name; });
+    });
+    connect(m_markerSize, &QSpinBox::valueChanged, this, [this](int v) {
+        if (!m_refreshing) editSelected(tr("Set marker size"), [&](Feature& f) { f.properties[QStringLiteral("markerSize")] = v; });
+    });
+    connect(m_arrowSize, &QSpinBox::valueChanged, this, [this](int v) {
+        if (!m_refreshing) editSelected(tr("Set arrowhead size"), [&](Feature& f) { f.properties[QStringLiteral("arrowSize")] = v; });
     });
     connect(m_locked, &QCheckBox::clicked, this, [this](bool on) {
         // Applies to locked features too (that's how they get unlocked).
@@ -230,6 +264,20 @@ void PropertiesPanel::refresh() {
     bool anyOwn = false;
     for (const Feature* f : items) anyOwn = anyOwn || f->properties.contains(QStringLiteral("color"));
     m_colorReset->setEnabled(anyEditable && anyOwn);
+
+    // Style rows: only when everything selected is a point, or an arrow.
+    const bool allPoints = !items.empty() && std::all_of(items.begin(), items.end(), [](const Feature* f) { return f->kind() == Feature::Kind::Point; });
+    const bool allArrows = !items.empty() && std::all_of(items.begin(), items.end(), [](const Feature* f) { return f->isArrow(); });
+    m_form->setRowVisible(m_marker, allPoints);
+    m_form->setRowVisible(m_markerSize, allPoints);
+    m_form->setRowVisible(m_arrowSize, allArrows);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_marker, m_markerSize, m_arrowSize}) w->setEnabled(anyEditable);
+    const auto marker = common<int>(items, [](const Feature& f) { return int(f.markerShape()); });
+    m_marker->setCurrentIndex(marker ? m_marker->findData(*marker) : -1);
+    const auto markerSize = common<int>(items, [](const Feature& f) { return int(std::lround(f.markerSize())); });
+    m_markerSize->setValue(markerSize.value_or(int(Feature::kDefaultMarkerSize)));
+    const auto arrowSize = common<int>(items, [](const Feature& f) { return int(std::lround(f.arrowSize())); });
+    m_arrowSize->setValue(arrowSize.value_or(int(Feature::kDefaultArrowSize)));
 
     const auto locked = common<bool>(items, [](const Feature& f) { return f.locked(); });
     m_locked->setTristate(!locked.has_value());

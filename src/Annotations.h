@@ -54,6 +54,19 @@ struct Feature {
     QColor ownColor() const;
     // QuPath's properties.isLocked.
     bool locked() const;
+
+    // Per-shape style, in screen px (other apps ignore these properties):
+    // a point's marker (properties.markerShape, markerSize = its diameter)
+    // and an arrow's head (properties.arrowSize = its length). The limits
+    // keep them within SlideView::slideLayerMargin of the shape.
+    enum class Marker { Circle, Square, Diamond, Cross };
+    static constexpr double kDefaultMarkerSize = 10, kMinMarkerSize = 4, kMaxMarkerSize = 24;
+    static constexpr double kDefaultArrowSize = 15, kMinArrowSize = 4, kMaxArrowSize = 30;
+    Marker markerShape() const;
+    double markerSize() const;
+    double arrowSize() const;
+    static QString markerName(Marker m);  // as stored: "circle", "square", ...
+    static Marker markerFromName(const QString& s);
 };
 
 // A class (QuPath's PathClass / classification): a shape's meaning, which
@@ -182,8 +195,10 @@ public:
     // Visible features whose bounds intersect r, in drawing order.
     std::vector<FeatureId> visibleIn(const QRectF& r) const;
     bool anyVisibleIn(const QRectF& r) const;
-    // Topmost visible feature at p within tol (level-0 px), or 0.
-    FeatureId hitTest(QPointF p, double tol) const;
+    // Topmost visible feature at p within tol (level-0 px), or 0. With
+    // `screenPx` (level-0 px per screen px), a point also counts as hit
+    // anywhere on its marker.
+    FeatureId hitTest(QPointF p, double tol, double screenPx = 0) const;
     // Visible features entirely inside r, in drawing order.
     std::vector<FeatureId> visibleWithin(const QRectF& r) const;
 
@@ -264,8 +279,9 @@ private:
 
 };
 
-// Whether p (level-0 px) is on or inside f, within tol.
-bool hitsFeature(const Feature& f, QPointF p, double tol);
+// Whether p (level-0 px) is on or inside f, within tol (or, for a point
+// and nonzero screenPx, its marker; see AnnotationModel::hitTest).
+bool hitsFeature(const Feature& f, QPointF p, double tol, double screenPx = 0);
 
 // GeoJSON <-> Feature.
 

@@ -19,7 +19,8 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   (QUndoStack). Formats: QuPath GeoJSON (FeatureCollection or array;
   classification, objectType, unknown properties kept) and wsi-viewer's layer
   file, both read and written. Tools match wsi-viewer's: point, line, arrow,
-  polygon, rectangle, circle, freehand, plus select/delete. Multi-select,
+  polygon, rectangle, circle, freehand, plus select/delete; and square and
+  ellipse. Multi-select,
   locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
   (name, class, layer, color, lock; area, perimeter and length in µm).
   Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
@@ -150,8 +151,8 @@ Editing, with the select tool: drag a selected shape to move it (arrow keys
 nudge it 1 px, Shift 10); drag its vertex handles (every ring, holes too;
 they show once you're zoomed in far enough), Shift+drag or double-click an
 edge to add a vertex, Alt+click a vertex (or hover it and press Delete) to
-remove it. Rectangles and circles keep their shape when resized from their
-handles; Ctrl+drag edits a vertex freely. Ctrl+T puts a scale/rotate box
+remove it. Rectangles, squares, ellipses and circles keep their shape when
+resized from their handles; Ctrl+drag edits a vertex freely. Ctrl+T puts a scale/rotate box
 round the selection (Shift: keep proportions or snap to 15°; Alt: about
 the center; Enter keeps, Esc puts it back). Cut, copy, paste (under the
 cursor) and duplicate (Ctrl+D) use GeoJSON on the clipboard.
@@ -161,7 +162,9 @@ versions pick vertices instead, across shapes: drag one to move them all,
 arrow keys nudge them, Delete removes them (a shape with every vertex
 picked goes), Esc lets go. In the select tool, Shift+click a vertex handle
 to add it.
-Polygon, rectangle, circle and freehand each have a subtract version. In
+Rectangle and square share the R button, circle and ellipse the C button.
+Polygon, rectangle, square, ellipse, circle and freehand each have a
+subtract version. In
 either, Shift adds the new shape to the selected one and Alt subtracts it
 (in the subtract version, Alt makes a new shape instead), so holes are a
 matter of picking the subtract version and drawing; with nothing selected,
@@ -175,6 +178,18 @@ Border pushes the selected shape's border with the circle: out when you
 start inside, in when you start outside. Alt+wheel sizes the circle (in
 screen pixels); Alt while painting swaps brush and eraser. Each stroke is
 one undo step; Esc cancels one in progress.
+The tool options bar (beside the main toolbar; View → Tool Options) holds
+the settings of the tools that have any, and is hidden for the rest. Brush,
+eraser and nudge: the size, shown in µm too, or fixed in µm so the brush
+keeps its physical size as you zoom. Point: marker shape and size. Arrow:
+arrowhead size. Point and arrow style is stored with each shape (the
+Properties dock edits it). Freehand: smoothing, and whether and how near the
+border the pen redraws it. Rectangle, square, ellipse and circle: a fixed
+size, in µm or in the slide's pixels, so a click places a shape of that size
+centered on it. A square can be given by its area and a circle by its
+diameter or area, e.g. a microscope's field of view. Circles and ellipses
+are 128-sided polygons with exactly the area of the true shape.
+Settings apply at once and are remembered.
 Annotations → Operations (also on the slide's right-click menu, and on a
 layer's right-click menu for all of that layer's shapes; with no shapes
 selected, it acts on the layers selected in the Layers dock): merge, subtract,

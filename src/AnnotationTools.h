@@ -1,13 +1,15 @@
 // Annotation rendering (QPainter) and the interactive tools, which follow
-// wsi-viewer's: point, line, arrow, polygon, rectangle, circle, freehand,
+// wsi-viewer's: point, line, arrow, polygon, rectangle, circle, freehand
+// (and square and ellipse),
 // plus select (click a feature, Ctrl+click to add or remove one, Shift+drag
 // for a rubber band; Delete removes the selection) and box and lasso select
 // (whole shapes, or vertices in vertex mode; Shift adds, Alt takes away).
-// The area tools (polygon, rectangle, circle, freehand) each have a
+// The area tools (polygon, rectangle, square, ellipse, circle, freehand) each have a
 // subtract version; Shift adds to the selected shape, Alt subtracts (the
 // subtract version's default and Alt swap), Ctrl+Shift clips to the
 // selection. The brush, eraser and nudge tools paint with a circle sized in
-// screen px (Alt+wheel).
+// screen px, or fixed in µm (Alt+wheel). Settings live in ToolOptions,
+// which the tool options bar edits.
 #pragma once
 
 #include <QElapsedTimer>
@@ -26,11 +28,46 @@ class QPainter;
 // painter whose logical origin is slideRect's top-left at `scale` logical px
 // per level-0 px. Stroke widths and markers are in logical px.
 void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale);
+// A point marker of `size` (diameter, logical px) centered on c, with the
+// painter's pen and brush.
+void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size);
+
+// The tools' settings (issue #10). Screen px unless the name says µm.
+struct ToolOptions {
+    // Brush, eraser and nudge: diameter in screen px, or fixed in µm so it
+    // keeps its physical size as the zoom changes.
+    double brushPx = 40;
+    bool brushFixedUm = false;
+    double brushUm = 100;
+    // New points and arrows (stored per shape; see Feature).
+    Feature::Marker marker = Feature::Marker::Circle;
+    double markerSize = Feature::kDefaultMarkerSize;
+    double arrowSize = Feature::kDefaultArrowSize;
+    // Freehand: Douglas-Peucker tolerance; the pen (a stroke from the
+    // selected shape's border back to it redraws that stretch); how close to
+    // the border the pen stroke must start and end.
+    double freehandTolerance = 2;
+    bool penRedraw = true;
+    double penSnap = 10;
+    // Rectangle, square, ellipse and circle: a click places a shape of this
+    // size, centered on the click, instead of dragging one out. Sizes are in
+    // shapeUnit: µm (needs the slide's resolution) or level-0 slide px.
+    enum class Unit { Um, Px };
+    struct FixedSize {
+        bool on = false;
+        double w = 1000, h = 1000;  // rectangle, ellipse: width x height; square: side; circle: diameter
+        bool byArea = false;        // square, circle: entered as an area
+    };
+    Unit shapeUnit = Unit::Um;
+    FixedSize rect, square, ellipse, circle;
+
+    static constexpr double kMinBrushPx = 4, kMaxBrushPx = 800, kMinBrushUm = 0.5, kMaxBrushUm = 50000;
+};
 
 class AnnotationTool : public QObject, public ViewTool {
     Q_OBJECT
 public:
-    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Polygon, Rectangle, Circle, Freehand, Brush, Eraser, Nudge };
+    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge };
     AnnotationTool(SlideView* view, AnnotationModel* model);
 
     Mode mode() const { return m_mode; }
@@ -43,9 +80,15 @@ public:
     // The area tools' subtract versions.
     bool subtract() const { return m_subtract; }
     void setSubtract(bool on) { m_subtract = on; }
-    // Brush diameter, screen px.
-    double brushSize() const { return m_brushPx; }
-    void setBrushSize(double px);
+    const ToolOptions& options() const { return m_opt; }
+    void setOptions(const ToolOptions& o);
+    // The brush diameter now, in screen px (follows the zoom when fixed in µm).
+    double brushPx() const;
+    // µm per level-0 px, or 0 when the slide doesn't say.
+    double umPerPx() const;
+    // The fixed size settings of a shape tool, or null for other tools.
+    static ToolOptions::FixedSize* fixedSizeOf(ToolOptions& o, Mode m);
+    static const ToolOptions::FixedSize* fixedSizeOf(const ToolOptions& o, Mode m) { return fixedSizeOf(const_cast<ToolOptions&>(o), m); }
 
     bool mousePress(QMouseEvent* e) override;
     bool mouseMove(QMouseEvent* e) override;
@@ -58,7 +101,9 @@ public:
     void leave() override;
 
 signals:
-    void brushSizeChanged(double px);
+    void modeChanged(Mode m);
+    // From the tool itself (Alt+wheel), not from setOptions.
+    void optionsChanged();
 
 private:
     void cancel();
@@ -68,13 +113,25 @@ private:
     void commit(const QString& tool, const QString& geomType, std::vector<QPolygonF> rings, const QString& name, QJsonObject extra = {});
     // A finished area shape, with the operation its modifiers ask for.
     areaedit::Op areaOp(Qt::KeyboardModifiers mods) const;
-    bool isAreaTool() const { return m_mode == Polygon || m_mode == Rectangle || m_mode == Circle || m_mode == Freehand; }
+    bool isShapeTool() const { return m_mode == Rectangle || m_mode == Square || m_mode == Ellipse || m_mode == Circle; }
+    bool isAreaTool() const { return m_mode == Polygon || isShapeTool() || m_mode == Freehand; }
+    // The ring a shape tool drags out from a to b (level-0 px): a square
+    // toward b with the longer side, an ellipse in the box, a circle about a.
+    QPolygonF dragShape(QPointF a, QPointF b) const;
+    // Commits a shape tool's ring with its name and hints (circle: radius).
+    void finishShape(QPolygonF ring, double radius, Qt::KeyboardModifiers mods);
     void finishArea(const QString& tool, QPolygonF ring, const QString& name, QJsonObject extra, Qt::KeyboardModifiers mods);
+    QColor previewColor(Qt::KeyboardModifiers mods) const;  // what an area shape would do
     bool isBrush() const { return m_mode == Brush || m_mode == Eraser || m_mode == Nudge; }
     bool erasing(Qt::KeyboardModifiers mods) const { return (m_mode == Eraser) != bool(mods & Qt::AltModifier); }
     void flash(const QString& text);  // a short note by the cursor
     QPointF toWin(QPointF slide) const;
     double scale() const { return m_view->viewport().scale; }
+    // A shape tool with a fixed size: the shape a click at `center`
+    // (level-0 px) places, or empty when not in that mode. `radius`: a
+    // circle's.
+    QPolygonF fixedShape(QPointF center, double* radius = nullptr) const;
+    bool fixedSizeMode() const { return !fixedShape({}).isEmpty(); }
 
     SlideView* m_view;
     AnnotationModel* m_model;
@@ -88,9 +145,9 @@ private:
     bool m_subtract = false;
     Qt::KeyboardModifiers m_startMods;  // when the shape was started
 
-    double m_brushPx = 40;
+    ToolOptions m_opt;
     BrushStroke m_stroke;
-    QPointF m_cursorWin{-1, -1};  // brush outline; outside = hidden
+    QPointF m_cursorWin{-1, -1};  // brush outline or fixed-size shape; outside = hidden
     QString m_note;
     QElapsedTimer m_noteClock;
 

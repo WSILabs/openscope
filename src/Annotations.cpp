@@ -22,6 +22,32 @@ Feature::Kind Feature::kind() const {
 
 bool Feature::isArrow() const { return properties.value(QLatin1String("type")).toString() == QLatin1String("arrow"); }
 
+QString Feature::markerName(Marker m) {
+    switch (m) {
+    case Marker::Square: return QStringLiteral("square");
+    case Marker::Diamond: return QStringLiteral("diamond");
+    case Marker::Cross: return QStringLiteral("cross");
+    case Marker::Circle: break;
+    }
+    return QStringLiteral("circle");
+}
+
+Feature::Marker Feature::markerFromName(const QString& s) {
+    for (Marker m : {Marker::Square, Marker::Diamond, Marker::Cross})
+        if (s == markerName(m)) return m;
+    return Marker::Circle;
+}
+
+Feature::Marker Feature::markerShape() const { return markerFromName(properties.value(QLatin1String("markerShape")).toString()); }
+
+double Feature::markerSize() const {
+    return std::clamp(properties.value(QLatin1String("markerSize")).toDouble(kDefaultMarkerSize), kMinMarkerSize, kMaxMarkerSize);
+}
+
+double Feature::arrowSize() const {
+    return std::clamp(properties.value(QLatin1String("arrowSize")).toDouble(kDefaultArrowSize), kMinArrowSize, kMaxArrowSize);
+}
+
 QString Feature::name() const { return properties.value(QLatin1String("name")).toString(); }
 
 QString Feature::className() const {
@@ -954,13 +980,14 @@ static double segDist2(QPointF p, QPointF a, QPointF b) {
     return q.x() * q.x() + q.y() * q.y();
 }
 
-bool hitsFeature(const Feature& f, QPointF p, double tol) {
+bool hitsFeature(const Feature& f, QPointF p, double tol, double screenPx) {
     const double tol2 = tol * tol;
     for (const auto& part : f.parts) {
         switch (f.kind()) {
         case Feature::Kind::Point: {
             const QPointF d = part[0][0] - p;
-            if (d.x() * d.x() + d.y() * d.y() <= tol2) return true;
+            const double r = std::max(tol, screenPx * f.markerSize() / 2);
+            if (d.x() * d.x() + d.y() * d.y() <= r * r) return true;
             break;
         }
         case Feature::Kind::Line:
@@ -982,10 +1009,11 @@ bool hitsFeature(const Feature& f, QPointF p, double tol) {
     return false;
 }
 
-FeatureId AnnotationModel::hitTest(QPointF p, double tol) const {
-    const std::vector<FeatureId> cand = visibleIn(QRectF(p.x() - tol, p.y() - tol, 2 * tol, 2 * tol));
+FeatureId AnnotationModel::hitTest(QPointF p, double tol, double screenPx) const {
+    const double reach = std::max(tol, screenPx * Feature::kMaxMarkerSize / 2);
+    const std::vector<FeatureId> cand = visibleIn(QRectF(p.x() - reach, p.y() - reach, 2 * reach, 2 * reach));
     for (size_t i = cand.size(); i-- > 0;)  // topmost first
-        if (hitsFeature(m_features.at(cand[i]), p, tol)) return cand[i];
+        if (hitsFeature(m_features.at(cand[i]), p, tol, screenPx)) return cand[i];
     return 0;
 }
 

@@ -22,6 +22,14 @@
 #include "Operations.h"
 #include "Slide.h"
 #include "SlideView.h"
+#include "ToolOptionsBar.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QLabel>
+#include <QSettings>
+#include <QSpinBox>
 
 namespace {
 
@@ -55,6 +63,14 @@ QJsonObject square(double x, double y, double s, const QJsonObject& props = {}, 
                   {"properties", props}};
     if (!id.isEmpty()) o["id"] = id;
     return o;
+}
+
+// A brush diameter in screen px.
+void setBrush(AnnotationTool& tool, double px) {
+    ToolOptions o = tool.options();
+    o.brushFixedUm = false;
+    o.brushPx = px;
+    tool.setOptions(o);
 }
 
 }  // namespace
@@ -95,6 +111,7 @@ private slots:
     void vertexHandles();
     void moveAndNudge();
     void resizeRectAndCircle();
+    void squareAndEllipse();
     void transformBox();
     void clipboard();
     void boxAndLassoSelect();
@@ -106,6 +123,9 @@ private slots:
     void wheelZoom();
     void zoomLimits();
     void escapeReachesWindow();
+    void pointAndArrowStyle();
+    void toolOptionsPages();
+    void toolOptionsApply();
 
 private:
     std::unique_ptr<SlideView> makeView();
@@ -1001,6 +1021,9 @@ void TestAnnotations::tools_data() {
     QTest::newRow("line") << int(AnnotationTool::Line) << "LineString" << "Line" << QRectF(10000, 10000, 200, 100);
     QTest::newRow("arrow") << int(AnnotationTool::Arrow) << "LineString" << "Arrow" << QRectF(10000, 10000, 200, 100);
     QTest::newRow("rectangle") << int(AnnotationTool::Rectangle) << "Polygon" << "Rectangle" << QRectF(10000, 10000, 200, 100);
+    // The longer side, toward the cursor.
+    QTest::newRow("square") << int(AnnotationTool::Square) << "Polygon" << "Square" << QRectF(10000, 10000, 200, 200);
+    QTest::newRow("ellipse") << int(AnnotationTool::Ellipse) << "Polygon" << "Ellipse" << QRectF(10000, 10000, 200, 100);
     const double r = std::hypot(200.0, 100.0);
     QTest::newRow("circle") << int(AnnotationTool::Circle) << "Polygon" << "Circle" << QRectF(10000 - r, 10000 - r, 2 * r, 2 * r);
     QTest::newRow("freehand") << int(AnnotationTool::Freehand) << "LineString" << "Freehand Line" << QRectF(10000, 10000, 200, 100);
@@ -1029,9 +1052,21 @@ void TestAnnotations::tools() {
     QVERIFY(qAbs(f->bounds.width() - bounds.width()) < 0.5 && qAbs(f->bounds.height() - bounds.height()) < 0.5);
     QVERIFY(f->id.startsWith(name.section(' ', 0, 0).toLower() + "_"));
     if (mode == AnnotationTool::Arrow) QVERIFY(f->isArrow());
+    if (mode == AnnotationTool::Circle || mode == AnnotationTool::Ellipse) {
+        QCOMPARE(f->parts[0][0].size(), geom::kEllipseSegments + 1);  // closed
+        // Exactly the area of the true circle or ellipse.
+        const QRectF box = geom::ellipseBox(f->parts[0][0]);
+        const double want = 3.14159265358979 * box.width() * box.height() / 4;
+        QVERIFY2(qAbs(std::abs(geom::ringArea(f->parts[0][0])) / want - 1) < 1e-9, qPrintable(QString::number(geom::ringArea(f->parts[0][0]))));
+    }
     if (mode == AnnotationTool::Circle) {
-        QCOMPARE(f->parts[0][0].size(), 33);  // 32 points, closed
-        QVERIFY(qAbs(f->properties["radius"].toDouble() - std::hypot(200.0, 100.0)) < 0.5);
+        QVERIFY(qAbs(f->properties["radius"].toDouble() - std::hypot(200.0, 100.0)) < 1e-6);
+        QVERIFY(qAbs(geom::ellipseBox(f->parts[0][0]).width() - 2 * std::hypot(200.0, 100.0)) < 1e-6);
+    }
+    if (mode == AnnotationTool::Square) QCOMPARE(f->properties["shape"].toString(), QString("square"));
+    if (mode == AnnotationTool::Ellipse) {
+        QCOMPARE(f->properties["shape"].toString(), QString("ellipse"));
+        QVERIFY(qAbs(geom::ellipseBox(f->parts[0][0]).width() - 200) < 1e-6);
     }
     if (mode == AnnotationTool::Freehand) QCOMPARE(f->parts[0][0].size(), 2);  // a straight drag simplifies to 2 points
     m.undoStack()->undo();
@@ -1407,7 +1442,7 @@ void TestAnnotations::brushAndEraser() {
     AnnotationTool tool(view.get(), &m);
     view->setTool(&tool);
     tool.setMode(AnnotationTool::Brush);
-    tool.setBrushSize(20);  // screen px: radius 20 level-0 px at this zoom
+    setBrush(tool, 20);  // screen px: radius 20 level-0 px at this zoom
 
     // A stroke with nothing selected starts a shape: one undo step.
     const int n0 = m.undoStack()->index();
@@ -1451,7 +1486,7 @@ void TestAnnotations::brushAndEraser() {
                       Qt::NoScrollPhase, false);
     QCoreApplication::sendEvent(view.get(), &wheel);
     QCOMPARE(view->viewport().scale, z);
-    QVERIFY(tool.brushSize() > 22 && tool.brushSize() < 24);
+    QVERIFY(tool.brushPx() > 22 && tool.brushPx() < 24);
 
     // Esc mid-stroke puts things back.
     const size_t count = m.featureCount();
@@ -1469,7 +1504,7 @@ void TestAnnotations::nudgeBorder() {
     AnnotationTool tool(view.get(), &m);
     view->setTool(&tool);
     tool.setMode(AnnotationTool::Nudge);
-    tool.setBrushSize(20);
+    setBrush(tool, 20);
     const FeatureId a = m.add(winSquare({400, 300}, 100), "square");
 
     // Nothing selected: nothing happens.
@@ -1540,7 +1575,7 @@ void TestAnnotations::currentClassOnNewShapes() {
     drag(view.get(), {400, 300}, {450, 350});
     QCOMPARE(m.feature(m.selected())->className(), QString("Necrosis"));
     tool.setMode(AnnotationTool::Brush);
-    tool.setBrushSize(20);
+    setBrush(tool, 20);
     m.setSelected(0);
     drag(view.get(), {600, 300}, {620, 300});
     QCOMPARE(m.feature(m.selected())->className(), QString("Necrosis"));
@@ -1616,7 +1651,56 @@ void TestAnnotations::resizeRectAndCircle() {
     QCOMPARE(ed->hitAt({450, 300}), SelectEditor::Hit::CircleRadius);  // east, 50 px out
     drag(view.get(), {450, 300}, {470, 300});
     QVERIFY(qAbs(m.feature(ci)->properties["radius"].toDouble() - 140) < 1e-6);
-    QVERIFY(qAbs(m.feature(ci)->bounds.width() - 280) < 1e-6);
+    QCOMPARE(m.feature(ci)->parts[0][0].size(), geom::kEllipseSegments + 1);
+    QVERIFY(qAbs(geom::ellipseBox(m.feature(ci)->parts[0][0]).width() - 280) < 1e-6);
+    QCOMPARE(ed->hitAt({470, 300}), SelectEditor::Hit::CircleRadius);  // its handles follow
+}
+
+void TestAnnotations::squareAndEllipse() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    SelectEditor* ed = tool.editor();
+
+    // A square resizes from its corners only, and stays square.
+    Feature sq = makeSquare(10000, 10000, 200);  // window (400,300)-(500,400)
+    sq.properties["shape"] = "square";
+    const FeatureId s = m.add(sq, "square");
+    m.setSelected(s);
+    QCOMPARE(ed->hitAt({500, 400}), SelectEditor::Hit::RectCorner);
+    QVERIFY(ed->hitAt({450, 300}) != SelectEditor::Hit::RectEdge);
+    drag(view.get(), {500, 400}, {520, 450});  // (240, 300) from the opposite corner
+    QCOMPARE(m.feature(s)->bounds, QRectF(10000, 10000, 300, 300));
+    QCOMPARE(m.feature(s)->properties["shape"].toString(), QString("square"));
+    // Without the hint it's a rectangle, with edge handles.
+    Feature plain = *m.feature(s);
+    geom::dropShapeHints(plain.properties);
+    m.modify(s, plain, "plain");
+    QCOMPARE(ed->hitAt({475, 300}), SelectEditor::Hit::RectEdge);
+
+    // An ellipse resizes by its box, and stays an ellipse with an exact area.
+    Feature el;
+    el.geomType = "Polygon";
+    el.parts = {{geom::ellipseRing({10000, 10000}, 100, 50)}};  // box window (350,275)-(450,325)
+    el.properties["shape"] = "ellipse";
+    el.properties["name"] = "Ellipse";
+    const FeatureId e = m.add(el, "ellipse");
+    m.setSelected(e);
+    QVERIFY(qAbs(geom::ellipseBox(m.feature(e)->parts[0][0]).width() - 200) < 1e-6);
+    QCOMPARE(ed->hitAt({450, 300}), SelectEditor::Hit::RectEdge);    // east
+    QCOMPARE(ed->hitAt({450, 325}), SelectEditor::Hit::RectCorner);  // its box's corner
+    drag(view.get(), {450, 300}, {470, 300});
+    const QRectF box = geom::ellipseBox(m.feature(e)->parts[0][0]);
+    QVERIFY2(qAbs(box.left() - 9900) < 1e-6 && qAbs(box.width() - 240) < 1e-6 && qAbs(box.height() - 100) < 1e-6,
+             qPrintable(QString("%1 %2 %3").arg(box.left()).arg(box.width()).arg(box.height())));
+    QCOMPARE(m.feature(e)->properties["shape"].toString(), QString("ellipse"));
+    QVERIFY(qAbs(std::abs(geom::ringArea(m.feature(e)->parts[0][0])) - 3.14159265358979 * 120 * 50) < 1e-6);
+    // Ctrl+drag its edge handle edits that vertex freely: a polygon now.
+    drag(view.get(), {470, 300}, {480, 290}, Qt::ControlModifier);
+    QVERIFY(!m.feature(e)->properties.contains("shape"));
+    QCOMPARE(m.feature(e)->parts[0][0][0], lv({480, 290}));
 }
 
 void TestAnnotations::transformBox() {
@@ -1762,6 +1846,254 @@ void TestAnnotations::escapeReachesWindow() {
     QCOMPARE(esc.count(), 0);
     QTest::keyClick(view.get(), Qt::Key_Escape);
     QCOMPARE(esc.count(), 1);
+}
+
+// ---- tool options (issue #10) ----------------------------------------------
+
+void TestAnnotations::pointAndArrowStyle() {
+    Feature pt;
+    pt.geomType = "Point";
+    pt.parts = {{QPolygonF{QPointF(100, 100)}}};
+    // Defaults: today's look (10 px circle, 15 px arrowhead).
+    QCOMPARE(pt.markerShape(), Feature::Marker::Circle);
+    QCOMPARE(pt.markerSize(), 10.0);
+    QCOMPARE(pt.arrowSize(), 15.0);
+    for (Feature::Marker mk : {Feature::Marker::Circle, Feature::Marker::Square, Feature::Marker::Diamond, Feature::Marker::Cross})
+        QCOMPARE(Feature::markerFromName(Feature::markerName(mk)), mk);
+    QCOMPARE(Feature::markerFromName("bogus"), Feature::Marker::Circle);
+    // Out-of-range sizes are clamped (they must stay inside the repaint margin).
+    pt.properties["markerSize"] = 500;
+    QCOMPARE(pt.markerSize(), Feature::kMaxMarkerSize);
+    pt.properties["markerSize"] = 20;
+    pt.properties["markerShape"] = "diamond";
+    QCOMPARE(pt.markerShape(), Feature::Marker::Diamond);
+
+    // A big marker is hit anywhere on it, given the screen px size.
+    AnnotationModel m;
+    const FeatureId id = m.add(pt, "add");
+    QCOMPARE(m.hitTest({109, 100}, 6), FeatureId(0));  // beyond the 6 px tolerance
+    QCOMPARE(m.hitTest({109, 100}, 6, 1), id);         // within its 10 px radius
+    QCOMPARE(m.hitTest({112, 100}, 6, 1), FeatureId(0));
+}
+
+namespace {
+
+// Settings under a test organization, cleared before and after.
+struct TestSettings {
+    TestSettings() {
+        QCoreApplication::setOrganizationName("WSILabsTest");
+        clear();
+    }
+    ~TestSettings() { clear(); }
+    static void clear() {
+        QSettings st;
+        st.remove("toolOptions");
+        st.remove("annotations/brushSize");
+    }
+};
+
+template <class T>
+T* child(QWidget& w, const char* name) {
+    T* c = w.findChild<T*>(QLatin1String(name));
+    if (!c) qFatal("no child %s", name);
+    return c;
+}
+
+}  // namespace
+
+void TestAnnotations::toolOptionsPages() {
+    using T = AnnotationTool;
+    // Settings only for the tools that have them.
+    for (T::Mode mode : {T::Brush, T::Eraser, T::Nudge, T::Point, T::Arrow, T::Freehand, T::Rectangle, T::Square, T::Ellipse, T::Circle})
+        QVERIFY2(ToolOptionsBar::hasOptions(mode), qPrintable(QString::number(int(mode))));
+    for (T::Mode mode : {T::Select, T::BoxSelect, T::LassoSelect, T::Line, T::Polygon})
+        QVERIFY2(!ToolOptionsBar::hasOptions(mode), qPrintable(QString::number(int(mode))));
+
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    TestSettings settings;
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    ToolOptionsBar bar(&tool, view.get());
+    bar.resize(1600, 40);  // room for every page (a narrow toolbar hides what doesn't fit)
+    bar.show();
+    // Each tool shows its own controls and no others.
+    const std::pair<T::Mode, const char*> pages[] = {{T::Brush, "brushSize"},       {T::Eraser, "brushSize"},
+                                                     {T::Nudge, "brushSize"},       {T::Point, "marker"},
+                                                     {T::Arrow, "arrowSize"},       {T::Freehand, "freehandTolerance"},
+                                                     {T::Rectangle, "rectFixed"},   {T::Square, "squareFixed"},
+                                                     {T::Ellipse, "ellipseFixed"},  {T::Circle, "circleFixed"}};
+    const char* all[] = {"brushSize", "marker", "arrowSize", "freehandTolerance", "rectFixed", "squareFixed", "ellipseFixed", "circleFixed"};
+    for (const auto& [mode, name] : pages) {
+        tool.setMode(mode);
+        QCoreApplication::processEvents();  // the toolbar lays out (and shows) widgets on its next pass
+        QVERIFY(bar.hasOptions());
+        for (const char* other : all)
+            QVERIFY2(child<QWidget>(bar, other)->isVisibleTo(&bar) == (qstrcmp(other, name) == 0), qPrintable(QStringLiteral("%1 / %2").arg(name, other)));
+    }
+    tool.setMode(T::Polygon);
+    QVERIFY(!bar.hasOptions());
+}
+
+void TestAnnotations::toolOptionsApply() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    TestSettings settings;
+    using T = AnnotationTool;
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    auto bar = std::make_unique<ToolOptionsBar>(&tool, view.get());
+    const double um = tool.umPerPx();
+    QVERIFY(um > 0);  // the test slide knows its resolution
+
+    // Brush size: the field sets it, and it's saved.
+    tool.setMode(T::Brush);
+    auto* size = child<QDoubleSpinBox>(*bar, "brushSize");
+    size->setValue(30);
+    QCOMPARE(tool.brushPx(), 30.0);
+    QCOMPARE(ToolOptionsBar::load().brushPx, 30.0);
+    // ... and Alt+wheel shows in the field.
+    QWheelEvent wheel(QPointF(400, 300), view->mapToGlobal(QPointF(400, 300)), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::AltModifier,
+                      Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(view.get(), &wheel);
+    QVERIFY(tool.brushPx() > 34 && tool.brushPx() < 35);
+    QCOMPARE(size->value(), std::round(tool.brushPx()));
+    QCOMPARE(ToolOptionsBar::load().brushPx, tool.brushPx());
+
+    // Fixed in µm: the same physical size at any zoom.
+    // (A new bar loads the saved settings into the tool.)
+    setBrush(tool, 12);
+    bar = std::make_unique<ToolOptionsBar>(&tool, view.get());
+    QCOMPARE(tool.options().brushPx, ToolOptionsBar::load().brushPx);
+    size = child<QDoubleSpinBox>(*bar, "brushSize");
+    size->setValue(30);
+    child<QCheckBox>(*bar, "brushFixed")->setChecked(true);
+    QVERIFY(tool.options().brushFixedUm);
+    QCOMPARE(tool.brushPx(), 30.0);  // unchanged at this zoom
+    const double brushUm = tool.options().brushUm;
+    QVERIFY(std::abs(brushUm - 30 / 0.5 * um) < 1e-6);  // 30 screen px at 0.5 screen px per level-0 px
+    QVERIFY(size->suffix().contains(QStringLiteral("µm")));
+    view->setViewport({10000, 10000, 1.0});  // twice the zoom
+    QVERIFY(std::abs(tool.brushPx() - 60) < 1e-6);
+    QCOMPARE(tool.options().brushUm, brushUm);
+    QVERIFY(child<QLabel>(*bar, "brushEquiv")->text().contains(QStringLiteral("60")));
+    // Its paint stroke is that size too: radius 30 screen px = 30 level-0 px at scale 1.
+    drag(view.get(), {300, 500}, {360, 500});
+    QCOMPARE(m.featureCount(), size_t(1));
+    const QRectF stroke = m.feature(m.selected())->bounds;
+    QVERIFY2(std::abs(stroke.height() - 60) < 2, qPrintable(QString::number(stroke.height())));
+    QVERIFY(ToolOptionsBar::load().brushFixedUm);
+    view->setViewport({10000, 10000, 0.5});
+
+    // Rectangle of a fixed size: a click places it, centered.
+    tool.setMode(T::Rectangle);
+    child<QCheckBox>(*bar, "rectFixed")->setChecked(true);
+    child<QDoubleSpinBox>(*bar, "rectWidth")->setValue(1000);
+    child<QDoubleSpinBox>(*bar, "rectHeight")->setValue(500);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(400, 300));  // level-0 (10000, 10000)
+    QCOMPARE(m.featureCount(), size_t(2));
+    const QRectF r = m.feature(m.selected())->bounds;
+    QVERIFY(std::abs(r.width() - 1000 / um) < 1e-6);
+    QVERIFY(std::abs(r.height() - 500 / um) < 1e-6);
+    QVERIFY(std::abs(r.center().x() - 10000) < 1e-6 && std::abs(r.center().y() - 10000) < 1e-6);
+    // Off again: dragging works as before.
+    child<QCheckBox>(*bar, "rectFixed")->setChecked(false);
+    drag(view.get(), {100, 100}, {150, 120});
+    QCOMPARE(m.feature(m.selected())->bounds.size(), QSizeF(100, 40));
+    // Circle: the diameter, centered on the click.
+    tool.setMode(T::Circle);
+    child<QCheckBox>(*bar, "circleFixed")->setChecked(true);
+    child<QDoubleSpinBox>(*bar, "circleSize")->setValue(200);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(200, 200));  // level-0 (9600, 9800)
+    {
+        const Feature& c = *m.feature(m.selected());
+        QVERIFY(std::abs(c.properties["radius"].toDouble() - 100 / um) < 1e-6);
+        const QRectF box = geom::ellipseBox(c.parts[0][0]);
+        QVERIFY(std::abs(box.width() - 200 / um) < 1e-6);
+        QVERIFY(std::abs(box.center().x() - 9600) < 1e-6 && std::abs(box.center().y() - 9800) < 1e-6);
+    }
+    // Square by area: 1 mm².
+    tool.setMode(T::Square);
+    child<QCheckBox>(*bar, "squareFixed")->setChecked(true);
+    auto* by = child<QComboBox>(*bar, "squareBy");
+    by->setCurrentIndex(1);
+    emit by->activated(1);
+    auto* squareSize = child<QDoubleSpinBox>(*bar, "squareSize");
+    QVERIFY(squareSize->suffix().contains(QStringLiteral("mm²")));
+    squareSize->setValue(1);
+    QCOMPARE(tool.options().square.w, 1000.0);  // side, µm
+    QVERIFY(child<QLabel>(*bar, "squareInfo")->text().contains(QStringLiteral("1.00 mm")));
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(600, 300));
+    {
+        const Feature& sq = *m.feature(m.selected());
+        QCOMPARE(sq.name(), QString("Square"));
+        QVERIFY(std::abs(sq.bounds.width() - 1000 / um) < 1e-6 && std::abs(sq.bounds.height() - 1000 / um) < 1e-6);
+    }
+    // Ellipse: width x height.
+    tool.setMode(T::Ellipse);
+    child<QCheckBox>(*bar, "ellipseFixed")->setChecked(true);
+    child<QDoubleSpinBox>(*bar, "ellipseWidth")->setValue(300);
+    child<QDoubleSpinBox>(*bar, "ellipseHeight")->setValue(100);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(300, 400));
+    {
+        const QRectF box = geom::ellipseBox(m.feature(m.selected())->parts[0][0]);
+        QVERIFY(std::abs(box.width() - 300 / um) < 1e-6 && std::abs(box.height() - 100 / um) < 1e-6);
+    }
+    // px: the sizes carry over in the new unit; a circle by area in px².
+    tool.setMode(T::Circle);
+    auto* unit = child<QComboBox>(*bar, "circleUnit");
+    unit->setCurrentIndex(unit->findData(int(ToolOptions::Unit::Px)));
+    emit unit->activated(unit->currentIndex());
+    QCOMPARE(tool.options().shapeUnit, ToolOptions::Unit::Px);
+    QVERIFY(std::abs(tool.options().circle.w - 200 / um) < 1e-6);
+    QVERIFY(std::abs(tool.options().square.w - 1000 / um) < 1e-6);
+    by = child<QComboBox>(*bar, "circleBy");
+    by->setCurrentIndex(1);
+    emit by->activated(1);
+    auto* circleSize = child<QDoubleSpinBox>(*bar, "circleSize");
+    QVERIFY(circleSize->suffix().contains(QStringLiteral("px²")));
+    circleSize->setValue(31416);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(250, 450));
+    {
+        const Feature& c = *m.feature(m.selected());
+        QVERIFY(std::abs(std::abs(geom::ringArea(c.parts[0][0])) - 31416) < 1e-3);
+        QVERIFY(std::abs(c.properties["radius"].toDouble() - std::sqrt(31416 / 3.14159265358979)) < 1e-6);
+    }
+
+    // Points and arrows carry the style they were drawn with.
+    tool.setMode(T::Point);
+    auto* marker = child<QComboBox>(*bar, "marker");
+    marker->setCurrentIndex(marker->findData(int(Feature::Marker::Square)));
+    emit marker->activated(marker->currentIndex());
+    child<QSpinBox>(*bar, "markerSize")->setValue(16);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(700, 500));
+    const Feature& pt = *m.feature(m.selected());
+    QCOMPARE(pt.kind(), Feature::Kind::Point);
+    QCOMPARE(pt.markerShape(), Feature::Marker::Square);
+    QCOMPARE(pt.markerSize(), 16.0);
+    tool.setMode(T::Arrow);
+    child<QSpinBox>(*bar, "arrowSize")->setValue(22);
+    drag(view.get(), {100, 500}, {200, 550});
+    QVERIFY(m.feature(m.selected())->isArrow());
+    QCOMPARE(m.feature(m.selected())->arrowSize(), 22.0);
+
+    // Freehand settings reach the tool and are saved.
+    tool.setMode(T::Freehand);
+    child<QDoubleSpinBox>(*bar, "freehandTolerance")->setValue(4);
+    child<QCheckBox>(*bar, "penRedraw")->setChecked(false);
+    QCOMPARE(tool.options().freehandTolerance, 4.0);
+    QVERIFY(!tool.options().penRedraw);
+    QVERIFY(!child<QSpinBox>(*bar, "penSnap")->isEnabled());
+    const ToolOptions saved = ToolOptionsBar::load();
+    QCOMPARE(saved.freehandTolerance, 4.0);
+    QVERIFY(!saved.penRedraw);
+    QCOMPARE(saved.marker, Feature::Marker::Square);
+    QCOMPARE(saved.arrowSize, 22.0);
+    QVERIFY(!saved.rect.on && saved.circle.on && saved.square.on && saved.ellipse.on);
+    QVERIFY(saved.square.byArea && saved.circle.byArea);
+    QCOMPARE(saved.shapeUnit, ToolOptions::Unit::Px);
+    QVERIFY(std::abs(saved.ellipse.h - 100 / um) < 1e-6);  // in px now
 }
 
 QTEST_MAIN(TestAnnotations)

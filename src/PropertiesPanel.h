@@ -1,5 +1,6 @@
 // Properties of the selected annotations (a dock): name, class, layer,
-// color and lock, which can be edited (undoably), and measurements in µm
+// color, lock, and a point's marker or an arrow's head, which can be edited
+// (undoably), and measurements in µm
 // when the slide's resolution is known. With several selected, edits apply
 // to all of them and the measurements are totals.
 #pragma once
@@ -15,6 +16,7 @@ class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QSpinBox;
 struct Feature;
 
 class PropertiesPanel : public QWidget {
@@ -44,6 +46,9 @@ private:
     QPushButton* m_color;
     QPushButton* m_colorReset;
     QCheckBox* m_locked;
+    QFormLayout* m_form;
+    QComboBox* m_marker;
+    QSpinBox *m_markerSize, *m_arrowSize;
     QFormLayout* m_measure;
     QLabel *m_area, *m_perimeter, *m_length, *m_points, *m_vertices, *m_holes, *m_parts;
     bool m_refreshing = false;

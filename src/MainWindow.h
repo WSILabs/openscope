@@ -18,6 +18,7 @@ class SlideView;
 class AnnotationModel;
 class AnnotationTool;
 class PropertiesPanel;
+class ToolOptionsBar;
 class QTimer;
 class QAction;
 class QDockWidget;
@@ -107,6 +108,10 @@ private:
 
     QAction* m_delAct = nullptr;
     QAction* m_selectAct = nullptr;  // the Select / Pan tool
+    ToolOptionsBar* m_toolOptions = nullptr;
+    QAction* m_toolOptionsAct = nullptr;  // View > Tool Options
+    // Shows the options bar when it's wanted and the active tool has settings.
+    void updateToolOptions();
 
     QList<QAction*> m_annActs;  // enabled only with a slide open
     QAction* m_fullAct;

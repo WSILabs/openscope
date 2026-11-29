@@ -285,4 +285,41 @@ void transform(Feature& f, const QTransform& t) {
 }
 
 
+// ---- shapes ----
+
+namespace {
+// Circumradius / radius of a kEllipseSegments-gon with the circle's area.
+double ellipseScale() {
+    constexpr double pi = 3.14159265358979323846;
+    const double n = kEllipseSegments;
+    return std::sqrt(2 * pi / (n * std::sin(2 * pi / n)));
+}
+}  // namespace
+
+QPolygonF ellipseRing(QPointF c, double rx, double ry) {
+    constexpr double pi = 3.14159265358979323846;
+    const double k = ellipseScale();
+    QPolygonF ring;
+    ring.reserve(kEllipseSegments + 1);
+    for (int i = 0; i <= kEllipseSegments; ++i) {
+        const double t = 2 * pi * (i % kEllipseSegments) / kEllipseSegments;
+        ring.append(c + QPointF(std::cos(t) * rx * k, std::sin(t) * ry * k));
+    }
+    return ring;
+}
+
+QRectF ellipseBox(const QPolygonF& ring) {
+    const QRectF b = ring.boundingRect();
+    const double k = ellipseScale();
+    const QSizeF sz(b.width() / k, b.height() / k);
+    return QRectF(b.center() - QPointF(sz.width() / 2, sz.height() / 2), sz);
+}
+
+QPolygonF rectRing(const QRectF& r) { return {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()}; }
+
+void dropShapeHints(QJsonObject& props) {
+    props.remove(QStringLiteral("radius"));
+    props.remove(QStringLiteral("shape"));
+}
+
 }  // namespace geom

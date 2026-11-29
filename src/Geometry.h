@@ -12,6 +12,7 @@
 // zoom we allow (kMaxScale 2).
 #pragma once
 
+#include <QJsonObject>
 #include <QPolygonF>
 #include <QRectF>
 #include <QTransform>
@@ -85,6 +86,21 @@ VertexRef insertVertex(Feature& f, VertexRef v, QPointF p);
 // ring keeps at least 3, a line at least 2. Returns false if nothing changed.
 bool deleteVertex(Feature& f, VertexRef v);
 void transform(Feature& f, const QTransform& t);
+
+// ---- shapes ----
+// Circles and ellipses are axis-aligned rings of kEllipseSegments points,
+// from angle 0 (east, then south), closed. They're scaled out a little so
+// the polygon's area is exactly pi * rx * ry: an inscribed polygon falls
+// short (0.6% for the 32 points circles used to have).
+constexpr int kEllipseSegments = 128;
+QPolygonF ellipseRing(QPointF c, double rx, double ry);
+// The box of the ellipse an ellipseRing stands for (center +- rx, ry).
+QRectF ellipseBox(const QPolygonF& ring);
+QPolygonF rectRing(const QRectF& r);
+// Shape hints: "radius" marks a circle; "shape" is "square" or "ellipse".
+// They're checked against the geometry when read, and dropped when an edit
+// makes the shape a plain polygon.
+void dropShapeHints(QJsonObject& props);
 
 
 }  // namespace geom

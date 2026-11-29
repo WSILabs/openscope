@@ -2,9 +2,9 @@
 //  - vertex handles on a single selected shape (every ring, holes too),
 //    shown once the zoom puts them far enough apart: drag a handle to move
 //    the vertex, Alt+click (or hover + Delete) to remove it, double-click an
-//    edge or Shift+drag from it to insert one. Rectangles and circles keep
-//    their kind: their handles resize them, Ctrl+drag edits a vertex freely
-//    (turning them into polygons).
+//    edge or Shift+drag from it to insert one. Rectangles, squares,
+//    ellipses and circles keep their kind: their handles resize them,
+//    Ctrl+drag edits a vertex freely (turning them into polygons).
 //  - drag inside the selection to move it; arrow keys nudge it 1 screen px
 //    (Shift: 10).
 //  - Transform (Ctrl+T): a box with scale handles (Shift keeps proportions,
@@ -84,12 +84,12 @@ public:
     bool handlesShown() const;
 
 private:
-    enum class Shape { Polygon, Rect, Circle, Line, Point };
+    enum class Shape { Polygon, Rect, Square, Ellipse, Circle, Line, Point };
     static Shape shapeOf(const Feature& f);
     struct Pick {
         Hit type = Hit::None;
         geom::VertexRef v;   // Vertex / Edge (segment start) / Ctrl-drag target
-        int handle = -1;     // rect 0-3 corners (tl tr br bl), 4-7 edges (t r b l); circle 0-3 (e s w n); transform 0-7 as rect
+        int handle = -1;     // rect, square, ellipse box: 0-3 corners (tl tr br bl), 4-7 edges (t r b l); circle 0-3 (e s w n); transform 0-7 as rect
         QPointF at;          // Edge: nearest point, level-0 px
         FeatureId id = 0;    // SelectedVertex: whose
     };
