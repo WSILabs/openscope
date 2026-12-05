@@ -69,11 +69,7 @@ static QColor colorFromJson(const QJsonValue& v) {
     return {};
 }
 
-QColor Feature::ownColor() const {
-    QColor c = colorFromJson(properties.value(QLatin1String("color")));
-    if (!c.isValid()) c = colorFromJson(properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
-    return c;
-}
+QColor Feature::ownColor() const { return colorFromJson(properties.value(QLatin1String("color"))); }
 
 bool Feature::locked() const { return properties.value(QLatin1String("isLocked")).toBool(); }
 
@@ -530,7 +526,9 @@ void AnnotationModel::moveToLayer(const std::vector<FeatureId>& ids, LayerId uid
 
 // ---- classes --------------------------------------------------------------
 
-static QJsonArray rgbJson(const QColor& c) { return QJsonArray{c.red(), c.green(), c.blue()}; }
+// A shape's classification: just the class's name. Its color is the class
+// list's (spec 1.0); the QuPath export adds it back.
+static QJsonObject classificationOf(const QString& name) { return QJsonObject{{QStringLiteral("name"), name}}; }
 
 void AnnotationModel::reindexClasses() {
     m_classIndex.clear();
@@ -570,10 +568,17 @@ void AnnotationModel::setClasses(std::vector<PathClass> list) {
     emit classesChanged();
 }
 
-void AnnotationModel::noteClass(const Feature& f) {
-    const QString name = f.className();
+void AnnotationModel::noteClass(Feature& f) {
+    QJsonObject cls = f.properties.value(QLatin1String("classification")).toObject();
+    const QJsonValue color = cls.take(QLatin1String("color"));
+    noteClass(cls.value(QLatin1String("name")).toString(), colorFromJson(color));
+    // A class's color is the class list's: one on a shape (pasted from QuPath,
+    // say) only names the color of a class that's new here.
+    if (!color.isUndefined()) f.properties[QStringLiteral("classification")] = cls;
+}
+
+void AnnotationModel::noteClass(const QString& name, QColor c) {
     if (name.isEmpty() || m_classIndex.contains(name)) return;
-    QColor c = colorFromJson(f.properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
     if (!c.isValid()) c = m_remembered.value(name);
     if (!c.isValid()) {
         static const QColor palette[] = {QColor(200, 0, 0), QColor(150, 200, 150), QColor(160, 90, 160), QColor(0, 0, 180),
@@ -587,35 +592,20 @@ void AnnotationModel::noteClass(const Feature& f) {
 
 void AnnotationModel::ensureClass(const QString& name, QColor color) {
     if (name.isEmpty() || pathClass(name)) return;
-    Feature probe;
-    if (color.isValid())
-        probe.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("color"), rgbJson(color)}};
-    else probe.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), name}};
     {
         QWriteLocker lock(&m_lock);
-        noteClass(probe);
+        noteClass(name, color);
     }
     m_classesGrew = false;
     emit classesChanged();
-}
-
-// Rewrites the stored classification of the shapes with class `name`
-// (not undoable: it goes with an edit to the class list).
-static void rewriteClass(std::unordered_map<FeatureId, Feature>& features, const QString& name, const QJsonValue& to) {
-    for (auto& [id, f] : features)
-        if (f.className() == name) {
-            if (to.isNull()) f.properties.remove(QStringLiteral("classification"));
-            else f.properties[QStringLiteral("classification")] = to;
-        }
 }
 
 void AnnotationModel::setClassColor(const QString& name, const QColor& c) {
     {
         QWriteLocker lock(&m_lock);
         auto it = m_classIndex.constFind(name);
-        if (it == m_classIndex.cend() || !c.isValid()) return;
+        if (it == m_classIndex.cend() || m_classes[size_t(*it)].color == c) return;
         m_classes[size_t(*it)].color = c;
-        rewriteClass(m_features, name, QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("color"), rgbJson(c)}});
     }
     emit changed({});
     emit classesChanged();
@@ -693,7 +683,7 @@ void AnnotationModel::setCurrentClass(const QString& name) {
 void AnnotationModel::applyCurrentClass(Feature& f) const {
     const PathClass* pc = pathClass(m_currentClass);
     if (!pc) return;
-    f.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), pc->name}, {QStringLiteral("color"), rgbJson(pc->color)}};
+    f.properties[QStringLiteral("classification")] = classificationOf(pc->name);
 }
 
 void AnnotationModel::setClassOf(const std::vector<FeatureId>& ids, const QString& name, const QString& text) {
@@ -704,7 +694,7 @@ void AnnotationModel::setClassOf(const std::vector<FeatureId>& ids, const QStrin
         const Feature* f = feature(id);
         if (!f) continue;
         Feature g = *f;
-        if (pc) g.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), pc->name}, {QStringLiteral("color"), rgbJson(pc->color)}};
+        if (pc) g.properties[QStringLiteral("classification")] = classificationOf(pc->name);
         else g.properties.remove(QStringLiteral("classification"));
         if (g.properties != f->properties) edits.emplace_back(id, std::move(g));
     }
@@ -712,14 +702,11 @@ void AnnotationModel::setClassOf(const std::vector<FeatureId>& ids, const QStrin
 }
 
 QColor AnnotationModel::colorOf(const Feature& f) const {
-    QColor c = colorFromJson(f.properties.value(QLatin1String("color")));
+    const QColor c = f.ownColor();
     if (c.isValid()) return c;
     const QString name = f.className();
-    if (!name.isEmpty()) {
-        if (const PathClass* pc = pathClass(name)) return pc->color;
-        c = colorFromJson(f.properties.value(QLatin1String("classification")).toObject().value(QLatin1String("color")));
-        if (c.isValid()) return c;
-    }
+    if (!name.isEmpty())
+        if (const PathClass* pc = pathClass(name); pc && pc->color.isValid()) return pc->color;
     const Layer* l = layer(f.layer);
     return l ? l->color : QColor(Qt::red);
 }
@@ -867,6 +854,7 @@ void AnnotationModel::clear() {
         m_classIndex.clear();
         m_hiddenClasses.clear();
         m_currentClass.clear();
+        m_docExtra = {};
     }
     emit changed({});
     emit layersChanged();
@@ -1088,28 +1076,27 @@ std::vector<FeatureId> AnnotationModel::visibleWithin(const QRectF& r) const {
 
 // ---- files ----------------------------------------------------------------
 
-LayerId AnnotationModel::importFeatures(const QJsonArray& feats, const QString& name) {
-    Layer l;
-    l.name = name;
-    const LayerId uid = addLayer(l);
-    for (const QJsonValue& v : feats) {
-        Feature f;
-        QString err;
-        if (!featureFromJson(v.toObject(), &f, &err)) {
-            qWarning("skipping feature: %s", qPrintable(err));
-            continue;
-        }
-        f.layer = uid;
-        insertFeature(std::move(f));
-    }
-    return uid;
+// The keys of a document, class and layer that we model; the rest are kept
+// as they came. A document's wsiAnnotations block is the writer's (we write
+// our own), and its openscope block is autosave's.
+static const QStringList kDocKeys{QStringLiteral("layers"), QStringLiteral("classes"), QStringLiteral("wsiAnnotations"),
+                                  QStringLiteral("openscope")};
+static const QStringList kClassKeys{QStringLiteral("name"), QStringLiteral("color"), QStringLiteral("visible")};
+static const QStringList kLayerKeys{QStringLiteral("id"),      QStringLiteral("name"),        QStringLiteral("color"),
+                                    QStringLiteral("fillOpacity"), QStringLiteral("strokeWidth"), QStringLiteral("opacity"),
+                                    QStringLiteral("visible"), QStringLiteral("locked"),      QStringLiteral("type"),
+                                    QStringLiteral("features")};
+
+static QJsonObject without(QJsonObject o, const QStringList& keys) {
+    for (const QString& k : keys) o.remove(k);
+    return o;
 }
 
 LayerId AnnotationModel::importLayerJson(const QJsonObject& o) {
     Layer l;
     l.id = o.value(QLatin1String("id")).toString();
     l.name = o.value(QLatin1String("name")).toString(l.id);
-    const QColor c(o.value(QLatin1String("color")).toString());
+    const QColor c = colorFromJson(o.value(QLatin1String("color")));
     if (c.isValid()) l.color = c;
     l.fillOpacity = o.value(QLatin1String("fillOpacity")).toDouble(l.fillOpacity);
     l.strokeWidth = o.value(QLatin1String("strokeWidth")).toDouble(l.strokeWidth);
@@ -1117,6 +1104,7 @@ LayerId AnnotationModel::importLayerJson(const QJsonObject& o) {
     l.visible = o.value(QLatin1String("visible")).toBool(true);
     l.locked = o.value(QLatin1String("locked")).toBool(false);
     l.type = o.value(QLatin1String("type")).toString(l.type);
+    l.extra = without(o, kLayerKeys);
     const LayerId uid = addLayer(l);
     // wsi-viewer stores `features` as a FeatureCollection (or a bare array).
     const QJsonValue fv = o.value(QLatin1String("features"));
@@ -1134,53 +1122,43 @@ LayerId AnnotationModel::importLayerJson(const QJsonObject& o) {
     return uid;
 }
 
-bool AnnotationModel::importFile(const QString& path, QString* error) {
+bool AnnotationModel::importFile(const QString& path, QString* error, QList<annio::Note>* issues) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error) *error = file.errorString();
         return false;
     }
-    QJsonParseError pe;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &pe);
-    if (doc.isNull()) {
-        if (error) *error = pe.errorString();
-        return false;
-    }
-    const QString base = QFileInfo(path).completeBaseName();
+    annio::ReadResult r;
+    if (!annio::read(file.readAll(), QFileInfo(path).completeBaseName(), m_slideGeometry, &r, error)) return false;
+    if (issues) *issues = r.issues;
+    const bool any = importDocument(r.document);
+    if (!any && error) *error = tr("No usable features in the file.");
+    return any;
+}
+
+bool AnnotationModel::importDocument(const QJsonObject& doc) {
     const size_t before = m_features.size(), classesBefore = m_classes.size();
     m_batch = true;
     struct Unbatch { bool& b; ~Unbatch() { b = false; } } unbatch{m_batch};
-    if (doc.isArray()) {
-        importFeatures(doc.array(), base);  // QuPath "export as array"
-    } else {
-        const QJsonObject o = doc.object();
-        const QString type = o.value(QLatin1String("type")).toString();
-        if (o.value(QLatin1String("layers")).isArray()) {
-            // Our class list first, so it keeps its order and colors.
-            {
-                QWriteLocker lock(&m_lock);
-                for (const QJsonValue& v : o.value(QLatin1String("classes")).toArray()) {
-                    const QJsonObject c = v.toObject();
-                    const QString name = c.value(QLatin1String("name")).toString();
-                    if (name.isEmpty() || m_classIndex.contains(name)) continue;
-                    QColor color(c.value(QLatin1String("color")).toString());
-                    if (!color.isValid()) color = m_remembered.value(name, QColor(Qt::gray));
-                    m_classes.push_back({name, color});
-                    m_classIndex.insert(name, int(m_classes.size()) - 1);
-                    if (!c.value(QLatin1String("visible")).toBool(true)) m_hiddenClasses.insert(name);
-                    m_classesGrew = true;
-                }
-            }
-            for (const QJsonValue& l : o.value(QLatin1String("layers")).toArray()) importLayerJson(l.toObject());
-        } else if (type == QLatin1String("FeatureCollection")) {
-            importFeatures(o.value(QLatin1String("features")).toArray(), base);
-        } else if (type == QLatin1String("Feature")) {
-            importFeatures(QJsonArray{o}, base);
-        } else {
-            if (error) *error = tr("Not a GeoJSON FeatureCollection or wsi-viewer layer file.");
-            return false;
+    {
+        QWriteLocker lock(&m_lock);
+        // The document's other keys; those we already keep win.
+        const QJsonObject extra = without(doc, kDocKeys);
+        for (auto it = extra.begin(); it != extra.end(); ++it)
+            if (!m_docExtra.contains(it.key())) m_docExtra.insert(it.key(), it.value());
+        // The class list first, so it keeps its order and colors.
+        for (const QJsonValue& v : doc.value(QLatin1String("classes")).toArray()) {
+            const QJsonObject c = v.toObject();
+            const QString name = c.value(QLatin1String("name")).toString();
+            if (name.isEmpty() || m_classIndex.contains(name)) continue;
+            // No color is allowed: its shapes take their layer's.
+            m_classes.push_back({name, colorFromJson(c.value(QLatin1String("color"))), without(c, kClassKeys)});
+            m_classIndex.insert(name, int(m_classes.size()) - 1);
+            if (!c.value(QLatin1String("visible")).toBool(true)) m_hiddenClasses.insert(name);
+            m_classesGrew = true;
         }
     }
+    for (const QJsonValue& l : doc.value(QLatin1String("layers")).toArray()) importLayerJson(l.toObject());
     m_undo.clear();
     m_batch = false;
     emit changed({});
@@ -1191,18 +1169,19 @@ bool AnnotationModel::importFile(const QString& path, QString* error) {
         emit classesChanged();
     }
     // A slide's file can hold just its class list.
-    const bool any = m_features.size() > before || m_classes.size() > classesBefore;
-    if (!any && error) *error = tr("No usable features in the file.");
-    return any;
+    return m_features.size() > before || m_classes.size() > classesBefore;
 }
 
-static bool writeJson(const QString& path, const QJsonDocument& doc, QString* error) {
+bool AnnotationModel::exportFile(const QString& path, annio::Format format, QString* error, QList<annio::Note>* drops) const {
+    annio::WriteResult w;
+    if (!annio::write(layersJson(), format, m_slideGeometry, &w, error)) return false;
+    if (drops) *drops = w.issues + w.drops;
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) {
         if (error) *error = f.errorString();
         return false;
     }
-    f.write(doc.toJson(QJsonDocument::Indented));
+    f.write(w.data);
     if (!f.commit()) {
         if (error) *error = f.errorString();
         return false;
@@ -1210,56 +1189,35 @@ static bool writeJson(const QString& path, const QJsonDocument& doc, QString* er
     return true;
 }
 
-bool AnnotationModel::exportGeoJSON(const QString& path, QString* error) const {
-    QJsonArray feats;
-    for (const Layer& l : m_layers)
-        for (FeatureId id : l.features) {
-            QJsonObject o = featureToJson(m_features.at(id));
-            QJsonObject p = o.value(QLatin1String("properties")).toObject();
-            // QuPath reads objectType; give our own features a layer color.
-            if (!p.contains(QLatin1String("objectType"))) p[QLatin1String("objectType")] = QStringLiteral("annotation");
-            if (!p.contains(QLatin1String("classification")) && !p.contains(QLatin1String("color")))
-                p[QLatin1String("color")] = QJsonArray{l.color.red(), l.color.green(), l.color.blue()};
-            o[QLatin1String("properties")] = p;
-            feats.append(o);
-        }
-    return writeJson(path, QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("FeatureCollection")}, {QStringLiteral("features"), feats}}), error);
-}
-
-bool AnnotationModel::exportWsiViewer(const QString& path, QString* error) const {
-    return writeJson(path, QJsonDocument(layersJson()), error);
-}
-
 QJsonObject AnnotationModel::layersJson() const {
     QJsonArray layers;
     for (const Layer& l : m_layers) {
         QJsonArray feats;
         for (FeatureId id : l.features) feats.append(featureToJson(m_features.at(id)));
-        layers.append(QJsonObject{
-            {QStringLiteral("id"), l.id},
-            {QStringLiteral("name"), l.name},
-            {QStringLiteral("color"), l.color.name()},
-            {QStringLiteral("fillOpacity"), l.fillOpacity},
-            {QStringLiteral("strokeWidth"), l.strokeWidth},
-            {QStringLiteral("visible"), l.visible},
-            {QStringLiteral("opacity"), l.opacity},
-            {QStringLiteral("features"), QJsonObject{{QStringLiteral("type"), QStringLiteral("FeatureCollection")}, {QStringLiteral("features"), feats}}},
-            {QStringLiteral("type"), l.type},
-        });
-        // Ours (wsi-viewer has no lock); only written when set.
-        if (l.locked) {
-            QJsonObject o = layers.last().toObject();
-            o[QStringLiteral("locked")] = true;
-            layers.replace(layers.size() - 1, o);
-        }
+        QJsonObject o = l.extra;
+        o[QStringLiteral("id")] = l.id;
+        o[QStringLiteral("name")] = l.name;
+        o[QStringLiteral("color")] = l.color.name();
+        o[QStringLiteral("fillOpacity")] = l.fillOpacity;
+        o[QStringLiteral("strokeWidth")] = l.strokeWidth;
+        o[QStringLiteral("visible")] = l.visible;
+        o[QStringLiteral("opacity")] = l.opacity;
+        o[QStringLiteral("type")] = l.type;
+        if (l.locked) o[QStringLiteral("locked")] = true;  // written only when set (wsi-viewer has no lock)
+        o[QStringLiteral("features")] = QJsonObject{{QStringLiteral("type"), QStringLiteral("FeatureCollection")}, {QStringLiteral("features"), feats}};
+        layers.append(o);
     }
 
-    QJsonObject doc{{QStringLiteral("layers"), layers}};
-    // Ours: the slide's class list (order, colors, hidden ones), when it has one.
+    QJsonObject doc = m_docExtra;
+    doc[QStringLiteral("wsiAnnotations")] = QJsonObject{{QStringLiteral("version"), QStringLiteral("1.0")}};
+    doc[QStringLiteral("layers")] = layers;
+    // The slide's class list (order, colors, hidden ones), when it has one.
     if (!m_classes.empty()) {
         QJsonArray classes;
         for (const PathClass& c : m_classes) {
-            QJsonObject o{{QStringLiteral("name"), c.name}, {QStringLiteral("color"), c.color.name()}};
+            QJsonObject o = c.extra;
+            o[QStringLiteral("name")] = c.name;
+            if (c.color.isValid()) o[QStringLiteral("color")] = c.color.name();
             if (m_hiddenClasses.contains(c.name)) o[QStringLiteral("visible")] = false;
             classes.append(o);
         }
@@ -1279,6 +1237,10 @@ void AnnotationModel::addSynthetic(int n, const QRectF& area, quint32 seed) {
     m_batch = true;
     const QStringList classes{QStringLiteral("Tumor"), QStringLiteral("Stroma"), QStringLiteral("Immune cells")};
     const QList<QColor> colors{QColor(200, 0, 0), QColor(150, 200, 150), QColor(160, 90, 160)};
+    {
+        QWriteLocker lock(&m_lock);
+        for (int c = 0; c < 3; ++c) noteClass(classes[c], colors[c]);
+    }
     for (int i = 0; i < n; ++i) {
         const double cx = ux(rng), cy = uy(rng), r = ur(rng);
         QPolygonF ring;
@@ -1293,8 +1255,7 @@ void AnnotationModel::addSynthetic(int n, const QRectF& area, quint32 seed) {
         f.id = QStringLiteral("synthetic_%1").arg(i);
         const int c = i % 3;
         f.properties = QJsonObject{{QStringLiteral("objectType"), QStringLiteral("annotation")},
-                                   {QStringLiteral("classification"), QJsonObject{{QStringLiteral("name"), classes[c]},
-                                                                                 {QStringLiteral("color"), QJsonArray{colors[c].red(), colors[c].green(), colors[c].blue()}}}}};
+                                   {QStringLiteral("classification"), classificationOf(classes[c])}};
         f.layer = uid;
         insertFeature(std::move(f));
     }

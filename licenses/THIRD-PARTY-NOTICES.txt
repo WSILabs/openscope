@@ -32,6 +32,15 @@ terms. The DirectX Shader Compiler is open source
 (https://github.com/microsoft/DirectXShaderCompiler).
 
 
+wsi-annotations
+---------------
+Annotation file reading and writing, (c) Toby C. Cornish, under the GNU
+General Public License version 3 or later
+(LICENSES\wsi-annotations\LICENSE.txt), commit @WSIANNOTATIONS_VERSION@.
+Statically linked, with yyjson (MIT) and pugixml (MIT), whose license texts
+are in LICENSES\wsi-annotations\.
+
+
 Clipper2
 --------
 Polygon clipping and offsetting, (c) Angus Johnson, under the Boost Software

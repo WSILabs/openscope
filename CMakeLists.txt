@@ -12,20 +12,14 @@ qt_standard_project_setup()
 # libopentile (opentile-go's C API): the pinned release, downloaded.
 include(cmake/libopentile.cmake)
 
-# Clipper2 2.0.1 (Boost license): polygon booleans and offsetting.
-add_library(clipper2 STATIC
-    third_party/clipper2/src/clipper.engine.cpp
-    third_party/clipper2/src/clipper.offset.cpp
-    third_party/clipper2/src/clipper.rectclip.cpp
-)
-target_include_directories(clipper2 PUBLIC third_party/clipper2/include)
-if(MSVC)
-    target_compile_options(clipper2 PRIVATE /W1 /utf-8)
-endif()
+# wsi-annotations: annotation file I/O, and Clipper2 2.0.1 (Boost license),
+# the polygon booleans and offsetting our geometry code uses too.
+include(cmake/wsiannotations.cmake)
 
 # Everything but main() goes in a static library shared with the tests.
 qt_add_library(openscope_core STATIC
     src/Annotations.cpp src/Annotations.h
+    src/AnnotationIO.cpp src/AnnotationIO.h
     src/AnnotationTools.cpp src/AnnotationTools.h
     src/Autosave.cpp src/Autosave.h
     src/Geometry.cpp src/Geometry.h
@@ -56,7 +50,7 @@ qt_add_resources(openscope_core "icons"
     BASE "resources/icons"
     FILES ${ICON_FILES}
 )
-target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg opentile clipper2)
+target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg opentile clipper2 wsiannotations_core)
 
 if(MSVC)
     target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
@@ -75,6 +69,7 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 enable_testing()
 qt_add_executable(test_annotations tests/test_annotations.cpp)
 target_link_libraries(test_annotations PRIVATE openscope_core Qt6::Test)
+target_compile_definitions(test_annotations PRIVATE WSIANNOTATIONS_CORPUS="${WSIANNOTATIONS_CORPUS}")
 add_test(NAME annotations COMMAND test_annotations)
 # Copy libopentile.dll and the Qt runtime (DLLs + platform plugin) next to the
 # exes so the dev build (app and tests) runs without Qt on PATH.

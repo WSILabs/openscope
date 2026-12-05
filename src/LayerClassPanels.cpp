@@ -479,6 +479,9 @@ void ClassesPanel::contextMenu(QPoint pos) {
             const QColor c = QColorDialog::getColor(pc->color, this, tr("Class Color"));
             if (c.isValid()) m_model->setClassColor(name, c);
         });
+        // A class without a color: its shapes take their layer's.
+        menu.addAction(tr("&No Color"), this, [this, name] { m_model->setClassColor(name, QColor()); })
+            ->setEnabled(m_model->pathClass(name) && m_model->pathClass(name)->color.isValid());
         menu.addSeparator();
         menu.addAction(tr("Re&move Class"), this, [this, name] { m_model->removeClass(name); });
     }

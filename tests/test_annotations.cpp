@@ -11,6 +11,8 @@
 #include <QTest>
 
 #include <QClipboard>
+#include <QDir>
+#include <QFileInfo>
 #include <QWheelEvent>
 #include <QGuiApplication>
 #include <QStandardPaths>
@@ -82,6 +84,13 @@ private slots:
     void quPathRoundTrip();
     void wsiViewerRoundTrip();
     void rejectsNonGeoJson();
+    void keepsUnknownKeys();
+    void classWithoutColor();
+    void aperioRoundTrip();
+    void ndpaNeedsSlide();
+    void exportReportsDrops();
+    void sidecars();
+    void ndpiSlideCenterOffset();
     void undoRedo();
     void hitTest();
     void drawingOrderAndVisibility();
@@ -163,11 +172,16 @@ void TestAnnotations::quPathRoundTrip() {
     QCOMPARE(f->parts.size(), size_t(2));
     QCOMPARE(f->parts[0].size(), size_t(2));  // exterior + hole
     QCOMPARE(f->className(), QString("Tumor"));
-    QCOMPARE(f->ownColor(), QColor(200, 0, 0));
+    // The class's color is the class list's (spec 1.0), not the shape's.
+    QVERIFY(!f->ownColor().isValid());
+    QVERIFY(!f->properties["classification"].toObject().contains("color"));
+    QCOMPARE(m.pathClass("Tumor")->color, QColor(200, 0, 0));
+    QCOMPARE(m.colorOf(*f), QColor(200, 0, 0));
     QCOMPARE(f->bounds, QRectF(0, 0, 300, 100));
 
+    // The QuPath export puts each shape's class color back on it.
     const QString out = dir.filePath("out.geojson");
-    QVERIFY2(m.exportGeoJSON(out, &err), qPrintable(err));
+    QVERIFY2(m.exportFile(out, annio::Format::Qupath, &err), qPrintable(err));
     const QJsonObject doc = readFile(out).object();
     QCOMPARE(doc["type"].toString(), QString("FeatureCollection"));
     const QJsonArray feats = doc["features"].toArray();
@@ -219,7 +233,7 @@ void TestAnnotations::wsiViewerRoundTrip() {
     QVERIFY(m.feature(a.features[0])->isArrow());
 
     const QString out = dir.filePath("out.json");
-    QVERIFY2(m.exportWsiViewer(out, &err), qPrintable(err));
+    QVERIFY2(m.exportFile(out, annio::Format::Json, &err), qPrintable(err));
     const QJsonArray layers = readFile(out).object()["layers"].toArray();
     QCOMPARE(layers.size(), 2);
     QCOMPARE(layers[0].toObject(), layerA);
@@ -238,6 +252,228 @@ void TestAnnotations::rejectsNonGeoJson() {
     bad.close();
     QVERIFY(!m.importFile(bad.fileName(), &err));
     QCOMPARE(m.featureCount(), size_t(0));
+}
+
+static Feature makeSquare(double x, double y, double s);
+
+// The library's conformance corpus (cmake/wsiannotations.cmake).
+// WSIANNOTATIONS_CORPUS in the environment overrides it (a checkout with
+// the slides fetched, for ndpiSlideCenterOffset).
+static QString corpus(const QString& rel) {
+    return QDir(qEnvironmentVariable("WSIANNOTATIONS_CORPUS", QStringLiteral(WSIANNOTATIONS_CORPUS))).filePath(rel);
+}
+
+static size_t featuresIn(const QJsonObject& doc) {
+    size_t n = 0;
+    for (const QJsonValue& l : doc["layers"].toArray()) {
+        const QJsonValue fv = l.toObject()["features"];
+        n += size_t((fv.isArray() ? fv.toArray() : fv.toObject()["features"].toArray()).size());
+    }
+    return n;
+}
+
+// The CMU-1.ndpi geometry, as the corpus's slides.json gives it.
+static annio::SlideGeometry cmu1Ndpi() {
+    annio::SlideGeometry g;
+    g.width = 51200;
+    g.height = 38144;
+    g.mppX = 0.45641259698767686;
+    g.mppY = 0.45506257110352677;
+    g.hasOffset = true;
+    g.offsetXnm = 4876667;
+    g.offsetYnm = -2340000;
+    return g;
+}
+
+// A class's codes, a layer's provenance, and keys nobody knows (on the
+// document, a class and a layer) survive import, autosave and export.
+void TestAnnotations::keepsUnknownKeys() {
+    const QJsonObject code{{"scheme", "SCT"}, {"value", "108369006"}, {"meaning", "Neoplasm"}};
+    const QJsonObject category{{"scheme", "SCT"}, {"value", "49755003"}, {"meaning", "Morphologically abnormal structure"}};
+    const QJsonArray modifiers{QJsonObject{{"scheme", "SCT"}, {"value", "7771000"}, {"meaning", "Left"}}};
+    const QJsonObject provenance{{"creator", "Dr. A"}, {"method", "semiautomatic"},
+                                 {"algorithm", QJsonObject{{"name", "tumor-seg"}, {"version", "1.4"}}}};
+    const QJsonObject layer{{"id", "layer_a"}, {"name", "Review"}, {"color", "#00ff00"}, {"provenance", provenance},
+                            {"labNotes", "kept"},
+                            {"features", QJsonObject{{"type", "FeatureCollection"},
+                                                     {"features", QJsonArray{square(0, 0, 10, QJsonObject{{"classification", QJsonObject{{"name", "Tumor"}}}}, "a")}}}}};
+    const QJsonObject doc{{"wsiAnnotations", QJsonObject{{"version", "1.0"}}},
+                          {"project", QJsonObject{{"name", "study 7"}}},
+                          {"classes", QJsonArray{QJsonObject{{"name", "Tumor"}, {"color", "#c83232"}, {"category", category},
+                                                             {"code", code}, {"modifiers", modifiers}, {"reviewed", true}}}},
+                          {"layers", QJsonArray{layer}}};
+    QTemporaryDir dir;
+    AnnotationModel m;
+    QString err;
+    QVERIFY2(m.importFile(writeFile(dir, "in.json", QJsonDocument(doc)), &err), qPrintable(err));
+    QCOMPARE(m.classes()[0].extra["code"].toObject(), code);
+    QCOMPARE(m.layers()[0].extra["provenance"].toObject(), provenance);
+
+    auto check = [&](const QJsonObject& out) {
+        QCOMPARE(out["project"].toObject(), doc["project"].toObject());
+        const QJsonObject c = out["classes"].toArray()[0].toObject();
+        QCOMPARE(c["code"].toObject(), code);
+        QCOMPARE(c["category"].toObject(), category);
+        QCOMPARE(c["modifiers"].toArray(), modifiers);
+        QCOMPARE(c["reviewed"], QJsonValue(true));
+        QCOMPARE(c["color"].toString(), QString("#c83232"));
+        const QJsonObject l = out["layers"].toArray()[0].toObject();
+        QCOMPARE(l["provenance"].toObject(), provenance);
+        QCOMPARE(l["labNotes"].toString(), QString("kept"));
+    };
+    check(m.layersJson());  // what autosave writes
+    QCOMPARE(m.layersJson()["wsiAnnotations"].toObject()["version"].toString(), QString("1.0"));
+    QList<annio::Note> drops;
+    QVERIFY2(m.exportFile(dir.filePath("out.json"), annio::Format::Json, &err, &drops), qPrintable(err));
+    QVERIFY2(drops.isEmpty(), qPrintable(annio::details(drops)));
+    check(readFile(dir.filePath("out.json")).object());
+
+    // Imported again (keys kept already win), and gone after clear().
+    QVERIFY(m.importFile(dir.filePath("out.json"), &err));
+    check(m.layersJson());
+    m.clear();
+    QVERIFY(!m.layersJson().contains("project"));
+}
+
+// A class may have no color: its shapes take their layer's, and it's
+// written without one.
+void TestAnnotations::classWithoutColor() {
+    const QJsonObject doc{{"classes", QJsonArray{QJsonObject{{"name", "Gland"}}}},
+                          {"layers", QJsonArray{QJsonObject{{"name", "L"}, {"color", "#0000ff"},
+                                                            {"features", QJsonArray{square(0, 0, 10, QJsonObject{{"classification", QJsonObject{{"name", "Gland"}}}})}}}}}};
+    QTemporaryDir dir;
+    AnnotationModel m;
+    m.setRememberedColors({{"Gland", QColor(1, 2, 3)}});  // a listed class keeps having none
+    QString err;
+    QVERIFY2(m.importFile(writeFile(dir, "in.json", QJsonDocument(doc)), &err), qPrintable(err));
+    QVERIFY(m.pathClass("Gland"));
+    QVERIFY(!m.pathClass("Gland")->color.isValid());
+    QCOMPARE(m.colorOf(*m.feature(m.layers()[0].features[0])), QColor(0, 0, 255));
+    const QJsonObject c = m.layersJson()["classes"].toArray()[0].toObject();
+    QVERIFY(!c.contains("color"));
+    // Every color is written #rrggbb.
+    m.setClassColor("Gland", QColor(200, 50, 50));
+    QCOMPARE(m.layersJson()["classes"].toArray()[0].toObject()["color"].toString(), QString("#c83232"));
+}
+
+// An ImageScope file reads through the library, and written back as Aperio
+// it loses nothing: its "aperio" blocks (document and layers) were kept.
+void TestAnnotations::aperioRoundTrip() {
+    const QString in = corpus("formats/aperio/CMU-1-Small-Region.one-of-each.xml");
+    if (!QFileInfo::exists(in)) QSKIP("no wsi-annotations corpus");
+    const QJsonObject expected = readFile(corpus("formats/aperio/CMU-1-Small-Region.one-of-each.expected.json")).object();
+    AnnotationModel m;
+    QString err;
+    QList<annio::Note> issues;
+    QVERIFY2(m.importFile(in, &err, &issues), qPrintable(err));
+    QCOMPARE(m.layers().size(), size_t(expected["layers"].toArray().size()));
+    QCOMPARE(m.featureCount(), featuresIn(expected));
+    QCOMPARE(m.layers()[0].name, expected["layers"].toArray()[0].toObject()["name"].toString());
+    QVERIFY(m.layers()[0].extra.contains("aperio"));
+
+    QTemporaryDir dir;
+    QList<annio::Note> drops;
+    QVERIFY2(m.exportFile(dir.filePath("out.xml"), annio::Format::Aperio, &err, &drops), qPrintable(err));
+    QVERIFY2(drops.isEmpty(), qPrintable(annio::details(drops)));
+    AnnotationModel back;
+    QVERIFY2(back.importFile(dir.filePath("out.xml"), &err), qPrintable(err));
+    QCOMPARE(back.featureCount(), m.featureCount());
+}
+
+// NDPA is in nm from the slide's center: reading or writing it needs the
+// slide's geometry, offset included.
+void TestAnnotations::ndpaNeedsSlide() {
+    const QString in = corpus("formats/ndpa/CMU-1.one-of-each.ndpa");
+    if (!QFileInfo::exists(in)) QSKIP("no wsi-annotations corpus");
+    AnnotationModel m;
+    QString err;
+    QVERIFY(!m.importFile(in, &err));
+    QVERIFY2(err.contains("offset", Qt::CaseInsensitive), qPrintable(err));
+
+    m.setSlideGeometry(cmu1Ndpi());
+    QVERIFY2(m.importFile(in, &err), qPrintable(err));
+    const QJsonObject expected = readFile(corpus("formats/ndpa/CMU-1.one-of-each.expected.json")).object();
+    QCOMPARE(m.featureCount(), featuresIn(expected));
+    // Level-0 px, as the corpus reads it.
+    const QJsonObject f0 = expected["layers"].toArray()[0].toObject()["features"].toObject()["features"].toArray()[0].toObject();
+    const Feature* g0 = m.feature(m.layers()[0].features[0]);
+    QCOMPARE(g0->id, f0["id"].toString());
+    const QJsonArray p0 = f0["geometry"].toObject()["coordinates"].toArray()[0].toArray()[0].toArray();
+    QVERIFY(std::abs(g0->parts[0][0][0].x() - p0[0].toDouble()) < 1e-6);
+
+    QTemporaryDir dir;
+    QList<annio::Note> drops;
+    QVERIFY2(m.exportFile(dir.filePath("out.ndpa"), annio::Format::Ndpa, &err, &drops), qPrintable(err));
+    QVERIFY2(drops.isEmpty(), qPrintable(annio::details(drops)));
+    // The document keeps the slide block, so the slide's geometry goes
+    // with it (and a writer can use it with no slide open).
+    QCOMPARE(m.layersJson()["slide"].toObject()["offsetXnm"].toDouble(), 4876667.0);
+    m.setSlideGeometry(std::nullopt);
+    QVERIFY2(m.exportFile(dir.filePath("out2.ndpa"), annio::Format::Ndpa, &err), qPrintable(err));
+    // Without either, there's nothing to convert with.
+    AnnotationModel noSlide;
+    QVERIFY(!noSlide.importFile(dir.filePath("out.ndpa"), &err));
+    noSlide.add(makeSquare(0, 0, 10), "a");
+    QVERIFY(!noSlide.exportFile(dir.filePath("out3.ndpa"), annio::Format::Ndpa, &err));
+    QVERIFY(!err.isEmpty());
+}
+
+// Every writer works on our document, and says what its format can't hold.
+void TestAnnotations::exportReportsDrops() {
+    AnnotationModel m;
+    m.setClasses({{"Tumor", QColor(200, 0, 0), {}}});
+    Feature f = makeSquare(0, 0, 100);
+    f.parts[0].push_back(QPolygonF({{40, 40}, {60, 40}, {60, 60}, {40, 60}, {40, 40}}));  // a hole
+    f.properties["classification"] = QJsonObject{{"name", "Tumor"}};
+    m.add(f, "a");
+    m.add(makeSquare(200, 0, 10), "b");
+    QTemporaryDir dir;
+    for (const annio::FormatInfo& info : annio::exportFormats()) {
+        if (info.format == annio::Format::Ndpa) continue;  // needs a slide
+        QString err;
+        QList<annio::Note> drops;
+        const QString out = dir.filePath(QStringLiteral("out%1").arg(info.suffix));
+        QVERIFY2(m.exportFile(out, info.format, &err, &drops), qPrintable(info.title + ": " + err));
+        QVERIFY2(QFileInfo(out).size() > 0, qPrintable(info.title));
+        AnnotationModel back;
+        QVERIFY2(back.importFile(out, &err), qPrintable(info.title + ": " + err));
+        // ASAP has no holes: the hole comes back as a polygon of its own.
+        QCOMPARE(back.featureCount(), size_t(info.format == annio::Format::Asap ? 3 : 2));
+        if (info.format == annio::Format::Json) QVERIFY2(drops.isEmpty(), qPrintable(annio::details(drops)));
+        // Plain GeoJSON has no class list; ASAP no holes.
+        if (info.format == annio::Format::Geojson || info.format == annio::Format::Asap)
+            QVERIFY2(!drops.isEmpty(), qPrintable(info.title));
+    }
+    // The QuPath export carries the class color on the shape, as QuPath wants.
+    QString err;
+    QVERIFY(m.exportFile(dir.filePath("q.geojson"), annio::Format::Qupath, &err));
+    const QJsonObject p = readFile(dir.filePath("q.geojson")).object()["features"].toArray()[0].toObject()["properties"].toObject();
+    QCOMPARE(p["classification"].toObject()["color"].toArray(), QJsonArray({200, 0, 0}));
+}
+
+void TestAnnotations::sidecars() {
+    QTemporaryDir dir;
+    auto touch = [&](const QString& name) { return QFile(dir.filePath(name)).open(QIODevice::WriteOnly); };
+    const QString slide = dir.filePath("case.ndpi");
+    QVERIFY(touch("case.ndpi"));
+    QVERIFY(annio::sidecarsFor(slide).isEmpty());
+    for (const char* name : {"case.ndpi.ndpa", "case.xml", "case.geojson", "other.xml"}) QVERIFY(touch(name));
+    QCOMPARE(annio::sidecarsFor(slide),
+             QStringList({dir.filePath("case.ndpi.ndpa"), dir.filePath("case.xml"), dir.filePath("case.geojson")}));
+    QVERIFY(annio::sidecarsFor(dir.path()).isEmpty());  // a folder slide
+}
+
+// libopentile doesn't report the NDPI offsets yet; Slide reads the tags.
+void TestAnnotations::ndpiSlideCenterOffset() {
+    const QString path = corpus("formats/ndpa/CMU-1.ndpi");
+    if (!QFileInfo::exists(path)) QSKIP("no CMU-1.ndpi in the corpus (tools/fetch_slides.py)");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    double x = 0, y = 0;
+    QVERIFY(s->slideCenterOffsetNm(&x, &y));
+    QCOMPARE(x, 4876667.0);
+    QCOMPARE(y, -2340000.0);
 }
 
 static Feature makeSquare(double x, double y, double s) {
@@ -741,21 +977,31 @@ void TestAnnotations::classes() {
     m.undoStack()->redo();
     // An own color wins.
     Feature own = *m.feature(b);
-    own.properties["color"] = QJsonArray{1, 2, 3};
+    own.properties["color"] = "#010203";
     m.modify(b, own, "own");
     QCOMPARE(m.colorOf(*m.feature(b)), QColor(1, 2, 3));
 
-    // Recoloring a class changes its shapes, stored color included (exports match).
+    // A shape's classification is just the class's name: its color lives in
+    // the class list only (spec 1.0), so recoloring the class leaves the
+    // shapes alone.
+    QCOMPARE(m.feature(a)->properties["classification"].toObject(), QJsonObject({{"name", "Tumor"}}));
     m.setClassColor("Tumor", QColor(0, 0, 255));
     QCOMPARE(m.colorOf(*m.feature(a)), QColor(0, 0, 255));
-    QCOMPARE(m.feature(a)->properties["classification"].toObject()["color"].toArray()[2].toInt(), 255);
+    QCOMPARE(m.feature(a)->properties["classification"].toObject(), QJsonObject({{"name", "Tumor"}}));
+    // A class without a color leaves its shapes to their layer's.
+    m.setClassColor("Tumor", QColor());
+    QVERIFY(!m.pathClass("Tumor")->color.isValid());
+    QCOMPARE(m.colorOf(*m.feature(a)), m.layer(m.feature(a)->layer)->color);
+    m.setClassColor("Tumor", QColor(0, 0, 255));
 
-    // Shapes that bring a new class add it, with their color.
+    // Shapes that bring a new class add it, with their color, which then
+    // stays in the class list rather than on the shape.
     Feature c = makeSquare(40, 0, 10);
     c.properties["classification"] = QJsonObject{{"name", "Mitosis"}, {"color", QJsonArray{0, 200, 0}}};
-    m.add(c, "c");
+    const FeatureId cid = m.add(c, "c");
     QVERIFY(m.pathClass("Mitosis"));
     QCOMPARE(m.pathClass("Mitosis")->color, QColor(0, 200, 0));
+    QCOMPARE(m.feature(cid)->properties["classification"].toObject(), QJsonObject({{"name", "Mitosis"}}));
     m.ensureClass("Gland");
     QVERIFY(m.pathClass("Gland") && m.pathClass("Gland")->color.isValid());
 
@@ -892,7 +1138,7 @@ void TestAnnotations::locking() {
     // The layer lock round-trips through the wsi-viewer layer file.
     QTemporaryDir dir;
     QString err;
-    QVERIFY(m.exportWsiViewer(dir.filePath("l.json"), &err));
+    QVERIFY(m.exportFile(dir.filePath("l.json"), annio::Format::Json, &err));
     AnnotationModel m2;
     QVERIFY(m2.importFile(dir.filePath("l.json"), &err));
     QVERIFY(m2.layers()[0].locked);

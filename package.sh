@@ -50,7 +50,17 @@ cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime
 LIC="$OUT/LICENSES"
 mkdir -p "$LIC"
 cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt "$LIC/"
-cp third_party/clipper2/LICENSE "$LIC/Clipper2-LICENSE.txt"
+# wsi-annotations and the code vendored in it (CMake stages them in
+# build/wsiannotations-licenses).
+WALIC=build/wsiannotations-licenses
+if [ ! -f "$WALIC/VERSION" ]; then
+    echo "package.sh: no $WALIC (configure with CMake first)" >&2
+    exit 1
+fi
+cp "$WALIC/clipper2-LICENSE.txt" "$LIC/Clipper2-LICENSE.txt"
+mkdir -p "$LIC/wsi-annotations"
+cp "$WALIC/LICENSE" "$LIC/wsi-annotations/LICENSE.txt"
+cp "$WALIC/yyjson-LICENSE.txt" "$WALIC/pugixml-LICENSE.txt" "$LIC/wsi-annotations/"
 cp resources/icons/LICENSE-FontAwesome.txt "$LIC/FontAwesome-LICENSE.txt"
 OTLIC=build/libopentile-licenses
 if [ ! -f "$OTLIC/VERSION" ]; then
@@ -64,11 +74,11 @@ components="  libopentile $(tr -d '\r\n' < "$OTLIC/VERSION"), from opentile-go (
   Statically linked C libraries: $(names "$OTLIC/licenses/vcpkg")
   Go runtime and modules: $(names "$OTLIC/licenses/go")"
 QT_VERSION="$(basename "$(dirname "$QT_DIR")")"   # .../Qt/6.10.3/msvc2022_64
-COMPONENTS="$components" awk -v ver="$VERSION" -v qt="$QT_VERSION" \
+COMPONENTS="$components" awk -v waver="$(tr -d '\r\n' < "$WALIC/VERSION")" -v ver="$VERSION" -v qt="$QT_VERSION" \
     -v qtminor="${QT_VERSION%.*}" -v qtmajor="${QT_VERSION%%.*}" '
     /^@LIBOPENTILE_COMPONENTS@$/ { print ENVIRON["COMPONENTS"]; next }
     { gsub(/@VERSION@/, ver); gsub(/@QT_VERSION@/, qt); gsub(/@QT_MINOR@/, qtminor);
-      gsub(/@QT_MAJOR@/, qtmajor); print }' \
+      gsub(/@QT_MAJOR@/, qtmajor); gsub(/@WSIANNOTATIONS_VERSION@/, waver); print }' \
     licenses/THIRD-PARTY-NOTICES.txt | sed 's/$/\r/' > "$OUT/THIRD-PARTY-NOTICES.txt"
 
 # Windows' own tar (bsdtar) writes the zip with forward slashes, which every

@@ -2,6 +2,10 @@
 
 #include <opentile.h>
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
 #include <algorithm>
 
 // Slides are read from their first pyramid (multi-pyramid formats such as
@@ -15,6 +19,36 @@ QString lastOpentileError() {
     if (n == 0 || ot_last_error(buf.data(), size_t(buf.size()), &n) != OT_OK)
         return QStringLiteral("libopentile error %1").arg(ot_last_error_code());
     return QString::fromUtf8(buf.constData(), qsizetype(n));
+}
+
+// NDPI tags 65422 and 65423 (SLONG, nm), from level 0's IFD. libopentile
+// doesn't report them yet (WSILabs/opentile-go#142), and its tag JSON
+// decodes only unsigned types, so the value comes from the raw bytes (NDPI
+// is always little-endian).
+void Slide::readSlideCenterOffset() {
+    size_t n = 0;
+    if (ot_tiff_tags_json(m_handle, kPyramid, 0, nullptr, 0, &n) != OT_OK || n == 0) return;  // size query
+    QByteArray buf(qsizetype(n) + 1, '\0');  // and the terminating NUL
+    if (ot_tiff_tags_json(m_handle, kPyramid, 0, buf.data(), size_t(buf.size()), &n) != OT_OK) return;
+    buf.resize(qsizetype(n));
+    bool hasX = false, hasY = false;
+    for (const QJsonValue& v : QJsonDocument::fromJson(buf).array()) {
+        const QJsonObject t = v.toObject();
+        const int number = t.value(QLatin1String("number")).toInt();
+        if (number != 65422 && number != 65423) continue;
+        const QByteArray raw = QByteArray::fromBase64(t.value(QLatin1String("raw_b64")).toString().toLatin1());
+        if (t.value(QLatin1String("type")).toInt() != 9 || raw.size() != 4) continue;  // one SLONG
+        const auto* b = reinterpret_cast<const uint8_t*>(raw.constData());
+        const int32_t value = int32_t(uint32_t(b[0]) | uint32_t(b[1]) << 8 | uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24);
+        if (number == 65422) {
+            m_offsetXnm = value;
+            hasX = true;
+        } else {
+            m_offsetYnm = value;
+            hasY = true;
+        }
+    }
+    m_hasOffset = hasX && hasY;
 }
 
 std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
@@ -42,6 +76,7 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     s->m_magnification = si.magnification;
     s->m_mppX = si.mpp_x;
     s->m_mppY = si.mpp_y;
+    if (si.format == OT_FORMAT_NDPI) s->readSlideCenterOffset();
     if (si.icc_size > 0) {
         s->m_icc.resize(qsizetype(si.icc_size));
         size_t n = 0;

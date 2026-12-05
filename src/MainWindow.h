@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include "AnnotationIO.h"
 #include "Operations.h"
 
 class SlideView;
@@ -75,7 +76,10 @@ private:
     void stopThumbnail();
     void buildAnnotationUi();
     void importAnnotations();
-    void exportAnnotations(bool wsiViewer);
+    void exportAnnotations(annio::Format format);
+    // Loads the annotation files vendors keep beside the slide (an
+    // ImageScope .xml, an NDP.view .ndpa, ...), for a slide with nothing saved.
+    void loadSidecars(const QString& slidePath);
     void refreshLayers();
     // An Operations menu acting on the shapes `operands` returns when used.
     QMenu* operationsMenu(QWidget* parent, const QString& title, std::function<std::vector<FeatureId>()> operands);
@@ -105,6 +109,7 @@ private:
     QString m_slideKey;  // autosave identity of the open slide
     bool m_autosave = true;
     bool m_restoring = false;
+    QAction* m_sidecarAct = nullptr;  // Annotations > Load Files Beside Slides
 
     QAction* m_delAct = nullptr;
     QAction* m_selectAct = nullptr;  // the Select / Pan tool

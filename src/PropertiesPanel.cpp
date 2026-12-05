@@ -22,8 +22,6 @@
 
 namespace {
 
-QJsonArray rgb(const QColor& c) { return QJsonArray{c.red(), c.green(), c.blue()}; }
-
 QIcon swatch(const QColor& c) {
     QPixmap px(14, 14);
     px.fill(c.isValid() ? c : Qt::transparent);
@@ -158,7 +156,7 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
         const QColor init = f ? m_model->colorOf(*f) : QColor();
         const QColor c = QColorDialog::getColor(init, this, tr("Annotation Color"));
         if (!c.isValid()) return;
-        editSelected(tr("Set color"), [&](Feature& g) { g.properties[QStringLiteral("color")] = rgb(c); });
+        editSelected(tr("Set color"), [&](Feature& g) { g.properties[QStringLiteral("color")] = c.name(); });
     });
     connect(m_colorReset, &QPushButton::clicked, this, [this] {
         editSelected(tr("Reset color"), [](Feature& f) { f.properties.remove(QStringLiteral("color")); });

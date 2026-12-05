@@ -38,6 +38,15 @@ public:
     double magnification() const { return m_magnification; }
     double mppX() const { return m_mppX; }
     double mppY() const { return m_mppY; }
+    // Hamamatsu NDPI only: the image center's offset from the slide center,
+    // in nm (tags 65422 and 65423), which NDPA annotations are relative to.
+    // False when the slide has none.
+    bool slideCenterOffsetNm(double* x, double* y) const {
+        if (!m_hasOffset) return false;
+        *x = m_offsetXnm;
+        *y = m_offsetYnm;
+        return true;
+    }
     const QByteArray& iccProfile() const { return m_icc; }
 
     // Decodes tile (x, y) of `level` to RGBA8 at the level's full tile size.
@@ -51,10 +60,13 @@ public:
 
 private:
     Slide() = default;
+    void readSlideCenterOffset();
     uint64_t m_handle = 0;  // ot_slide; 0 = none
     QString m_path;
     QVector<LevelInfo> m_levels;
     double m_magnification = 0, m_mppX = 0, m_mppY = 0;
+    bool m_hasOffset = false;
+    double m_offsetXnm = 0, m_offsetYnm = 0;
     QByteArray m_icc;
     bool m_cmAvailable = false;              // lcms2 in the library and a profile in the slide
     std::atomic<bool> m_colorManaged{false};  // read by decode threads

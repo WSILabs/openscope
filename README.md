@@ -16,15 +16,21 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   in-progress shapes) is composited in the same pass.
 - **Annotations** (`Annotations`, `AnnotationTools`): GeoJSON features in
   level-0 pixels, in layers, with a uniform-grid spatial index and undo
-  (QUndoStack). Formats: QuPath GeoJSON (FeatureCollection or array;
-  classification, objectType, unknown properties kept) and wsi-viewer's layer
-  file, both read and written. Tools match wsi-viewer's: point, line, arrow,
+  (QUndoStack). The document is the canonical model of
+  [wsi-annotations](https://github.com/WSILabs/wsi-annotations) (spec 1.0:
+  wsi-viewer's layer file plus a class list), and files go through that
+  library (`AnnotationIO`): it reads canonical JSON, GeoJSON, QuPath, Aperio
+  ImageScope, HALO, ASAP, BioImagene, HistomicsTK, Hamamatsu NDPA and DICOM
+  bulk annotations, and writes all but HALO, BioImagene and DICOM (Annotations
+  → Export), saying what each format couldn't hold. Whatever we don't
+  interpret is kept: unknown properties, a vendor's own blocks, a class's
+  codes, a layer's provenance, unknown keys. Tools match wsi-viewer's: point, line, arrow,
   polygon, rectangle, circle, freehand, plus select/delete; and square,
   ellipse and measure. Multi-select,
   locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
   (name, class, layer, color, lock; area, perimeter and length in µm).
   Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
-  (Boost license, vendored in `third_party/`), holes included.
+  (Boost license; wsi-annotations' copy), holes included.
 - **Autosave**: each slide's annotations are saved a moment after every
   change to `%LOCALAPPDATA%\WSILabs\OpenScope\annotations\`, keyed by a hash
   of the slide's content (so renamed, moved and read-only slides work), and
@@ -68,7 +74,11 @@ it includes MSVC, CMake and Ninja), Qt 6.7+ for MSVC 2022 x64
 time: CMake downloads libopentile, the release of
 [opentile-go](https://github.com/WSILabs/opentile-go)'s C library pinned in
 `cmake/libopentile.cmake` (version and SHA-256). Nothing here builds it.
-
+It also fetches wsi-annotations at the commit pinned in
+`cmake/wsiannotations.cmake` and builds its C++ library with ours. That
+repository is private, so git needs credentials for github.com (Git
+Credential Manager does it). To build against a local checkout, configure
+with `-DWSIANNOTATIONS_SOURCE_DIR=<checkout>`.
 ```
 setx QT_DIR C:\path\to\Qt\6.10.3\msvc2022_64   :: once (new terminals see it)
 .\build.cmd                    :: Release build in build\
@@ -101,8 +111,10 @@ artifact only.
 
 Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
-and from the libopentile archive's `LICENSE`, `NOTICE` and `licenses/`
-(every C library and Go module linked into libopentile.dll).
+from the libopentile archive's `LICENSE`, `NOTICE` and `licenses/`
+(every C library and Go module linked into libopentile.dll), and from
+wsi-annotations (its GPL-3.0-or-later `LICENSE`, and Clipper2's, yyjson's and
+pugixml's).
 
 ## Running
 
@@ -150,7 +162,12 @@ slide to the next. The Classes dock has visibility, color, counts and areas
 per class (including the unclassified shapes), and a "New shapes" picker for the class new shapes get. Ctrl+1-9 set the
 selected shapes' class (Ctrl+0 clears it), also under Annotations → Set
 Class and on the right-click menu. A shape is drawn in its own color if it
-has one, else its class's, else its layer's.
+has one, else its class's, else its layer's; a class can have no color
+(its right-click menu's No Color), and its shapes then take their layer's.
+When a slide with no saved annotations opens, the annotation file a
+vendor's app left beside it is loaded: `<slide>.ndpa` (NDP.view),
+`<stem>.xml` (ImageScope, ASAP, HALO) or `<stem>.geojson` (Annotations →
+Load Files Beside Slides turns this off).
 Editing, with the select tool: drag a selected shape to move it (arrow keys
 nudge it 1 px, Shift 10); drag its vertex handles (every ring, holes too;
 they show once you're zoomed in far enough), Shift+drag or double-click an
@@ -215,5 +232,6 @@ items say why in their tooltip; locked shapes are left alone.
 
 ```
 set OPENSCOPE_TEST_SLIDE=path\to\any.svs   :: for the tool tests
+set WSIANNOTATIONS_CORPUS=<wsi-annotations checkout>\corpus   :: optional: its fetched slides, for the NDPI offset test
 build\test_annotations.exe
 ```

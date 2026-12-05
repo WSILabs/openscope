@@ -1,17 +1,18 @@
 // Annotation model: GeoJSON features in level-0 pixel coordinates, grouped
 // in layers, with a uniform-grid spatial index and undoable edits.
 //
-// Formats (no new format of our own):
-//  - GeoJSON FeatureCollection, QuPath conventions (properties.objectType,
-//    properties.classification {name, color:[r,g,b]}); this is what we export
-//    for interchange.
-//  - wsi-viewer's layer file: {"layers":[{id, name, color, fillOpacity,
-//    strokeWidth, visible, opacity, type, features}]}, read and written as-is.
-// Locking follows QuPath (properties.isLocked); layers add a "locked" flag.
-// Feature properties we don't interpret (measurements, etc.) round-trip
-// unchanged. Features we create follow wsi-viewer: id "<tool>_<ms>",
-// properties name/created, arrows are LineStrings with type "arrow", circles
-// are 32-point polygons with a radius property.
+// The document is wsi-annotations' canonical model, spec 1.0 (its model.md):
+// wsi-viewer's layer list plus a class list, colors "#rrggbb". Files in other
+// formats (GeoJSON, QuPath, Aperio, NDPA, ASAP, ...) are read and written
+// through the library (AnnotationIO). A class's color lives only in the class
+// list (a feature's classification is just {name}); a class may have none,
+// and its features then take their layer's. Locking follows QuPath
+// (properties.isLocked); layers add a "locked" flag. Whatever we don't
+// interpret is kept: feature properties (measurements, a vendor's block), a
+// class's codes, a layer's provenance, and unknown class, layer and document
+// keys. Features we create follow wsi-viewer: id "<tool>_<ms>", properties
+// name/created, arrows are LineStrings with type "arrow", circles are
+// polygons with a radius property.
 #pragma once
 
 #include <QColor>
@@ -25,9 +26,12 @@
 #include <QString>
 #include <QUndoStack>
 
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+
+#include "AnnotationIO.h"
 
 using FeatureId = quint64;  // internal handle, stable for the session
 using LayerId = quint64;
@@ -52,7 +56,7 @@ struct Feature {
     QString name() const;
     QString className() const;
     // The feature's own color (properties.color, as QuPath's object
-    // color), else its classification's color, else invalid.
+    // color), else invalid.
     QColor ownColor() const;
     // QuPath's properties.isLocked.
     bool locked() const;
@@ -75,7 +79,10 @@ struct Feature {
 // gives it its color unless the shape has its own.
 struct PathClass {
     QString name;
-    QColor color;
+    QColor color;  // invalid: none, so its shapes take their layer's
+    // Every other key the document gave it (category, code, modifiers, and
+    // ones we don't know), written back as they came.
+    QJsonObject extra;
 };
 
 struct Layer {
@@ -89,6 +96,9 @@ struct Layer {
     bool locked = false;  // its features can't be edited or deleted
     QString type = QStringLiteral("canvas");  // wsi-viewer renderer hint, preserved
     std::vector<FeatureId> features;          // drawing order
+    // Every other key the document gave it (provenance, a vendor's block,
+    // and ones we don't know), written back as they came.
+    QJsonObject extra;
 };
 
 // Uniform grid over level-0 space; features are listed in every cell their
@@ -125,6 +135,10 @@ public:
     // labels. Read under the lock by the tile painters.
     void setUmPerPx(double v);
     double umPerPx() const { return m_umPerPx; }
+    // The open slide's geometry, for formats in physical units (NDPA) and the
+    // document's slide block; none when no slide is open.
+    void setSlideGeometry(std::optional<annio::SlideGeometry> g) { m_slideGeometry = std::move(g); }
+    const std::optional<annio::SlideGeometry>& slideGeometry() const { return m_slideGeometry; }
 
     // Layers (bottom to top).
     const std::vector<Layer>& layers() const { return m_layers; }
@@ -162,7 +176,7 @@ public:
     // Adds `name` if it's new (with `color`, else the remembered one, else
     // the next palette color).
     void ensureClass(const QString& name, QColor color = {});
-    // Also rewrites the color stored on the class's shapes, so exports match.
+    // An invalid color clears it: the class's shapes then take their layer's.
     void setClassColor(const QString& name, const QColor& c);
     void renameClass(const QString& from, const QString& to);  // and its shapes
     void removeClass(const QString& name);                     // its shapes become unclassified
@@ -176,7 +190,8 @@ public:
     void applyCurrentClass(Feature& f) const;
     // Sets (or with "", clears) the class of these shapes: one undo step.
     void setClassOf(const std::vector<FeatureId>& ids, const QString& name, const QString& text);
-    // The color a shape is drawn in: its own, else its class's, else its layer's.
+    // The color a shape is drawn in: its own, else its class's (when the
+    // class has one), else its layer's.
     QColor colorOf(const Feature& f) const;
 
     const Feature* feature(FeatureId id) const;
@@ -215,12 +230,18 @@ public:
     // Visible features entirely inside r, in drawing order.
     std::vector<FeatureId> visibleWithin(const QRectF& r) const;
 
-    // Files. Import adds layers (undo stack cleared); returns false + error.
-    bool importFile(const QString& path, QString* error);
-    bool exportGeoJSON(const QString& path, QString* error) const;    // QuPath-compatible
-    bool exportWsiViewer(const QString& path, QString* error) const;  // wsi-viewer layers
-    // The wsi-viewer layer document ({"layers": [...]}); keeps everything we
-    // model, so autosave uses it too.
+    // Files. Import reads any format wsi-annotations knows and adds its
+    // layers and classes (undo stack cleared); returns false + error. What
+    // the reader changed or skipped goes to `issues`.
+    bool importFile(const QString& path, QString* error, QList<annio::Note>* issues = nullptr);
+    // Adds a canonical document's classes and layers, and keeps its other
+    // keys (those already kept win). False when it added nothing.
+    bool importDocument(const QJsonObject& doc);
+    // Writes the document as `format`; what the format couldn't hold goes
+    // to `drops`.
+    bool exportFile(const QString& path, annio::Format format, QString* error, QList<annio::Note>* drops = nullptr) const;
+    // The canonical document (spec 1.0): everything we model and everything
+    // we kept, so autosave uses it too.
     QJsonObject layersJson() const;
 
     // Synthetic polygons for benchmarks, scattered over `area`.
@@ -254,7 +275,12 @@ private:
     friend class RemoveFeaturesCmd;
     friend class ModifyFeaturesCmd;
     friend class RemoveLayerCmd;
-    void noteClass(const Feature& f);  // adds a shape's class to the list if it's new
+    // Adds a shape's class to the list if it's new, and takes any color off
+    // its classification.
+    void noteClass(Feature& f);
+    // Adds `name` if it's new: with `c`, else the remembered color, else the
+    // next palette color.
+    void noteClass(const QString& name, QColor c);
     void layerPropertyChanged(bool repaint);
     bool shown(const Feature& f) const;  // layer and class visible
     Feature replaceFeature(FeatureId id, Feature f);
@@ -266,11 +292,12 @@ private:
     Feature takeFeature(FeatureId id, size_t* order = nullptr);
     Layer* layerMut(LayerId uid);
     LayerId importLayerJson(const QJsonObject& o);
-    LayerId importFeatures(const QJsonArray& feats, const QString& name);
 
     QUndoStack m_undo;
     mutable QReadWriteLock m_lock{QReadWriteLock::Recursive};
     double m_umPerPx = 0;
+    std::optional<annio::SlideGeometry> m_slideGeometry;
+    QJsonObject m_docExtra;  // the document's keys we don't model (its slide block, ...)
     std::vector<Layer> m_layers;
     std::unordered_map<FeatureId, Feature> m_features;
     SpatialGrid m_grid;

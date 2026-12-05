@@ -323,10 +323,18 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     if (m_colorAct->isChecked()) s->setColorManagement(true);
     m_ann->clear();
     m_ann->setUmPerPx(s->mppX() > 0 && s->mppY() > 0 ? std::sqrt(s->mppX() * s->mppY()) : 0);
+    annio::SlideGeometry geo;
+    geo.width = s->size().width();
+    geo.height = s->size().height();
+    geo.mppX = s->mppX();
+    geo.mppY = s->mppY();
+    geo.hasOffset = s->slideCenterOffsetNm(&geo.offsetXnm, &geo.offsetYnm);
+    m_ann->setSlideGeometry(geo);
     m_view->setSlide(std::move(s));
     // This slide's annotations from last time.
     m_slideKey = autosave::slideKey(path);
     m_tool->editor()->slideKey = m_slideKey;
+    const bool saved = QFileInfo::exists(autosave::fileFor(m_slideKey));
     if (m_autosave) {
         m_restoring = true;
         QString aerr;
@@ -335,6 +343,8 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
         m_restoring = false;
         refreshLayers();
     }
+    // Nothing saved for it yet: the annotations a vendor's app left beside it.
+    if (!saved && !m_benchLayout && m_sidecarAct->isChecked()) loadSidecars(path);
     setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(QFileInfo(path).fileName()));
     startThumbnail();
     updateStatus();
@@ -344,6 +354,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
 void MainWindow::closeSlide() {
     flushAutosave();
     m_ann->clear();
+    m_ann->setSlideGeometry(std::nullopt);
     m_slideKey.clear();
     m_tool->editor()->slideKey.clear();
     stopThumbnail();
@@ -862,7 +873,7 @@ void MainWindow::buildAnnotationUi() {
         QHash<QString, QColor> remembered = m_ann->rememberedColors();
         bool grew = false;
         for (const PathClass& c : m_ann->classes())
-            if (remembered.value(c.name) != c.color) {
+            if (c.color.isValid() && remembered.value(c.name) != c.color) {
                 remembered.insert(c.name, c.color);
                 grew = true;
             }
@@ -874,8 +885,16 @@ void MainWindow::buildAnnotationUi() {
     });
     menu->addSeparator();
     m_annActs << menu->addAction(tr("&Import…"), this, &MainWindow::importAnnotations);
-    m_annActs << menu->addAction(tr("&Export GeoJSON (QuPath)…"), this, [this] { exportAnnotations(false); });
-    m_annActs << menu->addAction(tr("Export &wsi-viewer Layers…"), this, [this] { exportAnnotations(true); });
+    QMenu* exportMenu = menu->addMenu(tr("&Export"));
+    for (const annio::FormatInfo& f : annio::exportFormats())
+        exportMenu->addAction(f.label, this, [this, format = f.format] { exportAnnotations(format); });
+    m_annActs << exportMenu->menuAction();
+    m_sidecarAct = menu->addAction(tr("&Load Files Beside Slides"));
+    m_sidecarAct->setCheckable(true);
+    m_sidecarAct->setChecked(QSettings().value("annotations/loadSidecars", true).toBool());
+    m_sidecarAct->setToolTip(tr("When a slide with no saved annotations opens, load the annotation file beside it "
+                                "(an ImageScope .xml, an NDP.view .ndpa, a .geojson)"));
+    connect(m_sidecarAct, &QAction::toggled, this, [](bool on) { QSettings().setValue("annotations/loadSidecars", on); });
     menu->addSeparator();
     m_annActs << menu->addAction(tr("&New Layer"), this, [this] { m_layersPanel->newLayer(); });
     m_annActs << menu->addAction(tr("&Clear All…"), this, [this] {
@@ -1066,27 +1085,76 @@ bool MainWindow::askParams(ops::Op op, ops::Params* p) {
 
 void MainWindow::refreshLayers() { m_layersPanel->refresh(); }
 
-void MainWindow::importAnnotations() {
-    const QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
-    const QString path = QFileDialog::getOpenFileName(this, tr("Import Annotations"), dir,
-                                                      tr("GeoJSON / wsi-viewer (*.geojson *.json);;All files (*)"));
-    if (path.isEmpty()) return;
-    QString err;
-    if (!m_ann->importFile(path, &err)) QMessageBox::warning(this, tr("Couldn't import annotations"), err);
-    refreshLayers();
+// A message box listing notes (a reader's issues, a writer's drops): a
+// summary, with every one under Show Details.
+static void showNotes(QWidget* parent, const QString& title, const QString& text, const QList<annio::Note>& notes) {
+    QMessageBox box(QMessageBox::Information, title, text, QMessageBox::Ok, parent);
+    box.setInformativeText(annio::summarize(notes));
+    box.setDetailedText(annio::details(notes));
+    box.exec();
 }
 
-void MainWindow::exportAnnotations(bool wsiViewer) {
-    const QString base = m_view->slide() ? QFileInfo(m_view->slide()->path()).completeBaseName() : QStringLiteral("annotations");
+void MainWindow::importAnnotations() {
     const QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
-    const QString path = QFileDialog::getSaveFileName(
-        this, wsiViewer ? tr("Export wsi-viewer Layers") : tr("Export GeoJSON"),
-        QDir(dir).filePath(base + (wsiViewer ? QStringLiteral("_annotations.json") : QStringLiteral(".geojson"))),
-        wsiViewer ? tr("wsi-viewer layers (*.json)") : tr("GeoJSON (*.geojson *.json)"));
+    const QString path = QFileDialog::getOpenFileName(this, tr("Import Annotations"), dir, annio::importFilter());
     if (path.isEmpty()) return;
     QString err;
-    const bool ok = wsiViewer ? m_ann->exportWsiViewer(path, &err) : m_ann->exportGeoJSON(path, &err);
-    if (!ok) QMessageBox::warning(this, tr("Couldn't export annotations"), err);
+    QList<annio::Note> issues;
+    const bool ok = m_ann->importFile(path, &err, &issues);
+    refreshLayers();
+    if (!ok) {
+        QMessageBox::warning(this, tr("Couldn't import annotations"), err);
+        return;
+    }
+    if (!issues.isEmpty())
+        showNotes(this, tr("Imported annotations"),
+                  tr("%1 was imported, with %n change(s) or problem(s) along the way:", nullptr, int(issues.size()))
+                      .arg(QFileInfo(path).fileName()),
+                  issues);
+}
+
+void MainWindow::exportAnnotations(annio::Format format) {
+    const annio::FormatInfo& info = annio::formatInfo(format);
+    const QString slidePath = m_view->slide() ? m_view->slide()->path() : QString();
+    const QString base = slidePath.isEmpty() ? QStringLiteral("annotations") : QFileInfo(slidePath).completeBaseName();
+    const QString dir = slidePath.isEmpty() ? QString() : QFileInfo(slidePath).absolutePath();
+    // NDP.view looks for <slide>.ndpa beside the slide.
+    const QString name = format == annio::Format::Ndpa && !slidePath.isEmpty() ? QFileInfo(slidePath).fileName() + QStringLiteral(".ndpa")
+                                                                               : base + info.suffix;
+    const QString path = QFileDialog::getSaveFileName(this, info.title, QDir(dir).filePath(name), info.filter);
+    if (path.isEmpty()) return;
+    QString err;
+    QList<annio::Note> drops;
+    if (!m_ann->exportFile(path, format, &err, &drops)) {
+        QMessageBox::warning(this, tr("Couldn't export annotations"), err);
+        return;
+    }
+    if (!drops.isEmpty())
+        showNotes(this, info.title,
+                  tr("%1 was written, but the format couldn't hold everything (%n item(s) left out):", nullptr, int(drops.size()))
+                      .arg(QFileInfo(path).fileName()),
+                  drops);
+    else
+        statusBar()->showMessage(tr("Exported %1").arg(QDir::toNativeSeparators(path)), 5000);
+}
+
+void MainWindow::loadSidecars(const QString& slidePath) {
+    QStringList loaded;
+    int issues = 0;
+    for (const QString& p : annio::sidecarsFor(slidePath)) {
+        QString err;
+        QList<annio::Note> notes;
+        if (m_ann->importFile(p, &err, &notes)) {
+            loaded << QFileInfo(p).fileName();
+            issues += int(notes.size());
+        }
+    }
+    if (loaded.isEmpty()) return;
+    refreshLayers();
+    statusBar()->showMessage(issues ? tr("Loaded annotations from %1 (%n change(s) or problem(s); use Import to see them)", nullptr, issues)
+                                          .arg(loaded.join(QStringLiteral(", ")))
+                                    : tr("Loaded annotations from %1").arg(loaded.join(QStringLiteral(", "))),
+                             10000);
 }
 
 void MainWindow::closeEvent(QCloseEvent* e) {
