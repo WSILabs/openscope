@@ -1,8 +1,7 @@
 # wsi-annotations: annotation file I/O (the canonical model, spec 1.0, and the
 # vendor formats), linked as its C++ library, wsiannotations_core
 # (https://github.com/WSILabs/wsi-annotations). Configure fetches the pinned
-# commit with git; the repository is private, so git needs credentials for
-# github.com (Git Credential Manager on a dev machine, a token in CI).
+# commit with git; the repository is public, so no credentials are needed.
 #
 # To build against a local checkout instead (to try a change to the library),
 # set WSIANNOTATIONS_SOURCE_DIR to it.
@@ -10,8 +9,8 @@
 # Its Clipper2 (2.0.1) is the one our geometry code uses too: the target
 # `clipper2`. Linking a second static copy would clash.
 
-# Tag spec-1.0.
-set(WSIANNOTATIONS_COMMIT "e09da8c8427ebe668e01afb0f58b12e72c096ab0")
+# master after spec-1.0, with the vendor writers using the class color (#46).
+set(WSIANNOTATIONS_COMMIT "3299fc2a4b13ff1324f4af1e73e97e78d99c36ff")
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
     "Local wsi-annotations checkout; empty = fetch commit ${WSIANNOTATIONS_COMMIT}")
@@ -55,7 +54,7 @@ endforeach()
 if(WSIANNOTATIONS_SOURCE_DIR)
     file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_SOURCE_DIR} (local checkout)\n")
 else()
-    file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_COMMIT} (spec-1.0)\n")
+    file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_COMMIT} (spec 1.0)\n")
 endif()
 
 # The library's conformance corpus, for the tests.
