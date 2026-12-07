@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "Annotations.h"
+#include "AppPaths.h"
 #include "Bench.h"
 #include "CrashHandler.h"
 #include "MainWindow.h"
@@ -20,10 +21,14 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("OpenScope"));
     QApplication::setOrganizationName(QStringLiteral("WSILabs"));
+    QApplication::setApplicationVersion(QStringLiteral(OPENSCOPE_VERSION));
+    apppaths::init();  // portable mode: settings and data in data\ beside the exe
+    if (apppaths::portable()) setCrashLogDir(apppaths::dataDir().toStdWString());
 
     QCommandLineParser cli;
     cli.setApplicationDescription(QStringLiteral("OpenScope whole-slide image viewer (Qt prototype)"));
     cli.addHelpOption();
+    cli.addVersionOption();
     cli.addPositionalArgument(QStringLiteral("slide"), QStringLiteral("Slide to open"));
     QCommandLineOption benchOpt(QStringLiteral("bench"), QStringLiteral("Run a benchmark: tour or pan"), QStringLiteral("kind"));
     QCommandLineOption outOpt(QStringLiteral("out"), QStringLiteral("Write benchmark JSON to a file"), QStringLiteral("path"));

@@ -1,6 +1,8 @@
 // On an unhandled exception (access violation etc.), print a symbolized stack
-// trace to stderr and to openscope-crash.txt next to the exe, then let
-// Windows terminate the process. Needs the PDB beside the exe for names.
+// trace to stderr and to openscope-crash.txt, then let Windows terminate the
+// process. The file goes to the first folder that takes it: the one given to
+// setCrashLogDir (portable mode's data folder), the exe's, then %TEMP%.
+// Needs the PDB beside the exe for names.
 #include "CrashHandler.h"
 
 #ifdef _WIN32
@@ -9,8 +11,12 @@
 
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 
 namespace {
+
+constexpr DWORD kPathMax = 32768;  // long paths
+wchar_t g_logDir[kPathMax] = L"";
 
 void writeTrace(FILE* out, EXCEPTION_POINTERS* ep) {
     HANDLE proc = GetCurrentProcess();
@@ -56,14 +62,26 @@ void writeTrace(FILE* out, EXCEPTION_POINTERS* ep) {
 
 LONG WINAPI onCrash(EXCEPTION_POINTERS* ep) {
     writeTrace(stderr, ep);
-    char path[MAX_PATH];
-    if (GetModuleFileNameA(nullptr, path, MAX_PATH)) {
-        if (char* slash = std::strrchr(path, '\\')) {
-            FILE* f = nullptr;
-            if (strcpy_s(slash + 1, size_t(path + MAX_PATH - (slash + 1)), "openscope-crash.txt") == 0 && fopen_s(&f, path, "w") == 0 && f) {
-                writeTrace(f, ep);
-                std::fclose(f);
-            }
+    // Static: the handler may run on a nearly exhausted stack.
+    static wchar_t exeDir[kPathMax], tempDir[kPathMax], path[kPathMax];
+    const DWORD n = GetModuleFileNameW(nullptr, exeDir, kPathMax);
+    wchar_t* slash = n > 0 && n < kPathMax ? std::wcsrchr(exeDir, L'\\') : nullptr;
+    if (slash)
+        *slash = L'\0';
+    else
+        exeDir[0] = L'\0';
+    const DWORD t = GetTempPathW(kPathMax, tempDir);
+    if (t == 0 || t >= kPathMax) tempDir[0] = L'\0';
+    for (const wchar_t* dir : {static_cast<const wchar_t*>(g_logDir), static_cast<const wchar_t*>(exeDir), static_cast<const wchar_t*>(tempDir)}) {
+        if (!dir[0]) continue;
+        const size_t len = std::wcslen(dir);
+        const wchar_t* sep = dir[len - 1] == L'\\' ? L"" : L"\\";
+        FILE* f = nullptr;
+        if (swprintf_s(path, kPathMax, L"%s%sopenscope-crash.txt", dir, sep) > 0 && _wfopen_s(&f, path, L"w") == 0 && f) {
+            writeTrace(f, ep);
+            std::fclose(f);
+            std::fwprintf(stderr, L"crash log: %s\n", path);
+            break;
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -72,6 +90,14 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* ep) {
 }  // namespace
 
 void installCrashHandler() { SetUnhandledExceptionFilter(onCrash); }
+
+void setCrashLogDir(const std::wstring& dir) {
+    if (dir.size() >= kPathMax) return;
+    wcscpy_s(g_logDir, kPathMax, dir.c_str());
+    for (wchar_t* c = g_logDir; *c; ++c)
+        if (*c == L'/') *c = L'\\';
+}
 #else
 void installCrashHandler() {}
+void setCrashLogDir(const std::wstring&) {}
 #endif

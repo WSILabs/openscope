@@ -4,9 +4,21 @@
 # runtime (signed by Microsoft). Run after build.cmd.
 #
 #   QT_DIR=.../Qt/6.10.3/msvc2022_64 ./package.sh [version]
+#
+# The version defaults to the build's (OPENSCOPE_VERSION in CMake); a
+# different one is refused, so the zip's name matches the exe's.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${1:-0.0.1}"
+BUILT="$(sed -n 's/^OPENSCOPE_VERSION:STRING=//p' build/CMakeCache.txt 2>/dev/null | tr -d '\r')"
+if [ -z "$BUILT" ]; then
+    echo "package.sh: no build/CMakeCache.txt with OPENSCOPE_VERSION (run build.cmd first)" >&2
+    exit 1
+fi
+VERSION="${1:-$BUILT}"
+if [ "$VERSION" != "$BUILT" ]; then
+    echo "package.sh: asked for $VERSION but the build is $BUILT (configure with -DOPENSCOPE_VERSION=$VERSION)" >&2
+    exit 1
+fi
 QT_DIR="${QT_DIR:-$HOME/tools/Qt/6.10.3/msvc2022_64}"
 QT_DIR="$(cygpath -u "$QT_DIR" 2>/dev/null || echo "$QT_DIR")"  # CI passes a Windows path
 VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
@@ -29,6 +41,20 @@ fi
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
 cp build/openscope-qt.exe build/libopentile.dll "$OUT/"
+# Portable by default: a data folder beside the exe holds the settings and
+# autosaves (src/AppPaths.h).
+mkdir -p "$OUT/data"
+sed 's/$/\r/' > "$OUT/data/README.txt" <<'EOF'
+OpenScope keeps its settings (WSILabs\OpenScope.ini) and annotation
+autosaves (annotations\) in this folder, so they travel with it.
+
+To move to a new version, copy this folder's contents into the new
+version's data folder.
+
+Without this folder, OpenScope uses the usual per-user places instead: the
+registry (HKEY_CURRENT_USER\Software\WSILabs\OpenScope) and
+%LOCALAPPDATA%\WSILabs\OpenScope.
+EOF
 "$QT_DIR/bin/windeployqt" --release --no-translations --no-system-d3d-compiler \
     --no-opengl-sw --no-compiler-runtime "$OUT/openscope-qt.exe" >/dev/null
 # windeployqt adds network/TLS/icon-engine/image plugins we never load, and a

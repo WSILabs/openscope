@@ -6,6 +6,7 @@
 #include <cmath>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -19,6 +20,7 @@
 
 #include "AnnotationTools.h"
 #include "Annotations.h"
+#include "AppPaths.h"
 #include "Autosave.h"
 #include "Geometry.h"
 #include "Operations.h"
@@ -110,6 +112,7 @@ private slots:
     void currentClassOnNewShapes();
     void locking();
     void autosaveRoundTrip();
+    void portableMode();
     void vertexEdits();
     void canceledEditLeavesNoUndo();
 
@@ -1195,6 +1198,58 @@ void TestAnnotations::autosaveRoundTrip() {
     QVERIFY(!QFileInfo::exists(autosave::fileFor(key)));
     AnnotationModel none;
     QVERIFY(!autosave::restore(none, key, &err));
+}
+
+void TestAnnotations::portableMode() {
+    QStandardPaths::setTestModeEnabled(true);  // keep out of the real app data
+    const QString org = QCoreApplication::organizationName();
+    QCoreApplication::setOrganizationName("WSILabsPortableTest");
+    QSettings(QSettings::NativeFormat, QSettings::UserScope, "WSILabsPortableTest", QCoreApplication::applicationName()).clear();
+    QTemporaryDir app;
+    const auto done = qScopeGuard([&] {
+        QSettings::setDefaultFormat(QSettings::NativeFormat);
+        apppaths::init(app.filePath("nowhere"));
+#ifdef Q_OS_WIN
+        QSettings("HKEY_CURRENT_USER\\Software", QSettings::NativeFormat).remove("WSILabsPortableTest");
+#else
+        QSettings(QSettings::NativeFormat, QSettings::UserScope, "WSILabsPortableTest", QCoreApplication::applicationName()).clear();
+#endif
+        QCoreApplication::setOrganizationName(org);
+    });
+
+    // Before: no data folder, so the usual places. A setting and an autosave
+    // there, to be found after.
+    apppaths::init(app.path());
+    QVERIFY(!apppaths::portable());
+    QSettings(QSettings::NativeFormat, QSettings::UserScope, "WSILabsPortableTest", QCoreApplication::applicationName())
+        .setValue("view/gpuCacheMB", 768);
+    AnnotationModel m;
+    m.add(makeSquare(0, 0, 10), "a");
+    const QString key = QStringLiteral("0123456789abcdef01234567");
+    QString err;
+    QVERIFY2(autosave::save(m, key, app.filePath("slide.svs"), &err), qPrintable(err));
+    const QString userFile = autosave::fileFor(key);
+    const auto removeUserFile = qScopeGuard([&] { QFile::remove(userFile); });
+
+    QVERIFY(QDir(app.path()).mkdir("data"));
+    apppaths::init(app.path());
+    QVERIFY(apppaths::portable());
+    const QString data = QDir::cleanPath(app.filePath("data"));
+    QCOMPARE(apppaths::dataDir(), data);
+    // Settings: an ini file in data, with the registry's settings copied in.
+    QSettings st;
+    QVERIFY2(st.fileName().startsWith(data + "/"), qPrintable(st.fileName()));
+    QCOMPARE(st.value("view/gpuCacheMB").toInt(), 768);
+    // Autosaves: written to data\annotations, and found in the user folder
+    // until then.
+    QCOMPARE(autosave::folder(), data + "/annotations");
+    QCOMPARE(autosave::savedFile(key), userFile);
+    AnnotationModel r;
+    QVERIFY2(autosave::restore(r, key, &err), qPrintable(err));
+    QCOMPARE(r.featureCount(), size_t(1));
+    QVERIFY2(autosave::save(r, key, app.filePath("slide.svs"), &err), qPrintable(err));
+    QCOMPARE(autosave::savedFile(key), data + "/annotations/" + key + ".json");
+    QVERIFY(QFileInfo::exists(userFile));  // left as it was
 }
 
 void TestAnnotations::vertexEdits() {

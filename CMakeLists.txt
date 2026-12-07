@@ -21,6 +21,7 @@ qt_add_library(openscope_core STATIC
     src/Annotations.cpp src/Annotations.h
     src/AnnotationIO.cpp src/AnnotationIO.h
     src/AnnotationTools.cpp src/AnnotationTools.h
+    src/AppPaths.cpp src/AppPaths.h
     src/Autosave.cpp src/Autosave.h
     src/Geometry.cpp src/Geometry.h
     src/PropertiesPanel.cpp src/PropertiesPanel.h
@@ -57,8 +58,27 @@ if(MSVC)
     target_link_libraries(openscope_core PUBLIC dbghelp)
 endif()
 
+# The release version (CI passes the tag's, e.g. 0.1.0 or 0.1.0-rc1): shown in
+# About and --version, and in the exe's version resource.
+set(OPENSCOPE_VERSION "${PROJECT_VERSION}" CACHE STRING "Version shown in the app and the exe's properties")
+if(NOT OPENSCOPE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+    message(FATAL_ERROR "OPENSCOPE_VERSION=${OPENSCOPE_VERSION} doesn't start with major.minor.patch")
+endif()
+set(OPENSCOPE_VERSION_NUMERIC "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+
 qt_add_executable(openscope-qt WIN32 src/main.cpp)
 target_link_libraries(openscope-qt PRIVATE openscope_core)
+target_compile_definitions(openscope-qt PRIVATE OPENSCOPE_VERSION="${OPENSCOPE_VERSION}")
+if(WIN32)
+    # Version resource (Properties > Details) and, once there is one, the
+    # icon: resources/openscope.ico.
+    set(OPENSCOPE_RC_ICON "")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/openscope.ico")
+        set(OPENSCOPE_RC_ICON "IDI_ICON1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/resources/openscope.ico\"")
+    endif()
+    configure_file(src/openscope.rc.in "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc" @ONLY)
+    target_sources(openscope-qt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc")
+endif()
 if(MSVC)
     # Keep a PDB for Release builds so crash traces have names and lines.
     target_link_options(openscope-qt PRIVATE /DEBUG /OPT:REF /OPT:ICF)

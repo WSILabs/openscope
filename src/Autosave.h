@@ -1,5 +1,6 @@
-// Annotation autosave: each slide's annotations live in the app's local data
-// folder (%LOCALAPPDATA%\WSILabs\OpenScope\annotations on Windows), keyed by
+// Annotation autosave: each slide's annotations live in the app's data folder
+// (%LOCALAPPDATA%\WSILabs\OpenScope\annotations on Windows, or data\annotations
+// next to the exe in portable mode; see AppPaths.h), keyed by
 // the slide's content rather than its path, so a renamed or moved slide
 // still finds them and slides on read-only shares work. Export is for
 // sharing; this is just so nothing is lost.
@@ -19,6 +20,9 @@ namespace autosave {
 QString slideKey(const QString& slidePath);
 QString folder();
 QString fileFor(const QString& key);
+// The slide's saved annotations: fileFor(key) or, in portable mode, a file
+// saved in the per-user folder before the app went portable. Empty if none.
+QString savedFile(const QString& key);
 
 // Writes the model's annotations for the slide with this key (removes the
 // file when there are none); `slidePath` is recorded as a hint. Returns

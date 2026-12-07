@@ -41,21 +41,7 @@ jobs:
           modules: qtshadertools
           cache: true
 
-      # pwsh, not bash: Git Bash's coreutils `link` would shadow MSVC's link.exe.
-      - name: Build
-        shell: pwsh
-        run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      # The tool tests need a slide and skip without one; the rest run.
-      - name: Test
-        shell: pwsh
-        run: ctest --test-dir build --output-on-failure
-
+      # Built into the exe (About, --version, its version resource).
       - name: Version
         id: version
         shell: bash
@@ -65,6 +51,22 @@ jobs:
           else
             echo "version=0.0.0-dev.$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
           fi
+
+      # pwsh, not bash: Git Bash's coreutils `link` would shadow MSVC's link.exe.
+      - name: Build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DOPENSCOPE_VERSION="${{ steps.version.outputs.version }}"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # The tool tests need a slide and skip without one; the rest run.
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure
 
       - name: Package
         shell: bash

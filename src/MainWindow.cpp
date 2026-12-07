@@ -41,6 +41,7 @@
 #include <iterator>
 
 #include "AnnotationTools.h"
+#include "AppPaths.h"
 #include "Autosave.h"
 #include "Icons.h"
 #include "Annotations.h"
@@ -200,7 +201,7 @@ MainWindow::MainWindow() {
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&About"), this, [this] {
         QMessageBox::about(this, tr("About OpenScope"),
-                           tr("<b>OpenScope</b> (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
+                           tr("<b>OpenScope</b> %1 (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
                               "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 4/10/20/40× objectives. "
                               "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop. "
                               "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
@@ -217,7 +218,11 @@ MainWindow::MainWindow() {
                               "Hold or right-click a tool for its versions; pressing its key again cycles them. "
 
                               "Annotations are saved automatically for each slide; export them to share.<br><br>"
-                              "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0."));
+                              "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0.<br><br>%2")
+                               .arg(QCoreApplication::applicationVersion(),
+                                    apppaths::portable()
+                                        ? tr("Portable: settings and annotations are kept in %1.").arg(QDir::toNativeSeparators(apppaths::dataDir()).toHtmlEscaped())
+                                        : tr("Annotations are kept in %1.").arg(QDir::toNativeSeparators(autosave::folder()).toHtmlEscaped())));
     });
 
     // Status bar
@@ -334,7 +339,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     // This slide's annotations from last time.
     m_slideKey = autosave::slideKey(path);
     m_tool->editor()->slideKey = m_slideKey;
-    const bool saved = QFileInfo::exists(autosave::fileFor(m_slideKey));
+    const bool saved = !autosave::savedFile(m_slideKey).isEmpty();
     if (m_autosave) {
         m_restoring = true;
         QString aerr;

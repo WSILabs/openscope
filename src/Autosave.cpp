@@ -9,11 +9,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 #include <algorithm>
 
 #include "Annotations.h"
+#include "AppPaths.h"
 
 namespace autosave {
 
@@ -46,11 +46,21 @@ QString slideKey(const QString& slidePath) {
 }
 
 QString folder() {
-    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(QStringLiteral("annotations"));
+    return QDir(apppaths::appDataDir()).filePath(QStringLiteral("annotations"));
 }
 
 QString fileFor(const QString& key) {
     return key.isEmpty() ? QString() : QDir(folder()).filePath(key + QStringLiteral(".json"));
+}
+
+QString savedFile(const QString& key) {
+    const QString path = fileFor(key);
+    if (path.isEmpty()) return {};
+    if (QFileInfo::exists(path)) return path;
+    if (!apppaths::portable()) return {};
+    // Saved before the app went portable.
+    const QString user = QDir(apppaths::userAppDataDir()).filePath(QStringLiteral("annotations/%1.json").arg(key));
+    return QFileInfo::exists(user) ? user : QString();
 }
 
 bool save(const AnnotationModel& m, const QString& key, const QString& slidePath, QString* error) {
@@ -87,8 +97,8 @@ bool save(const AnnotationModel& m, const QString& key, const QString& slidePath
 }
 
 bool restore(AnnotationModel& m, const QString& key, QString* error) {
-    const QString path = fileFor(key);
-    if (path.isEmpty() || !QFileInfo::exists(path)) return false;
+    const QString path = savedFile(key);
+    if (path.isEmpty()) return false;
     return m.importFile(path, error);
 }
 

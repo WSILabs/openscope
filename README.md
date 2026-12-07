@@ -32,7 +32,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
   (Boost license; wsi-annotations' copy), holes included.
 - **Autosave**: each slide's annotations are saved a moment after every
-  change to `%LOCALAPPDATA%\WSILabs\OpenScope\annotations\`, keyed by a hash
+  change to the annotations folder (see Portable mode below), keyed by a hash
   of the slide's content (so renamed, moved and read-only slides work), and
   come back when the slide is opened again. Export is for sharing.
   Annotations are painted with QPainter into slide-anchored 256-px tiles at
@@ -41,7 +41,15 @@ Goals: maximum viewing performance, and annotations that don't fight us.
 - Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
   at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
   toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libopentile),
-  built-in benchmarks, a crash handler that writes a symbolized stack.
+  built-in benchmarks, a crash handler that writes a symbolized stack
+  (`openscope-crash.txt`, in `data\`, else beside the exe, else `%TEMP%`).
+- **Portable mode**: when a writable `data` folder sits beside the exe (the
+  release zip ships one), settings go to `data\WSILabs\OpenScope.ini` and
+  autosaves to `data\annotations\`, so they travel with the folder. The first
+  portable start copies the registry's settings into the ini, and autosaves
+  from before are still found. Without `data`, the usual per-user places:
+  the registry (`HKCU\Software\WSILabs\OpenScope`) and
+  `%LOCALAPPDATA%\WSILabs\OpenScope\annotations\`. About shows which.
 
 ## Numbers (Iris 540 laptop GPU, 1380×790 @2x, scan_616_.svs)
 
@@ -107,7 +115,10 @@ MSVC and the pinned libopentile release. Pushing a `v*` tag
 (`git tag v0.1.0 && git push origin v0.1.0`) publishes a GitHub release with
 the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
 prerelease. Running it from the Actions tab makes the same build as an
-artifact only.
+artifact only. The tag's version goes into the exe (`-DOPENSCOPE_VERSION`:
+About, `--version`, and Properties → Details); a local build is the
+`project()` version. `package.sh` names the zip after the build's version.
+For an exe icon, add `resources/openscope.ico`; CMake picks it up.
 
 Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
