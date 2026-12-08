@@ -34,7 +34,7 @@ terms. The DirectX Shader Compiler is open source
 
 wsi-annotations
 ---------------
-Annotation file reading and writing, (c) Toby Cornish Consulting LLC, the
+Annotation file reading and writing, (c) Toby C. Cornish, the
 maker of OpenScope, commit @WSIANNOTATIONS_VERSION@. Its license is in
 LICENSES\wsi-annotations\LICENSE.txt.
 Statically linked, with yyjson (MIT) and pugixml (MIT), whose license texts
@@ -58,7 +58,7 @@ LICENSES\FontAwesome-LICENSE.txt.
 
 libopentile.dll
 ---------------
-libopentile is the C library of opentile-go, (c) Toby Cornish Consulting LLC, with the
+libopentile is the C library of opentile-go, (c) Toby C. Cornish, with the
 components below linked in. Its LICENSE and NOTICE are in
 LICENSES\libopentile\, and each component's license text is in
 LICENSES\libopentile\licenses\.

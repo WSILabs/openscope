@@ -249,7 +249,7 @@ build\test_annotations.exe
 
 ## License
 
-Copyright 2026 Toby Cornish Consulting LLC. All rights reserved. Proprietary: see
+Copyright 2026 Toby C. Cornish. All rights reserved. Proprietary: see
 [LICENSE](LICENSE) and [WSILabs licensing](https://github.com/WSILabs/.github/blob/main/LICENSING.md).
 Third-party code keeps its own license.
 
