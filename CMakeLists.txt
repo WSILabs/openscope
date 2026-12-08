@@ -70,14 +70,15 @@ qt_add_executable(openscope-qt WIN32 src/main.cpp)
 target_link_libraries(openscope-qt PRIVATE openscope_core)
 target_compile_definitions(openscope-qt PRIVATE OPENSCOPE_VERSION="${OPENSCOPE_VERSION}")
 if(WIN32)
-    # Version resource (Properties > Details) and, once there is one, the
-    # icon: resources/openscope.ico.
-    set(OPENSCOPE_RC_ICON "")
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/openscope.ico")
-        set(OPENSCOPE_RC_ICON "IDI_ICON1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/resources/openscope.ico\"")
-    endif()
+    # Version resource (Properties > Details) and the icon (made from
+    # resources/openscope.svg; see README). IDI_ICON1 is also the name Qt
+    # looks for as the windows' default icon.
+    set(_ico "${CMAKE_CURRENT_SOURCE_DIR}/resources/openscope.ico")
+    set(OPENSCOPE_RC_ICON "IDI_ICON1 ICON \"${_ico}\"")
     configure_file(src/openscope.rc.in "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc" @ONLY)
     target_sources(openscope-qt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc")
+    # The resource compiler's input isn't scanned for files it includes.
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/openscope.rc" PROPERTIES OBJECT_DEPENDS "${_ico}")
 endif()
 if(MSVC)
     # Keep a PDB for Release builds so crash traces have names and lines.

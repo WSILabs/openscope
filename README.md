@@ -118,7 +118,9 @@ prerelease. Running it from the Actions tab makes the same build as an
 artifact only. The tag's version goes into the exe (`-DOPENSCOPE_VERSION`:
 About, `--version`, and Properties → Details); a local build is the
 `project()` version. `package.sh` names the zip after the build's version.
-For an exe icon, add `resources/openscope.ico`; CMake picks it up.
+The exe's icon, `resources/openscope.ico`, is made from
+`resources/openscope.svg` with ImageMagick:
+`magick -background none -density 192 resources/openscope.svg -define icon:auto-resize=256,64,48,40,32,24,20,16 resources/openscope.ico`.
 
 Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)

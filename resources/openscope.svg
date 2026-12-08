@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512"><title>WSILabs viewer pyramid</title>
+<!-- Scaled 95% about the center so the halo fits. -->
+<g transform="translate(256 256) scale(0.95) translate(-256 -256) translate(-64 -46)">
+  <!-- One white halo behind all three layers, so the icon reads on dark
+       backgrounds and the gaps between layers get a single outline. -->
+  <g fill="#FFFFFF" stroke="#FFFFFF" stroke-width="32" stroke-linejoin="round">
+    <path d="M320 72 447 152 320 227 193 152Z"/>
+    <path d="M131 259 236 198 320 246 404 198 509 259 320 370Z"/>
+    <path d="M79 385 190 317 320 389 450 317 561 385 320 533Z"/>
+  </g>
+  <path fill="#101010" d="M320 72 447 152 320 227 193 152Z"/>
+  <path fill="#1000FF" d="M131 259 236 198 320 246 404 198 509 259 320 370Z"/>
+  <path fill="#101010" d="M79 385 190 317 320 389 450 317 561 385 320 533Z"/>
+</g></svg>
