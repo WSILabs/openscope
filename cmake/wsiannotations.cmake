@@ -9,8 +9,8 @@
 # Its Clipper2 (2.0.1) is the one our geometry code uses too: the target
 # `clipper2`. Linking a second static copy would clash.
 
-# master after spec-1.0, with the vendor writers using the class color (#46).
-set(WSIANNOTATIONS_COMMIT "3299fc2a4b13ff1324f4af1e73e97e78d99c36ff")
+# master after spec-1.0, under the PolyForm Noncommercial License 1.0.0 (#49).
+set(WSIANNOTATIONS_COMMIT "e2ba76591be7263f05e92904720a0085300480fa")
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
     "Local wsi-annotations checkout; empty = fetch commit ${WSIANNOTATIONS_COMMIT}")
