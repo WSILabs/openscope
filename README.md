@@ -124,7 +124,7 @@ Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
 from the libopentile archive's `LICENSE`, `NOTICE` and `licenses/`
 (every C library and Go module linked into libopentile.dll), and from
-wsi-annotations (its GPL-3.0-or-later `LICENSE`, and Clipper2's, yyjson's and
+wsi-annotations (its `LICENSE`, and Clipper2's, yyjson's and
 pugixml's).
 
 ## Running
@@ -246,3 +246,12 @@ set OPENSCOPE_TEST_SLIDE=path\to\any.svs   :: for the tool tests
 set WSIANNOTATIONS_CORPUS=<wsi-annotations checkout>\corpus   :: optional: its fetched slides, for the NDPI offset test
 build\test_annotations.exe
 ```
+
+## License
+
+Copyright 2026 Toby C. Cornish. All rights reserved. Proprietary: see
+[LICENSE](LICENSE) and [WSILabs licensing](https://github.com/WSILabs/.github/blob/main/LICENSING.md).
+Third-party code keeps its own license.
+
+The official OpenScope app will be free to install and run, including at work in a
+commercial laboratory; its terms ship with the first public release.
