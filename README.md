@@ -83,9 +83,8 @@ time: CMake downloads libopentile, the release of
 [opentile-go](https://github.com/WSILabs/opentile-go)'s C library pinned in
 `cmake/libopentile.cmake` (version and SHA-256). Nothing here builds it.
 It also fetches wsi-annotations at the commit pinned in
-`cmake/wsiannotations.cmake` and builds its C++ library with ours. That
-repository is private, so git needs credentials for github.com (Git
-Credential Manager does it). To build against a local checkout, configure
+`cmake/wsiannotations.cmake` and builds its C++ library with ours (a public
+repository: no credentials needed). To build against a local checkout, configure
 with `-DWSIANNOTATIONS_SOURCE_DIR=<checkout>`.
 ```
 setx QT_DIR C:\path\to\Qt\6.10.3\msvc2022_64   :: once (new terminals see it)
