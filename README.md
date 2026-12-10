@@ -1,9 +1,9 @@
 # openscope-qt
 
 A native whole-slide image viewer prototype in C++ with Qt 6, by WSILabs.
-Its sibling, [openscope-native](https://github.com/WSILabs/openscope-native),
-is the Rust prototype; both read slides through **libopentile** (opentile-go
-plus codecs, built there as a self-contained DLL with a C API).
+It reads slides through **libopentile**, opentile-go's C API: a self-contained
+DLL (opentile-go plus codecs) released from
+[opentile-go](https://github.com/WSILabs/opentile-go/releases).
 
 Goals: maximum viewing performance, and annotations that don't fight us.
 
@@ -70,9 +70,6 @@ like-for-like comparison:
 | 1k polygons | 59.8 | 0 | 2.2 s |
 | 10k polygons | 59.8 | 0 | 3.0 s |
 | 100k polygons | 59.7 | 1 | 15 s (annotation tiles catch up ~70 ms after a pan) |
-
-The tour and pan benchmarks are the same as openscope-tauri/bench and
-openscope-native's `--bench` (Rust: tour ~3.7 s, pan 60 fps).
 
 ## Building (Windows)
 

@@ -1,5 +1,5 @@
-// Built-in benchmarks, matching openscope-tauri/bench (tour.mjs, pan.mjs) and
-// openscope-native's --bench so the numbers compare directly.
+// Built-in benchmarks: tour (time to settle at 24 fixed viewports over four
+// zoom levels) and pan (frame times over a scripted pan-and-zoom).
 #pragma once
 
 #include <QElapsedTimer>
