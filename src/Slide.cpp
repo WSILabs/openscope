@@ -3,6 +3,7 @@
 #include <opentile.h>
 
 #include <QJsonArray>
+#include <QPainter>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -154,4 +155,67 @@ bool Slide::setColorManagement(bool enable) {
     // a profile in the slide.
     m_colorManaged = enable && m_cmAvailable;
     return m_colorManaged;
+}
+
+namespace {
+// Runs a libopentile image call twice: a size query, then the decode into a
+// QImage of that size.
+template <typename Call>
+QImage decodeImage(Call call) {
+    ot_decode_opts opts{};
+    opts.struct_size = sizeof opts;
+    opts.pixel_format = OT_PIXEL_RGBA8;
+    ot_image q{};
+    q.struct_size = sizeof q;
+    call(&opts, &q);  // size query: fills width and height
+    if (q.width <= 0 || q.height <= 0) return {};
+    QImage img(q.width, q.height, QImage::Format_RGBA8888);
+    ot_image out{};
+    out.struct_size = sizeof out;
+    out.data = img.bits();
+    out.capacity = size_t(img.sizeInBytes());
+    out.stride = int32_t(img.bytesPerLine());
+    if (call(&opts, &out) != OT_OK) return {};
+    return img;
+}
+}  // namespace
+
+QImage Slide::thumbnailImage(int maxSide, const std::atomic<bool>* cancel) const {
+    QImage img = associatedImage("thumbnail", maxSide);
+    return img.isNull() ? overviewImage(maxSide, cancel) : img;
+}
+
+QImage Slide::overviewImage(int maxSide, const std::atomic<bool>* cancel) const {
+    const int top = overviewLevel();
+    const LevelInfo& l = m_levels[top];
+    QImage img(l.width, l.height, QImage::Format_RGBA8888);
+    img.fill(Qt::white);
+    {
+        QPainter p(&img);
+        for (int y = 0; y < l.gridH; ++y)
+            for (int x = 0; x < l.gridW; ++x) {
+                if (cancel && *cancel) return {};
+                QImage t = decodeTile(top, x, y);
+                if (!t.isNull()) p.drawImage(x * l.tileW, y * l.tileH, t);
+            }
+    }
+    return img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+QImage Slide::associatedImage(const char* type, int maxSide) const {
+    ot_slide_info si{};
+    si.struct_size = sizeof si;
+    if (ot_slide_info_get(m_handle, &si) != OT_OK) return {};
+    for (int32_t i = 0; i < si.associated_count; ++i) {
+        ot_associated_info ai{};
+        ai.struct_size = sizeof ai;
+        if (ot_associated_info_get(m_handle, i, &ai) != OT_OK || qstrcmp(ai.type, type) != 0) continue;
+        QImage img = decodeImage([&](const ot_decode_opts* o, ot_image* out) {
+            return ot_associated_decode(m_handle, i, o, out);
+        });
+        if (!img.isNull() && std::max(img.width(), img.height()) > maxSide)
+            img = img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        return img;
+    }
+    return {};
 }

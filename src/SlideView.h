@@ -156,7 +156,7 @@ public:
 signals:
     void viewChanged();
     void cursorMoved(QPointF slidePos);
-    void fileDropped(QString path);
+    void filesDropped(QStringList paths);  // local files and folders
     // Esc that neither the tool nor the view used (MainWindow leaves full screen).
     void escapePressed();
     // A right-click the tool didn't use (MainWindow shows the context menu).

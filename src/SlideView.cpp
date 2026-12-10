@@ -497,7 +497,10 @@ bool SlideView::event(QEvent* e) {
     case QEvent::Drop: {
         auto* de = static_cast<QDropEvent*>(e);
         const auto urls = de->mimeData()->urls();
-        if (!urls.isEmpty() && urls.first().isLocalFile()) emit fileDropped(urls.first().toLocalFile());
+        QStringList paths;
+        for (const QUrl& u : urls)
+            if (u.isLocalFile()) paths << u.toLocalFile();
+        if (!paths.isEmpty()) emit filesDropped(paths);
         return true;
     }
     default:

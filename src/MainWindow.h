@@ -27,6 +27,8 @@ class QListWidget;
 class LayersPanel;
 class ClassesPanel;
 class QMenu;
+class SlideGallery;
+class GalleryDock;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -40,7 +42,15 @@ public:
     SlideView* view() const { return m_view; }
     AnnotationModel* annotations() const { return m_ann; }
     // Opens a slide; returns false and shows/returns the error on failure.
+    // The slide joins the open slides (the gallery). A folder of slides
+    // just adds its slides there (see openFolder).
     bool openSlide(const QString& path, QString* error = nullptr);
+    // Adds the folder's slides to the open slides without showing one.
+    void openFolder(const QString& dir);
+    // Preferences > Slides > Reopen: the slides open at the last exit (and
+    // the one that was shown). Saved on close.
+    void restoreSession();
+    void saveSession();
     void setColorManagement(bool on);
     // Benchmark layout: just the canvas, at a fixed logical size. Turns
     // autosave off.
@@ -69,7 +79,11 @@ private:
 
     void openDialog();
     void openFolderDialog();
-    void closeSlide();
+    void stepSlide(int step);  // next (+1) / previous (-1) slide in the gallery
+    void closeSlide();      // the shown slide: off the screen and out of the gallery
+    void closeAllSlides();
+    void closeShownSlide(bool showNext);
+    void openPaths(const QStringList& paths);
     void showInfo();
     void updateStatus();
     void startThumbnail();
@@ -91,6 +105,10 @@ private:
     SlideView* m_view;
     QWidget* m_canvas;  // window container hosting m_view
     QAction* m_navAct;
+    SlideGallery* m_gallery = nullptr;
+    GalleryDock* m_galleryDock = nullptr;
+    QAction* m_nextSlideAct = nullptr;
+    QAction* m_prevSlideAct = nullptr;
     QAction* m_closeAct;
     QAction* m_colorAct;
     QAction* m_infoAct;

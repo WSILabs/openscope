@@ -25,6 +25,7 @@
 #include "Geometry.h"
 #include "Operations.h"
 #include "Slide.h"
+#include "SlideGallery.h"
 #include "SlideView.h"
 #include "ToolOptionsBar.h"
 
@@ -83,6 +84,7 @@ void setBrush(AnnotationTool& tool, double px) {
 class TestAnnotations : public QObject {
     Q_OBJECT
 private slots:
+    void slideFolderScan();
     void quPathRoundTrip();
     void wsiViewerRoundTrip();
     void rejectsNonGeoJson();
@@ -1146,6 +1148,100 @@ void TestAnnotations::locking() {
     QVERIFY(m2.importFile(dir.filePath("l.json"), &err));
     QVERIFY(m2.layers()[0].locked);
     QVERIFY(m2.isLocked(m2.layers()[0].features[1]));
+}
+
+namespace {
+// A minimal DICOM Part 10 file: the elements the gallery reads, with an
+// undefined-length sequence before them to skip.
+QByteArray dicomFile(const QString& series, const QString& container, bool implicitVr = false,
+                     const char* sopClass = "1.2.840.10008.5.1.4.1.1.77.1.6") {
+    QByteArray b(128, '\0');
+    b += "DICM";
+    auto le16 = [&](quint16 v) { b += char(v & 0xFF); b += char(v >> 8); };
+    auto le32 = [&](quint32 v) { for (int i = 0; i < 4; ++i) b += char((v >> (8 * i)) & 0xFF); };
+    auto pad = [](QByteArray v) { if (v.size() % 2) v += '\0'; return v; };
+    auto elem = [&](quint16 g, quint16 e, const char* vr, QByteArray v, bool implicit) {
+        v = pad(v);
+        le16(g); le16(e);
+        if (implicit) { le32(quint32(v.size())); }
+        else { b += vr; le16(quint16(v.size())); }
+        b += v;
+    };
+    const QByteArray ts = implicitVr ? "1.2.840.10008.1.2" : "1.2.840.10008.1.2.1";
+    elem(0x0002, 0x0010, "UI", ts, false);
+    elem(0x0008, 0x0016, "UI", sopClass, implicitVr);
+    // (0008,1115) SQ, undefined length, one undefined-length item.
+    le16(0x0008); le16(0x1115);
+    if (!implicitVr) { b += "SQ"; le16(0); }
+    le32(0xFFFFFFFF);
+    le16(0xFFFE); le16(0xE000); le32(0xFFFFFFFF);
+    elem(0x0008, 0x1150, "UI", "1.2.3", implicitVr);
+    le16(0xFFFE); le16(0xE00D); le32(0);
+    le16(0xFFFE); le16(0xE0DD); le32(0);
+    elem(0x0008, 0x103E, "LO", "Level", implicitVr);
+    elem(0x0020, 0x000E, "UI", series.toLatin1(), implicitVr);
+    elem(0x0040, 0x0512, "LO", container.toLatin1(), implicitVr);
+    return b;
+}
+}  // namespace
+
+// Open Folder: which folders are one slide, and which slides a folder holds,
+// including DICOM files of several slides dumped into one folder.
+void TestAnnotations::slideFolderScan() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto put = [&](const QString& rel, const QByteArray& data = {}) {
+        QDir().mkpath(QFileInfo(dir.filePath(rel)).absolutePath());
+        QFile f(dir.filePath(rel));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    };
+    put("case10.svs");
+    put("case2.SVS");
+    put("notes.txt");
+    put("label.png");
+    put("a.dzi");
+    put("a_files/0/0_0.jpeg");     // the DZI's tiles: not searched
+    put("a_associated/label.svs"); // exported associated images: skipped
+    put("series/level-0.dcm", dicomFile("1.2.1", "S1"));  // one DICOM slide: the folder
+    put("series/level-1.dcm", dicomFile("1.2.1", "S1"));
+    put("case/b-level-0.dcm", dicomFile("1.2.2", "S2"));  // two slides' files in one folder
+    put("case/a-level-0.dcm", dicomFile("1.2.3", "S3", true));
+    put("case/a-level-1.dcm", dicomFile("1.2.3", "S3", true));
+    put("case/b-label.dcm", dicomFile("1.2.2", "S2"));
+    put("case/other.dcm", dicomFile("1.2.4", "X", false, "1.2.840.10008.5.1.4.1.1.7"));  // not a slide
+    put("sub/deep.ndpi");
+    put("sub/inner/x.tiff");
+
+    slidefolder::DicomInfo info;
+    QVERIFY(slidefolder::readDicomInfo(dir.filePath("case/a-level-0.dcm"), &info));
+    QCOMPARE(info.seriesUid, QStringLiteral("1.2.3"));
+    QCOMPARE(info.containerId, QStringLiteral("S3"));
+    QCOMPARE(info.seriesDescription, QStringLiteral("Level"));
+    QVERIFY(slidefolder::isWsmInstance(info));
+    QVERIFY(slidefolder::readDicomInfo(dir.filePath("case/b-label.dcm"), &info));
+    QCOMPARE(info.containerId, QStringLiteral("S2"));
+    QVERIFY(!slidefolder::readDicomInfo(dir.filePath("case10.svs"), &info));
+
+    QVERIFY(!slidefolder::isSlideFolder(dir.path()));
+    QVERIFY(slidefolder::isSlideFolder(dir.filePath("series")));
+    QVERIFY(!slidefolder::isSlideFolder(dir.filePath("case")));
+
+    auto rel = [&](const QStringList& paths) {
+        QStringList out;
+        for (const QString& p : paths) out << QDir(dir.path()).relativeFilePath(p);
+        return out;
+    };
+    // One slide per series, opened through its first file (by name).
+    QCOMPARE(rel(slidefolder::dicomSlides(dir.filePath("case"))), (QStringList{"case/a-level-0.dcm", "case/b-label.dcm"}));
+    QCOMPARE(rel(slidefolder::slidesIn(dir.path(), false)),
+             (QStringList{"a.dzi", "case/a-level-0.dcm", "case/b-label.dcm", "case2.SVS", "case10.svs", "series"}));
+    QCOMPARE(rel(slidefolder::slidesIn(dir.path(), true)),
+             (QStringList{"a.dzi", "case/a-level-0.dcm", "case/b-label.dcm", "case2.SVS", "case10.svs", "series",
+                          "sub/deep.ndpi", "sub/inner/x.tiff"}));
+    // Opening the mixed folder itself lists its series.
+    QCOMPARE(rel(slidefolder::slidesIn(dir.filePath("case"), false)), (QStringList{"case/a-level-0.dcm", "case/b-label.dcm"}));
+    QVERIFY(slidefolder::slidesIn(dir.filePath("a_files"), true).isEmpty());
 }
 
 void TestAnnotations::autosaveRoundTrip() {

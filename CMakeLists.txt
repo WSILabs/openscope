@@ -34,6 +34,7 @@ qt_add_library(openscope_core STATIC
     src/Icons.cpp src/Icons.h
     src/MainWindow.cpp src/MainWindow.h
     src/Slide.cpp src/Slide.h
+    src/SlideGallery.cpp src/SlideGallery.h
     src/SlideLayerPainter.cpp src/SlideLayerPainter.h
     src/SlideView.cpp src/SlideView.h
     src/TileLoader.cpp src/TileLoader.h

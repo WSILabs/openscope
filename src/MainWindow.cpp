@@ -49,6 +49,7 @@
 #include "PropertiesPanel.h"
 #include "ToolOptionsBar.h"
 #include "Slide.h"
+#include "SlideGallery.h"
 #include "SlideView.h"
 
 // Scale bar in the bottom-left of the canvas, painted into the view's overlay.
@@ -100,7 +101,7 @@ MainWindow::MainWindow() {
     setCentralWidget(m_canvas);
     m_view->paintOverlay = paintScaleBar;
     m_view->overlayRect = [](const SlideView& v) { return QRect(0, v.height() - 64, 420, 64); };
-    connect(m_view, &SlideView::fileDropped, this, [this](const QString& path) { openSlide(path); });
+    connect(m_view, &SlideView::filesDropped, this, &MainWindow::openPaths);
     connect(m_view, &SlideView::escapePressed, this, [this] {
         if (m_screen != Screen::Normal) setScreen(Screen::Normal);
     });
@@ -112,8 +113,15 @@ MainWindow::MainWindow() {
     openAct->setShortcut(QKeySequence::Open);
     QAction* openDirAct = file->addAction(tr("Open &Folder…"), this, &MainWindow::openFolderDialog);
     openDirAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    openDirAct->setToolTip(tr("Add a folder's slides to the open slides (a DICOM series folder opens as one slide)"));
     m_closeAct = file->addAction(tr("&Close"), this, &MainWindow::closeSlide);
     m_closeAct->setShortcut(QKeySequence::Close);
+    file->addAction(tr("Close A&ll"), this, &MainWindow::closeAllSlides)->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
+    file->addSeparator();
+    m_nextSlideAct = file->addAction(tr("&Next Slide"), this, [this] { stepSlide(+1); });
+    m_nextSlideAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
+    m_prevSlideAct = file->addAction(tr("&Previous Slide"), this, [this] { stepSlide(-1); });
+    m_prevSlideAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp));
     file->addSeparator();
     QAction* prefsAct = file->addAction(tr("&Preferences…"), this, &MainWindow::showPreferences);
     prefsAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
@@ -197,13 +205,33 @@ MainWindow::MainWindow() {
 
     buildAnnotationUi();
 
+    // Slide gallery dock: the open slides.
+    m_galleryDock = new GalleryDock(this);
+    m_gallery = m_galleryDock->gallery();
+    addDockWidget(Qt::LeftDockWidgetArea, m_galleryDock);
+    resizeDocks({m_galleryDock}, {GalleryDock::kDefaultWidth}, Qt::Horizontal);  // a saved layout overrides it
+    view->addSeparator();
+    view->addAction(m_galleryDock->toggleViewAction());
+    view->addAction(m_galleryDock->collapseAction());
+    connect(m_gallery, &SlideGallery::openRequested, this, [this](const QString& path) {
+        const Slide* s = m_view->slide();
+        if (s && QFileInfo(s->path()) == QFileInfo(path)) return;
+        openSlide(path);
+    });
+    connect(m_gallery, &SlideGallery::closeRequested, this, [this](const QString& path) {
+        const Slide* s = m_view->slide();
+        if (s && QFileInfo(s->path()) == QFileInfo(path)) closeSlide();
+        else m_gallery->removeSlide(path);
+    });
+    connect(m_gallery, &SlideGallery::closeAllRequested, this, &MainWindow::closeAllSlides);
+
     // Help
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&About"), this, [this] {
         QMessageBox::about(this, tr("About OpenScope"),
                            tr("<b>OpenScope</b> %1 (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
                               "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 4/10/20/40× objectives. "
-                              "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop. "
+                              "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop; Open Folder (Ctrl+Shift+O) adds a folder's slides to the Slides panel; Ctrl+PgDn / Ctrl+PgUp step through the open slides, Ctrl+W closes one and Ctrl+Shift+W all. "
                               "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
                               "Annotations: pick a tool on the left toolbar (V P L A G R C F B, or 1–9; M and O for box and lasso select); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
@@ -278,6 +306,8 @@ void MainWindow::saveNow() {
     QString err;
     if (!autosave::save(*m_ann, m_slideKey, m_view->slide()->path(), &err))
         statusBar()->showMessage(tr("Couldn't save annotations: %1").arg(err), 10000);
+    else
+        m_gallery->setAnnotationCount(m_view->slide()->path(), int(m_ann->featureCount()));
 }
 
 // Bump when the docks or toolbars change enough that an old layout would be wrong.
@@ -315,7 +345,65 @@ void MainWindow::setBenchLayout(QSize canvas) {
     adjustSize();
 }
 
+void MainWindow::openFolder(const QString& dir) {
+    QSettings().setValue("gallery/folder", QDir(dir).absolutePath());
+    const QStringList slides = slidefolder::slidesIn(dir, false);
+    const int added = m_gallery->addSlides(slides);
+    m_galleryDock->show();
+    m_galleryDock->raise();
+    if (added) m_galleryDock->setCollapsed(false);
+    statusBar()->showMessage(slides.isEmpty() ? tr("No slides in %1").arg(QDir::toNativeSeparators(dir))
+                             : added == 0     ? tr("The slides in %1 are already open").arg(QDir::toNativeSeparators(dir))
+                                              : tr("Added %n slide(s) from %1", nullptr, added).arg(QDir::toNativeSeparators(dir)),
+                             5000);
+}
+
+void MainWindow::closeAllSlides() {
+    closeShownSlide(false);
+    m_gallery->clear();
+}
+
+void MainWindow::saveSession() {
+    QSettings st;
+    if (!st.value("gallery/reopen", false).toBool() || m_benchLayout) {
+        st.remove("gallery/session");
+        st.remove("gallery/sessionShown");
+        return;
+    }
+    st.setValue("gallery/session", m_gallery->slides());
+    st.setValue("gallery/sessionShown", m_view->slide() ? m_view->slide()->path() : QString());
+}
+
+void MainWindow::restoreSession() {
+    QSettings st;
+    if (!st.value("gallery/reopen", false).toBool()) return;
+    QStringList slides;
+    for (const QString& p : st.value("gallery/session").toStringList())
+        if (QFileInfo::exists(p)) slides << p;  // moved or deleted since: dropped
+    m_gallery->addSlides(slides);
+    const QString shown = st.value("gallery/sessionShown").toString();
+    if (!shown.isEmpty() && m_gallery->contains(shown)) openSlide(shown);
+}
+
+void MainWindow::stepSlide(int step) {
+    const QString path = m_gallery->neighbor(step);
+    if (path.isEmpty()) {
+        statusBar()->showMessage(m_gallery->count() == 0 ? tr("No slides open")
+                                 : step > 0           ? tr("This is the last open slide")
+                                                      : tr("This is the first open slide"),
+                                 3000);
+        return;
+    }
+    openSlide(path);
+}
+
 bool MainWindow::openSlide(const QString& path, QString* error) {
+    // A folder of slides (not a slide stored as a folder): add them.
+    if (!m_benchLayout && QFileInfo(path).isDir() && !slidefolder::isSlideFolder(path) &&
+        !slidefolder::slidesIn(path, false).isEmpty()) {
+        openFolder(path);
+        return true;
+    }
     flushAutosave();
     QString err;
     std::unique_ptr<Slide> s = Slide::open(path, &err);
@@ -351,12 +439,29 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     // Nothing saved for it yet: the annotations a vendor's app left beside it.
     if (!saved && !m_benchLayout && m_sidecarAct->isChecked()) loadSidecars(path);
     setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(QFileInfo(path).fileName()));
+    if (!m_benchLayout) m_gallery->addSlides({path});
+    m_gallery->setCurrent(path);
+    setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(m_gallery->displayName(path)));
     startThumbnail();
     updateStatus();
     return true;
 }
 
 void MainWindow::closeSlide() {
+    closeShownSlide(true);
+}
+
+void MainWindow::closeShownSlide(bool showNext) {
+    // The slide after it in the gallery takes its place (or the one before,
+    // for the last), as closing a browser tab does.
+    QString next;
+    if (const Slide* s = m_view->slide()) {
+        if (showNext) {
+            next = m_gallery->neighbor(+1);
+            if (next.isEmpty()) next = m_gallery->neighbor(-1);
+        }
+        m_gallery->removeSlide(s->path());
+    }
     flushAutosave();
     m_ann->clear();
     m_ann->setSlideGeometry(std::nullopt);
@@ -365,8 +470,10 @@ void MainWindow::closeSlide() {
     stopThumbnail();
     m_view->setSlide(nullptr);
     m_view->setNavigatorImage({});
+    m_gallery->setCurrent({});
     setWindowTitle(tr("OpenScope (Qt prototype)"));
     updateStatus();
+    if (!next.isEmpty()) openSlide(next);
 }
 
 void MainWindow::setColorManagement(bool on) {
@@ -466,6 +573,11 @@ void MainWindow::showPreferences() {
     addCheck(navLayout, tr("Invert scroll wheel zoom (scroll up zooms out, as in ImageScope)"),
              QString(), "view/invertWheel", false);
 
+    auto* slides = new QGroupBox(tr("Slides"));
+    auto* slidesLayout = new QVBoxLayout(slides);
+    addCheck(slidesLayout, tr("Reopen the slides that were open when OpenScope was closed"),
+             tr("Off: OpenScope starts with no slides open."), "gallery/reopen", false);
+
     auto* perf = new QGroupBox(tr("Performance"));
     auto* perfLayout = new QFormLayout(perf);
     auto* cache = new QComboBox;
@@ -483,6 +595,7 @@ void MainWindow::showPreferences() {
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     auto* layout = new QVBoxLayout(&dlg);
     layout->addWidget(nav);
+    layout->addWidget(slides);
     layout->addWidget(perf);
     auto* note = new QLabel(tr("Changes apply immediately."));
     note->setEnabled(false);
@@ -513,16 +626,33 @@ void MainWindow::stepObjective(int dir) {
 
 void MainWindow::openDialog() {
     QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
-    const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open Slide"), dir,
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, tr("Open Slides"), dir,
         tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.dcm *.dzi *.szi *.iris);;All files (*)"));
-    if (!path.isEmpty()) openSlide(path);
+    openPaths(paths);
 }
 
-// A slide stored as a directory: a DICOM-WSI series or a DZI folder.
+// Several at once (the Open dialog, a drop): folders add their slides, and
+// the slides join the open slides; the first one is shown.
+void MainWindow::openPaths(const QStringList& paths) {
+    QString first;
+    for (const QString& p : paths) {
+        const QFileInfo fi(p);
+        if (fi.isDir() && !slidefolder::isSlideFolder(p)) {
+            openSlide(p);  // a folder of slides: adds them (or tries it as a slide)
+            continue;
+        }
+        if (first.isEmpty()) first = p;
+        else m_gallery->addSlides({p});
+    }
+    if (!first.isEmpty()) openSlide(first);
+}
+
+// A folder of slides (the gallery), or a slide stored as a folder (a DICOM
+// series); openSlide tells them apart.
 void MainWindow::openFolderDialog() {
-    QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
-    const QString path = QFileDialog::getExistingDirectory(this, tr("Open Slide Folder (DICOM series or DZI)"), dir);
+    QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QSettings().value("gallery/folder").toString();
+    const QString path = QFileDialog::getExistingDirectory(this, tr("Open Folder (slides, or a DICOM series)"), dir);
     if (!path.isEmpty()) openSlide(path);
 }
 
@@ -531,8 +661,10 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* e) {
 }
 
 void MainWindow::dropEvent(QDropEvent* e) {
-    const auto urls = e->mimeData()->urls();
-    if (!urls.isEmpty() && urls.first().isLocalFile()) openSlide(urls.first().toLocalFile());
+    QStringList paths;
+    for (const QUrl& u : e->mimeData()->urls())
+        if (u.isLocalFile()) paths << u.toLocalFile();
+    openPaths(paths);
 }
 
 void MainWindow::showInfo() {
@@ -605,21 +737,9 @@ void MainWindow::startThumbnail() {
     m_thumbCancel = cancel;
     QPointer<MainWindow> self(this);
     m_thumbThread = std::thread([self, s, cancel] {
-        // Compose the overview level, then shrink it to ~512 px.
-        const int top = s->overviewLevel();
-        const LevelInfo& l = s->levels()[top];
-        QImage img(l.width, l.height, QImage::Format_RGBA8888);
-        img.fill(Qt::white);
-        {
-            QPainter p(&img);
-            for (int y = 0; y < l.gridH && !*cancel; ++y)
-                for (int x = 0; x < l.gridW && !*cancel; ++x) {
-                    QImage t = s->decodeTile(top, x, y);
-                    if (!t.isNull()) p.drawImage(x * l.tileW, y * l.tileH, t);
-                }
-        }
+        // The overview level, shrunk to ~512 px.
+        const QImage thumb = s->overviewImage(512, cancel.get());
         if (*cancel) return;
-        QImage thumb = img.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         QMetaObject::invokeMethod(self, [self, thumb, cancel] {
             if (self && !*cancel) self->m_view->setNavigatorImage(thumb);
         }, Qt::QueuedConnection);
@@ -1164,6 +1284,7 @@ void MainWindow::loadSidecars(const QString& slidePath) {
 
 void MainWindow::closeEvent(QCloseEvent* e) {
     flushAutosave();
+    saveSession();
     saveLayout();
     e->accept();
 }

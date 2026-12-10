@@ -53,6 +53,17 @@ public:
     // Thread-safe. Returns a null image and sets `error` on failure.
     QImage decodeTile(int level, int x, int y, QString* error = nullptr) const;
 
+    // Small pictures of the whole slide for the slide gallery, fitted into
+    // maxSide x maxSide, in RGBA8. Null when the slide has none.
+    // The slide's thumbnail: the stored one, or else overviewImage.
+    // (Not ot_thumbnail, which takes minutes on legacy iScan BIF.)
+    QImage thumbnailImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
+    // The overview level, composed from its tiles and fitted into maxSide.
+    // Null if `cancel` was set meanwhile.
+    QImage overviewImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
+    // An associated image by type ("label", "overview", "macro", ...).
+    QImage associatedImage(const char* type, int maxSide) const;
+
     // ICC color management (slide profile -> sRGB, lcms2) for subsequent
     // decodes. Returns true if it is now active.
     bool setColorManagement(bool enable);

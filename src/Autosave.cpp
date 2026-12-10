@@ -6,6 +6,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -61,6 +62,18 @@ QString savedFile(const QString& key) {
     // Saved before the app went portable.
     const QString user = QDir(apppaths::userAppDataDir()).filePath(QStringLiteral("annotations/%1.json").arg(key));
     return QFileInfo::exists(user) ? user : QString();
+}
+
+int savedCount(const QString& key) {
+    const QString path = savedFile(key);
+    if (path.isEmpty()) return -1;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return -1;
+    const QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
+    int n = 0;
+    for (const QJsonValue& l : doc.value(QLatin1String("layers")).toArray())
+        n += int(l.toObject().value(QLatin1String("features")).toObject().value(QLatin1String("features")).toArray().size());
+    return n;
 }
 
 bool save(const AnnotationModel& m, const QString& key, const QString& slidePath, QString* error) {

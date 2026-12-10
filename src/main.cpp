@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
     } else {
         w.showMaximized();
     }
+    if (bench.isEmpty()) w.restoreSession();  // when Preferences > Slides > Reopen is on
 
     if (!slide.isEmpty()) {
         QString err;

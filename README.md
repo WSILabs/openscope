@@ -134,10 +134,25 @@ openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
 
 It opens what libopentile reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
 OME-TIFF, Ventana BIF, Leica SCN, Iris IFE, SZI, COG-WSI, generic tiled TIFF,
-DZI and DICOM WSI. A DICOM series or a DZI directory is a folder: use
-File → Open Folder… (Ctrl+Shift+O), drop the folder on the window, or pass it
-as `slide`. BIF frames and bordered DZI/SZI tiles overlap; they're read
-through `ot_tile_stitched`, which composites them into a clean grid.
+DZI and DICOM WSI. A DICOM series is a folder: use File → Open Folder…
+(Ctrl+Shift+O), drop the folder on the window, or pass it as `slide`. BIF
+frames and bordered DZI/SZI tiles overlap; they're read through
+`ot_tile_stitched`, which composites them into a clean grid.
+
+**Slide gallery**: the Slides panel lists every open slide, however it was
+opened, as a card with its label image, thumbnail and name, plus how many
+annotations it has saved; click a card to show that slide. File → Open takes
+several slides at once, and Open Folder (Ctrl+Shift+O), or dropping a folder,
+adds the folder's slides without switching the one on screen. `.dzi` files and
+DICOM slides count: a folder of `.dcm` files from one series is one slide, and
+`.dcm` files from several slides dumped into one folder are sorted out by
+Series Instance UID, one card each, named by the slide's Container Identifier.
+Ctrl+PgDn / Ctrl+PgUp step through the open slides. Close a slide with the ✕ on
+its card (on hover), its context menu or File → Close (Ctrl+W, the slide on
+screen; the next slide in the panel takes its place); File → Close All
+(Ctrl+Shift+W) closes them all. Open slides aren't kept between sessions unless
+Preferences → Slides → Reopen is on. The « on the panel (or Ctrl+B) slides it
+into a strip at the window's edge; click the strip to bring it back.
 
 Drag (or middle-drag) to pan, and flick to let it coast; wheel to zoom (animated,
 about the cursor); Home to fit; `[` / `]` step through the 4/10/20/40×

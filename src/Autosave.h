@@ -24,6 +24,9 @@ QString fileFor(const QString& key);
 // saved in the per-user folder before the app went portable. Empty if none.
 QString savedFile(const QString& key);
 
+// How many annotations the slide's saved file holds; -1 when there's no
+// saved file (or it can't be read).
+int savedCount(const QString& key);
 // Writes the model's annotations for the slide with this key (removes the
 // file when there are none); `slidePath` is recorded as a hint. Returns
 // false and sets `error` on failure.
