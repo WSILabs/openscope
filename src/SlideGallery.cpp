@@ -508,16 +508,27 @@ void SlideGallery::clear() {
     updateTitle();
 }
 
+void SlideGallery::setColorManagement(bool on) {
+    if (on == m_colorManaged) return;
+    m_colorManaged = on;
+    *m_cancel = true;  // loads under the old setting are dropped
+    m_pool->clear();
+    m_cancel = std::make_shared<std::atomic<bool>>(false);
+    for (int r = 0; r < m_model->rowCount(); ++r) load(m_model->item(r)->data(PathRole).toString());
+}
+
 void SlideGallery::load(const QString& path) {
     auto cancel = m_cancel;
     QPointer<SlideGallery> self(this);
-    m_pool->start([self, cancel, path] {
+    const bool colorManaged = m_colorManaged;
+    m_pool->start([self, cancel, path, colorManaged] {
         if (*cancel) return;
         QString err;
         QImage label, thumb;
         bool ok = false;
         if (std::unique_ptr<Slide> s = Slide::open(path, &err)) {
             ok = true;
+            s->setColorManagement(colorManaged);
             if (!*cancel) label = s->associatedImage("label", kReadLabel);
             if (!*cancel) thumb = s->thumbnailImage(kReadThumb, cancel.get());
         }

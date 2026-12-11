@@ -145,7 +145,9 @@ frames and bordered DZI/SZI tiles overlap; they're read through
 
 **Slide gallery**: the Slides panel lists every open slide, however it was
 opened, as a card with its label image, thumbnail and name, plus how many
-annotations it has saved; click a card to show that slide. File → Open takes
+annotations it has saved; click a card to show that slide. With color
+management on, thumbnails use the slide's ICC profile, and labels are
+converted only when they carry a profile of their own. File → Open takes
 several slides at once, and Open Folder (Ctrl+Shift+O), or dropping a folder,
 adds the folder's slides without switching the one on screen. `.dzi` files and
 DICOM slides count: a folder of `.dcm` files from one series is one slide, and

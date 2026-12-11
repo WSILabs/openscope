@@ -88,6 +88,7 @@ class TestAnnotations : public QObject {
     Q_OBJECT
 private slots:
     void slideFolderScan();
+    void slideThumbnail();
     void wandCore();
     void wandTool();
     void manyHoles();
@@ -1249,6 +1250,32 @@ void TestAnnotations::slideFolderScan() {
     // Opening the mixed folder itself lists its series.
     QCOMPARE(rel(slidefolder::slidesIn(dir.filePath("case"), false)), (QStringList{"case/a-level-0.dcm", "case/b-label.dcm"}));
     QVERIFY(slidefolder::slidesIn(dir.filePath("a_files"), true).isEmpty());
+}
+
+// Gallery pictures: the thumbnail rendered from the pyramid (ot_thumbnail),
+// with and without color management, and the label.
+void TestAnnotations::slideThumbnail() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    const QImage plain = s->thumbnailImage(256);
+    QVERIFY(!plain.isNull());
+    QCOMPARE(std::max(plain.width(), plain.height()), 256);
+    const double aspect = s->size().width() / s->size().height();
+    QVERIFY(qAbs(double(plain.width()) / plain.height() - aspect) < 0.02 * aspect);
+    if (s->setColorManagement(true)) {
+        const QImage managed = s->thumbnailImage(256);
+        QCOMPARE(managed.size(), plain.size());
+        QVERIFY(managed != plain);  // the slide's profile was applied
+    }
+    // A label has no profile of its own: the same with color management on.
+    const QImage label = s->associatedImage("label", 256);
+    if (!label.isNull()) {
+        s->setColorManagement(false);
+        QCOMPARE(s->associatedImage("label", 256), label);
+    }
 }
 
 // Magic wand: color matching in CIELAB, and outlines on pixel edges.

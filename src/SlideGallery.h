@@ -86,6 +86,9 @@ public:
     QString neighbor(int step) const;
     // Updates the slide's count of saved annotations (after an autosave).
     void setAnnotationCount(const QString& slidePath, int count);
+    // Thumbnails (and labels with their own profile) in sRGB, as the View
+    // menu's color management sets; redraws the cards when it changes.
+    void setColorManagement(bool on);
 
 signals:
     void openRequested(const QString& slidePath);
@@ -109,7 +112,8 @@ private:
     QSortFilterProxyModel* m_proxy;
     QHash<QString, QStandardItem*> m_items;  // by lowercased path
     QThreadPool* m_pool;
-    std::shared_ptr<std::atomic<bool>> m_cancel;  // replaced by clear()
+    std::shared_ptr<std::atomic<bool>> m_cancel;  // replaced by clear() and setColorManagement()
+    bool m_colorManaged = false;
 };
 
 class GalleryDock : public QDockWidget {

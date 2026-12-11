@@ -60,17 +60,21 @@ public:
 
     // Small pictures of the whole slide for the slide gallery, fitted into
     // maxSide x maxSide, in RGBA8. Null when the slide has none.
-    // The slide's thumbnail: the stored one, or else overviewImage.
-    // (Not ot_thumbnail, which takes minutes on legacy iScan BIF.)
+    // The slide's thumbnail, rendered from the pyramid (ot_thumbnail), so it
+    // is color-managed with the slide's profile when that's on; overviewImage
+    // if that fails.
     QImage thumbnailImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
     // The overview level, composed from its tiles and fitted into maxSide.
     // Null if `cancel` was set meanwhile.
     QImage overviewImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
-    // An associated image by type ("label", "overview", "macro", ...).
+    // An associated image by type ("label", "overview", "macro", ...). With
+    // color management on, converted to sRGB only when the image carries its
+    // own profile (DICOM); the slide's profile describes the pyramid, not a
+    // label camera.
     QImage associatedImage(const char* type, int maxSide) const;
 
-    // ICC color management (slide profile -> sRGB, lcms2) for subsequent
-    // decodes. Returns true if it is now active.
+    // ICC color management (-> sRGB, lcms2) for subsequent decodes. Returns
+    // true if it is now active for the pyramid (the slide has a profile).
     bool setColorManagement(bool enable);
     bool colorManaged() const { return m_colorManaged; }
 
@@ -84,8 +88,10 @@ private:
     bool m_hasOffset = false;
     double m_offsetXnm = 0, m_offsetYnm = 0;
     QByteArray m_icc;
-    bool m_cmAvailable = false;              // lcms2 in the library and a profile in the slide
-    std::atomic<bool> m_colorManaged{false};  // read by decode threads
+    bool m_cmLibrary = false;                // lcms2 in the library
+    bool m_cmAvailable = false;              // ... and a profile in the slide
+    std::atomic<bool> m_colorManaged{false};  // pyramid decodes; read by decode threads
+    std::atomic<bool> m_cmWanted{false};      // associated images (their own profiles)
 };
 
 QString lastOpentileError();

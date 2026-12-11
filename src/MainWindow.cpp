@@ -479,6 +479,7 @@ void MainWindow::closeShownSlide(bool showNext) {
 
 void MainWindow::setColorManagement(bool on) {
     if (m_colorAct->isChecked() != on) m_colorAct->setChecked(on);  // re-enters via toggled
+    m_gallery->setColorManagement(on);
     if (!m_view->slide()) return;
     stopThumbnail();
     m_view->setColorManagement(on);

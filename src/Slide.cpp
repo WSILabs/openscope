@@ -87,7 +87,8 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
             s->m_icc.resize(qsizetype(n));
     }
     int32_t cmAvailable = 0;
-    s->m_cmAvailable = ot_color_management_available(&cmAvailable) == OT_OK && cmAvailable && !s->m_icc.isEmpty();
+    s->m_cmLibrary = ot_color_management_available(&cmAvailable) == OT_OK && cmAvailable;
+    s->m_cmAvailable = s->m_cmLibrary && !s->m_icc.isEmpty();
 #if OT_API_VERSION_MAJOR > 1 || OT_API_VERSION_MINOR >= 1
     // Since API 1.1 an OT_DECODE_SRGB read fails (OT_ERR_UNSUPPORTED) when
     // lcms2 can't use the slide's profile, so only offer color management
@@ -154,6 +155,7 @@ bool Slide::setColorManagement(bool enable) {
     // Per decode (OT_DECODE_SRGB); active only with lcms2 in the library and
     // a profile in the slide.
     m_colorManaged = enable && m_cmAvailable;
+    m_cmWanted = enable && m_cmLibrary;
     return m_colorManaged;
 }
 
@@ -180,10 +182,11 @@ namespace {
 // Runs a libopentile image call twice: a size query, then the decode into a
 // QImage of that size.
 template <typename Call>
-QImage decodeImage(Call call) {
+QImage decodeImage(uint32_t flags, Call call) {
     ot_decode_opts opts{};
     opts.struct_size = sizeof opts;
     opts.pixel_format = OT_PIXEL_RGBA8;
+    opts.flags = flags;
     ot_image q{};
     q.struct_size = sizeof q;
     call(&opts, &q);  // size query: fills width and height
@@ -200,8 +203,12 @@ QImage decodeImage(Call call) {
 }  // namespace
 
 QImage Slide::thumbnailImage(int maxSide, const std::atomic<bool>* cancel) const {
-    QImage img = associatedImage("thumbnail", maxSide);
-    return img.isNull() ? overviewImage(maxSide, cancel) : img;
+    const uint32_t flags = m_colorManaged.load(std::memory_order_relaxed) ? OT_DECODE_SRGB : 0u;
+    QImage img = decodeImage(flags, [&](const ot_decode_opts* o, ot_image* out) {
+        return ot_thumbnail(m_handle, maxSide, maxSide, o, out);
+    });
+    if (img.isNull() && !(cancel && *cancel)) img = overviewImage(maxSide, cancel);
+    return img;
 }
 
 QImage Slide::overviewImage(int maxSide, const std::atomic<bool>* cancel) const {
@@ -229,7 +236,11 @@ QImage Slide::associatedImage(const char* type, int maxSide) const {
         ot_associated_info ai{};
         ai.struct_size = sizeof ai;
         if (ot_associated_info_get(m_handle, i, &ai) != OT_OK || qstrcmp(ai.type, type) != 0) continue;
-        QImage img = decodeImage([&](const ot_decode_opts* o, ot_image* out) {
+        // Only an image with its own profile is converted; one lcms2 can't
+        // use is shown as stored.
+        const bool convert = m_cmWanted.load(std::memory_order_relaxed) && ai.color_source == OT_COLOR_SOURCE_OWN &&
+                             ot_associated_srgb_check(m_handle, i) == OT_OK;
+        QImage img = decodeImage(convert ? OT_DECODE_SRGB : 0u, [&](const ot_decode_opts* o, ot_image* out) {
             return ot_associated_decode(m_handle, i, o, out);
         });
         if (!img.isNull() && std::max(img.width(), img.height()) > maxSide)
