@@ -47,22 +47,60 @@ C::Paths64 toPaths(const MultiPolygon& mp) {
     return all;
 }
 
-// Outer paths at this node's children; their children are holes, whose
-// children are islands inside the holes (outers again).
-void collect(const C::PolyPath64& node, MultiPolygon* out) {
-    for (const auto& outer : node) {
-        Polygon poly{toRing(outer->Polygon())};
-        for (const auto& hole : *outer) {
-            poly.push_back(toRing(hole->Polygon()));
-            collect(*hole, out);
-        }
-        out->push_back(std::move(poly));
-    }
+bool contains(const C::Rect64& outer, const C::Rect64& inner) {
+    return outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom;
 }
 
-MultiPolygon fromTree(const C::PolyTree64& tree) {
+// Clipper's flat output (exteriors positive, holes negative, no overlaps)
+// as polygons: each hole goes to the smallest exterior around it. (Not
+// Clipper's PolyTree: building it takes seconds once a shape has hundreds
+// of holes, against milliseconds for the flat paths.) Bounding boxes pick
+// the candidates; a point-in-polygon test is needed only when there's more
+// than one.
+MultiPolygon fromPaths(const C::Paths64& paths) {
+    struct Outer {
+        size_t path;
+        double area;
+        C::Rect64 box;
+        size_t poly;  // index in the result
+    };
+    std::vector<Outer> outers;
+    std::vector<size_t> holes;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (paths[i].size() < 3) continue;
+        const double a = C::Area(paths[i]);
+        if (a > 0) outers.push_back({i, a, C::GetBounds(paths[i]), 0});
+        else if (a < 0) holes.push_back(i);
+    }
     MultiPolygon out;
-    collect(tree, &out);
+    out.reserve(outers.size());
+    for (Outer& o : outers) {  // in Clipper's order
+        o.poly = out.size();
+        out.push_back({toRing(paths[o.path])});
+    }
+    std::vector<const Outer*> bySize;
+    for (const Outer& o : outers) bySize.push_back(&o);
+    std::sort(bySize.begin(), bySize.end(), [](const Outer* x, const Outer* y) { return x->area < y->area; });
+    std::vector<const Outer*> cands;
+    for (size_t h : holes) {
+        const C::Path64& hole = paths[h];
+        const C::Rect64 hb = C::GetBounds(hole);
+        cands.clear();
+        for (const Outer* o : bySize)
+            if (contains(o->box, hb)) cands.push_back(o);
+        const Outer* owner = nullptr;
+        for (size_t k = 0; k + 1 < cands.size() && !owner; ++k) {
+            // A hole vertex not on the exterior's border decides it.
+            for (size_t v = 0; v < hole.size() && v < 16; ++v) {
+                const C::PointInPolygonResult r = C::PointInPolygon(hole[v], paths[cands[k]->path]);
+                if (r == C::PointInPolygonResult::IsOn) continue;
+                if (r == C::PointInPolygonResult::IsInside) owner = cands[k];
+                break;
+            }
+        }
+        if (!owner && !cands.empty()) owner = cands.back();
+        if (owner) out[owner->poly].push_back(toRing(hole));
+    }
     return out;
 }
 
@@ -70,9 +108,9 @@ MultiPolygon boolean(C::ClipType ct, const MultiPolygon& a, const MultiPolygon& 
     C::Clipper64 c;
     c.AddSubject(toPaths(a));
     c.AddClip(toPaths(b));
-    C::PolyTree64 tree;
-    c.Execute(ct, C::FillRule::NonZero, tree);
-    return fromTree(tree);
+    C::Paths64 res;
+    c.Execute(ct, C::FillRule::NonZero, res);
+    return fromPaths(res);
 }
 
 C::JoinType joinType(Join j) {
@@ -100,9 +138,9 @@ MultiPolygon unite(const std::vector<MultiPolygon>& all) {
     }
     C::Clipper64 c;
     c.AddSubject(paths);
-    C::PolyTree64 tree;
-    c.Execute(C::ClipType::Union, C::FillRule::NonZero, tree);
-    return fromTree(tree);
+    C::Paths64 res;
+    c.Execute(C::ClipType::Union, C::FillRule::NonZero, res);
+    return fromPaths(res);
 }
 
 MultiPolygon subtract(const MultiPolygon& a, const MultiPolygon& b) { return boolean(C::ClipType::Difference, a, b); }
@@ -116,18 +154,18 @@ MultiPolygon offset(const MultiPolygon& a, double delta, Join join) {
     if (delta == 0) return normalized(a);
     C::ClipperOffset co(2.0, kArcTolerance);
     co.AddPaths(paths, joinType(join), C::EndType::Polygon);
-    C::PolyTree64 tree;
-    co.Execute(delta * kScale, tree);
-    return fromTree(tree);
+    C::Paths64 res;
+    co.Execute(delta * kScale, res);
+    return fromPaths(res);
 }
 
 MultiPolygon buffer(const QPolygonF& line, double width, Join join) {
     if (line.size() < 2 || width <= 0) return {};
     C::ClipperOffset co(2.0, kArcTolerance);
     co.AddPath(toPath(line, false), joinType(join), join == Join::Round ? C::EndType::Round : C::EndType::Butt);
-    C::PolyTree64 tree;
-    co.Execute(width / 2 * kScale, tree);
-    return fromTree(tree);
+    C::Paths64 res;
+    co.Execute(width / 2 * kScale, res);
+    return fromPaths(res);
 }
 
 MultiPolygon simplify(const MultiPolygon& a, double tol) {
@@ -136,9 +174,9 @@ MultiPolygon simplify(const MultiPolygon& a, double tol) {
     // Simplifying rings independently can make them cross; tidy up.
     C::Clipper64 c;
     c.AddSubject(paths);
-    C::PolyTree64 tree;
-    c.Execute(C::ClipType::Union, C::FillRule::NonZero, tree);
-    return fromTree(tree);
+    C::Paths64 res;
+    c.Execute(C::ClipType::Union, C::FillRule::NonZero, res);
+    return fromPaths(res);
 }
 
 QPolygonF simplifyLine(const QPolygonF& line, double tol) {

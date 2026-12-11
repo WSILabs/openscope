@@ -53,6 +53,11 @@ public:
     // Thread-safe. Returns a null image and sets `error` on failure.
     QImage decodeTile(int level, int x, int y, QString* error = nullptr) const;
 
+    // The pixels of `rect` (in `level`'s own pixel coordinates; parts
+    // outside the slide are white) in RGBA8, color-managed when that's on.
+    // Thread-safe. Null (and `error` set) on failure.
+    QImage readRegion(int level, const QRect& rect, QString* error = nullptr) const;
+
     // Small pictures of the whole slide for the slide gallery, fitted into
     // maxSide x maxSide, in RGBA8. Null when the slide has none.
     // The slide's thumbnail: the stored one, or else overviewImage.

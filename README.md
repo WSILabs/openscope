@@ -164,7 +164,8 @@ remembered between runs. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
 direction) and sets the GPU tile cache. Annotation tools
 are on the left toolbar (V P L A G R C F as in wsi-viewer, B for the
-brushes, or 1–9; M and O for box and lasso select; I to measure). A tool with a small
+brushes, or 1–9; M and O for box and lasso select; I to measure; W for the
+magic wand). A tool with a small
 corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Esc cancels a shape in
 progress, then clears the selection, then goes back to Select / Pan. Click
@@ -227,6 +228,15 @@ Border pushes the selected shape's border with the circle: out when you
 start inside, in when you start outside. Alt+wheel sizes the circle (in
 screen pixels); Alt while painting swaps brush and eraser. Each stroke is
 one undo step; Esc cancels one in progress.
+Magic wand (W): click to pick the area around the click whose color is like
+it, at the level on screen (so zooming in gives finer detail), within the part
+of the slide on screen. Colors are compared in CIELAB (ΔE; about 2 is just
+noticeable), against the clicked pixel or the average of a square around it;
+Contiguous off picks every matching pixel on screen. The outline follows the
+level's pixels, smoothed to about a pixel, and specks and pinholes under 3×3
+pixels are dropped. Shift adds to the selected shape, Alt (or the subtract
+version) cuts the picked area away, Ctrl+Shift clips it to the selection, as
+with the drawing tools.
 The tool options bar (beside the main toolbar; View → Tool Options) holds
 the settings of the tools that have any, and is hidden for the rest. Brush,
 eraser and nudge: the size, shown in µm too, or fixed in µm so the brush
@@ -237,7 +247,9 @@ border the pen redraws it. Rectangle, square, ellipse and circle: a fixed
 size, in µm or in the slide's pixels, so a click places a shape of that size
 centered on it. A square can be given by its area and a circle by its
 diameter or area, e.g. a microscope's field of view. Circles and ellipses
-are 128-sided polygons with exactly the area of the true shape.
+are 128-sided polygons with exactly the area of the true shape. Magic wand:
+the tolerance (ΔE), the sample (the pixel, or a 3×3, 5×5 or 9×9 average) and
+Contiguous.
 Settings apply at once and are remembered.
 Annotations → Operations (also on the slide's right-click menu, and on a
 layer's right-click menu for all of that layer's shapes; with no shapes

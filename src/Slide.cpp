@@ -157,6 +157,25 @@ bool Slide::setColorManagement(bool enable) {
     return m_colorManaged;
 }
 
+QImage Slide::readRegion(int level, const QRect& rect, QString* error) const {
+    if (rect.isEmpty() || level < 0 || level >= m_levels.size()) return {};
+    QImage img(rect.size(), QImage::Format_RGBA8888);
+    ot_decode_opts opts{};
+    opts.struct_size = sizeof opts;
+    opts.pixel_format = OT_PIXEL_RGBA8;
+    opts.flags = m_colorManaged.load(std::memory_order_relaxed) ? OT_DECODE_SRGB : 0u;
+    ot_image out{};
+    out.struct_size = sizeof out;
+    out.data = img.bits();
+    out.capacity = size_t(img.sizeInBytes());
+    out.stride = int32_t(img.bytesPerLine());
+    if (ot_read_region(m_handle, kPyramid, level, rect.x(), rect.y(), rect.width(), rect.height(), &opts, &out) != OT_OK) {
+        if (error) *error = lastOpentileError();
+        return {};
+    }
+    return img;
+}
+
 namespace {
 // Runs a libopentile image call twice: a size query, then the decode into a
 // QImage of that size.

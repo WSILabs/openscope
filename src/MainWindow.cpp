@@ -243,6 +243,7 @@ MainWindow::MainWindow() {
                               "Polygon, rectangle, square, ellipse, circle and freehand: Shift adds to the selected shape, Alt subtracts (or use the subtract version), "
                               "Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch. "
                               "Brush (B) paints into the selected shape, the eraser cuts, Nudge Border pushes the border; Alt+wheel sizes the brush. "
+                              "Magic wand (W) picks the area around a click whose color is like it, at the level on screen; its tolerance is on the tool options bar. "
                               "Hold or right-click a tool for its versions; pressing its key again cycles them. "
 
                               "Annotations are saved automatically for each slide; export them to share.<br><br>"
@@ -868,6 +869,8 @@ void MainWindow::buildAnnotationUi() {
         {Qt::Key_B, true, {{T::Brush, false, QT_TR_NOOP("Brush"), "paintbrush"},
                            {T::Eraser, false, QT_TR_NOOP("Eraser"), "eraser"},
                            {T::Nudge, false, QT_TR_NOOP("Nudge Border"), "hand"}}},
+        {Qt::Key_W, false, {{T::Wand, false, QT_TR_NOOP("Magic Wand"), "wand-magic-sparkles"},
+                            {T::Wand, true, QT_TR_NOOP("Magic Wand (Subtract)"), "wand-magic-sparkles"}}},
     };
     int number = 0;
     for (const ToolSlot& slot : toolSlots) {

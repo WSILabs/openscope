@@ -39,6 +39,7 @@ qt_add_library(openscope_core STATIC
     src/SlideView.cpp src/SlideView.h
     src/TileLoader.cpp src/TileLoader.h
     src/ToolOptionsBar.cpp src/ToolOptionsBar.h
+    src/Wand.cpp src/Wand.h
 )
 target_include_directories(openscope_core PUBLIC src)
 qt_add_shaders(openscope_core "shaders"

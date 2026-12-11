@@ -14,6 +14,8 @@
 #include <unordered_set>
 
 #include "PropertiesPanel.h"
+#include "Slide.h"
+#include "Wand.h"
 
 namespace {
 
@@ -213,6 +215,8 @@ void AnnotationTool::setOptions(const ToolOptions& o) {
     m_opt.arrowSize = std::clamp(o.arrowSize, Feature::kMinArrowSize, Feature::kMaxArrowSize);
     m_opt.freehandTolerance = std::max(0.0, o.freehandTolerance);
     m_opt.penSnap = std::max(1.0, o.penSnap);
+    m_opt.wandTolerance = std::clamp(o.wandTolerance, 1.0, 100.0);
+    m_opt.wandSample = std::clamp(o.wandSample | 1, 1, 15);  // odd: centered on the click
     for (ToolOptions::FixedSize* fs : {&m_opt.rect, &m_opt.square, &m_opt.ellipse, &m_opt.circle}) {
         fs->w = std::max(0.01, fs->w);
         fs->h = std::max(0.01, fs->h);
@@ -373,6 +377,9 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
         m_view->invalidateOverlay();
         return true;
     }
+    case Wand:
+        runWand(p, e->modifiers());
+        return true;
     case Point:
         commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"),
                QJsonObject{{QStringLiteral("markerShape"), Feature::markerName(m_opt.marker)}, {QStringLiteral("markerSize"), m_opt.markerSize}});
@@ -693,6 +700,74 @@ void AnnotationTool::finishArea(const QString& tool, QPolygonF ring, const QStri
     const QString what = name.toLower();
     const QString text = op == Op::Subtract ? tr("Subtract %1").arg(what) : op == Op::Union ? tr("Add %1 to annotation").arg(what) : tr("Add clipped %1").arg(what);
     if (!areaedit::apply(*m_model, op, {{std::move(ring)}}, std::move(proto), text) && op == Op::Subtract)
+        flash(tr("Nothing to subtract from here"));
+}
+
+void AnnotationTool::runWand(QPointF p, Qt::KeyboardModifiers mods) {
+    const Slide* s = m_view->slide();
+    if (!s) return;
+    if (!QRectF(QPointF(0, 0), s->size()).contains(p)) {
+        flash(tr("Click on the slide"));
+        return;
+    }
+    // The region on screen, at the level shown, so the detail follows the zoom.
+    const int level = std::clamp(m_view->targetLevel(), 0, int(s->levels().size()) - 1);
+    const LevelInfo& li = s->levels()[level];
+    const double ds = li.downsample;  // level-0 px per level px
+    const QRectF vis = QRectF(m_view->toSlide(QPointF(0, 0)), m_view->toSlide(QPointF(m_view->width(), m_view->height()))).normalized();
+    QRect region = QRectF(vis.topLeft() / ds, vis.bottomRight() / ds).toAlignedRect() & QRect(0, 0, li.width, li.height);
+    // Big windows: at most kMaxSide level px across, around the click.
+    constexpr int kMaxSide = 4096;
+    const QPoint seedLevel(int(std::floor(p.x() / ds)), int(std::floor(p.y() / ds)));
+    if (region.width() > kMaxSide) {
+        const int left = std::clamp(seedLevel.x() - kMaxSide / 2, region.left(), region.right() + 1 - kMaxSide);
+        region = QRect(left, region.top(), kMaxSide, region.height());
+    }
+    if (region.height() > kMaxSide) {
+        const int top = std::clamp(seedLevel.y() - kMaxSide / 2, region.top(), region.bottom() + 1 - kMaxSide);
+        region = QRect(region.left(), top, region.width(), kMaxSide);
+    }
+    if (!region.contains(seedLevel)) return;
+
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    QString err;
+    const QImage img = s->readRegion(level, region, &err);
+    geom::MultiPolygon shape;
+    if (!img.isNull()) {
+        wand::Params wp;
+        wp.tolerance = m_opt.wandTolerance;
+        wp.sample = m_opt.wandSample;
+        wp.contiguous = m_opt.wandContiguous;
+        const std::vector<uint8_t> mask = wand::select(img, seedLevel - region.topLeft(), wp);
+        // Specks and pinholes under 3x3 level px are noise; the outline is
+        // smoothed to about a level pixel (it runs along pixel edges, in
+        // steps). areaedit::apply normalizes it.
+        shape = wand::outline(mask, img.width(), img.height(), 9, 0.75);
+        for (geom::Polygon& poly : shape)  // to level-0 px
+            for (QPolygonF& ring : poly)
+                for (QPointF& q : ring) q = (q + QPointF(region.topLeft())) * ds;
+    }
+    QGuiApplication::restoreOverrideCursor();
+    if (img.isNull()) {
+        flash(tr("Couldn't read the slide: %1").arg(err));
+        return;
+    }
+    if (shape.empty()) {
+        flash(tr("Nothing picked: raise the tolerance"));
+        return;
+    }
+    using Op = areaedit::Op;
+    const Op op = areaOp(mods);
+    Feature proto;
+    proto.geomType = QStringLiteral("Polygon");
+    proto.id = newFeatureId(QStringLiteral("wand"));
+    proto.properties[QStringLiteral("name")] = tr("Wand");
+    m_model->applyCurrentClass(proto);
+    const QString text = op == Op::Subtract ? tr("Subtract wand selection")
+                         : op == Op::Union  ? tr("Add wand selection to annotation")
+                         : op == Op::Clip   ? tr("Add clipped wand selection")
+                                            : tr("Add wand selection");
+    if (!areaedit::apply(*m_model, op, shape, std::move(proto), text) && op == Op::Subtract)
         flash(tr("Nothing to subtract from here"));
 }
 

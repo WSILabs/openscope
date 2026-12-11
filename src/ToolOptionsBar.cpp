@@ -164,11 +164,27 @@ ToolOptionsBar::ToolOptionsBar(AnnotationTool* tool, SlideView* view, QWidget* p
         s.info->setObjectName(key + "Info");
     }
 
+    // Magic wand.
+    m_wandTolerance = new QDoubleSpinBox;
+    m_wandTolerance->setRange(1, 100);
+    m_wandTolerance->setDecimals(0);
+    m_wandTolerance->setSuffix(QStringLiteral(" ΔE"));
+    m_wandTolerance->setKeyboardTracking(false);
+    m_wandTolerance->setToolTip(tr("How different in color (CIELAB ΔE) a pixel may be from the sample and still be picked; "
+                                   "about 2 is just noticeable"));
+    m_wandSample = new QComboBox;
+    for (int n : {1, 3, 5, 9}) m_wandSample->addItem(n == 1 ? tr("Point") : tr("%1 × %1 average").arg(n), n);
+    m_wandSample->setToolTip(tr("The color to match: the clicked pixel, or the average of a square around it"));
+    m_wandContiguous = new QCheckBox(tr("Contiguous"));
+    m_wandContiguous->setToolTip(tr("Only pixels connected to the click; off: every matching pixel on screen"));
+    m_pages[WandPage] = addWidget(page(this, {new QLabel(tr("Tolerance:")), m_wandTolerance, new QLabel(tr("Sample:")), m_wandSample, m_wandContiguous}));
+
     // Names for tests and style sheets.
     const std::pair<QObject*, const char*> names[] = {
         {m_brushSize, "brushSize"},   {m_brushFixed, "brushFixed"}, {m_brushEquiv, "brushEquiv"}, {m_marker, "marker"},
         {m_markerSize, "markerSize"}, {m_arrowSize, "arrowSize"},   {m_tolerance, "freehandTolerance"},
-        {m_penRedraw, "penRedraw"},   {m_penSnap, "penSnap"}};
+        {m_penRedraw, "penRedraw"},   {m_penSnap, "penSnap"},       {m_wandTolerance, "wandTolerance"},
+        {m_wandSample, "wandSample"}, {m_wandContiguous, "wandContiguous"}};
     for (const auto& [o, n] : names) o->setObjectName(QLatin1String(n));
 
     using DSpin = void (QDoubleSpinBox::*)(double);
@@ -194,6 +210,10 @@ ToolOptionsBar::ToolOptionsBar(AnnotationTool* tool, SlideView* view, QWidget* p
             [this](double v) { apply([&](ToolOptions& o) { o.freehandTolerance = v; }); });
     connect(m_penRedraw, &QCheckBox::toggled, this, [this](bool on) { apply([&](ToolOptions& o) { o.penRedraw = on; }); });
     connect(m_penSnap, static_cast<ISpin>(&QSpinBox::valueChanged), this, [this](int v) { apply([&](ToolOptions& o) { o.penSnap = v; }); });
+    connect(m_wandTolerance, static_cast<DSpin>(&QDoubleSpinBox::valueChanged), this,
+            [this](double v) { apply([&](ToolOptions& o) { o.wandTolerance = v; }); });
+    connect(m_wandSample, &QComboBox::activated, this, [this] { apply([&](ToolOptions& o) { o.wandSample = m_wandSample->currentData().toInt(); }); });
+    connect(m_wandContiguous, &QCheckBox::toggled, this, [this](bool on) { apply([&](ToolOptions& o) { o.wandContiguous = on; }); });
     for (int i = 0; i < 4; ++i) {
         ShapeWidgets& s = m_shapes[i];
         connect(s.fixed, &QCheckBox::toggled, this, [this, i](bool on) { apply([&](ToolOptions& o) { shapeSize(o, i).on = on; }); });
@@ -250,6 +270,7 @@ int ToolOptionsBar::pageFor(AnnotationTool::Mode m) {
     case T::Square: return SquarePage;
     case T::Ellipse: return EllipsePage;
     case T::Circle: return CirclePage;
+    case T::Wand: return WandPage;
     case T::Select:
     case T::BoxSelect:
     case T::LassoSelect:
@@ -277,6 +298,7 @@ void ToolOptionsBar::showPage() {
     case T::Square: title = tr("Square"); break;
     case T::Ellipse: title = tr("Ellipse"); break;
     case T::Circle: title = tr("Circle"); break;
+    case T::Wand: title = tr("Magic Wand"); break;
     default: break;
     }
     m_title->setText(title);
@@ -325,6 +347,9 @@ void ToolOptionsBar::refresh() {
     m_penRedraw->setChecked(o.penRedraw);
     m_penSnap->setValue(int(std::lround(o.penSnap)));
     m_penSnap->setEnabled(o.penRedraw);
+    m_wandTolerance->setValue(o.wandTolerance);
+    m_wandSample->setCurrentIndex(std::max(0, m_wandSample->findData(o.wandSample)));
+    m_wandContiguous->setChecked(o.wandContiguous);
 
     for (int i = 0; i < 4; ++i) refreshShape(i);
     m_refreshing = false;
@@ -402,6 +427,9 @@ void ToolOptionsBar::save(const ToolOptions& o) {
     st.setValue(g + "freehandTolerance", o.freehandTolerance);
     st.setValue(g + "penRedraw", o.penRedraw);
     st.setValue(g + "penSnap", o.penSnap);
+    st.setValue(g + "wandTolerance", o.wandTolerance);
+    st.setValue(g + "wandSample", o.wandSample);
+    st.setValue(g + "wandContiguous", o.wandContiguous);
     st.setValue(g + "shapeUnit", o.shapeUnit == ToolOptions::Unit::Px ? QStringLiteral("px") : QStringLiteral("um"));
     ToolOptions c = o;
     for (int i = 0; i < 4; ++i) {
@@ -427,6 +455,9 @@ ToolOptions ToolOptionsBar::load() {
     o.freehandTolerance = st.value(g + "freehandTolerance", o.freehandTolerance).toDouble();
     o.penRedraw = st.value(g + "penRedraw", o.penRedraw).toBool();
     o.penSnap = st.value(g + "penSnap", o.penSnap).toDouble();
+    o.wandTolerance = st.value(g + "wandTolerance", o.wandTolerance).toDouble();
+    o.wandSample = st.value(g + "wandSample", o.wandSample).toInt();
+    o.wandContiguous = st.value(g + "wandContiguous", o.wandContiguous).toBool();
     o.shapeUnit = st.value(g + "shapeUnit").toString() == QLatin1String("px") ? ToolOptions::Unit::Px : ToolOptions::Unit::Um;
     for (int i = 0; i < 4; ++i) {
         ToolOptions::FixedSize& fs = shapeSize(o, i);

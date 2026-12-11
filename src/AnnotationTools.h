@@ -65,6 +65,11 @@ struct ToolOptions {
     };
     Unit shapeUnit = Unit::Um;
     FixedSize rect, square, ellipse, circle;
+    // Magic wand (see Wand.h): ΔE tolerance, the sample square's side in
+    // pixels, and whether only connected pixels are picked.
+    double wandTolerance = 15;
+    int wandSample = 3;
+    bool wandContiguous = true;
 
     static constexpr double kMinBrushPx = 4, kMaxBrushPx = 800, kMinBrushUm = 0.5, kMaxBrushUm = 50000;
 };
@@ -72,7 +77,7 @@ struct ToolOptions {
 class AnnotationTool : public QObject, public ViewTool {
     Q_OBJECT
 public:
-    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge };
+    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge, Wand };
     AnnotationTool(SlideView* view, AnnotationModel* model);
 
     Mode mode() const { return m_mode; }
@@ -130,6 +135,9 @@ private:
     // Commits a shape tool's ring with its name and hints (circle: radius).
     void finishShape(QPolygonF ring, double radius, Qt::KeyboardModifiers mods);
     void finishArea(const QString& tool, QPolygonF ring, const QString& name, QJsonObject extra, Qt::KeyboardModifiers mods);
+    // Magic wand: picks the pixels like the one at `p` (level-0 px) in the
+    // region on screen, at the level shown, and applies them as an area.
+    void runWand(QPointF p, Qt::KeyboardModifiers mods);
     QColor previewColor(Qt::KeyboardModifiers mods) const;  // what an area shape would do
     bool isBrush() const { return m_mode == Brush || m_mode == Eraser || m_mode == Nudge; }
     bool erasing(Qt::KeyboardModifiers mods) const { return (m_mode == Eraser) != bool(mods & Qt::AltModifier); }

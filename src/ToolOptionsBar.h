@@ -31,7 +31,7 @@ public:
     static ToolOptions load();
 
 private:
-    enum Page { BrushPage, PointPage, ArrowPage, FreehandPage, RectPage, SquarePage, EllipsePage, CirclePage, PageCount };
+    enum Page { BrushPage, PointPage, ArrowPage, FreehandPage, RectPage, SquarePage, EllipsePage, CirclePage, WandPage, PageCount };
     static int pageFor(AnnotationTool::Mode m);
     void showPage();
     void refresh();  // widgets from the tool's settings, the zoom and the slide
@@ -53,6 +53,9 @@ private:
     QDoubleSpinBox* m_tolerance;
     QCheckBox* m_penRedraw;
     QSpinBox* m_penSnap;
+    QDoubleSpinBox* m_wandTolerance;
+    QComboBox* m_wandSample;
+    QCheckBox* m_wandContiguous;
     // Rectangle, square, ellipse, circle (kShapes' order).
     struct ShapeWidgets {
         QCheckBox* fixed = nullptr;

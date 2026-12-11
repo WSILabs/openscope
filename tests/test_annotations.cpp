@@ -2,6 +2,7 @@
 //
 // The tool tests drive a real SlideView with synthetic mouse events; they
 // need a slide (OPENSCOPE_TEST_SLIDE=path) and are skipped without one.
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <cmath>
 #include <QJsonDocument>
@@ -26,6 +27,7 @@
 #include "Operations.h"
 #include "Slide.h"
 #include "SlideGallery.h"
+#include "Wand.h"
 #include "SlideView.h"
 #include "ToolOptionsBar.h"
 
@@ -85,6 +87,9 @@ class TestAnnotations : public QObject {
     Q_OBJECT
 private slots:
     void slideFolderScan();
+    void wandCore();
+    void wandTool();
+    void manyHoles();
     void quPathRoundTrip();
     void wsiViewerRoundTrip();
     void rejectsNonGeoJson();
@@ -1242,6 +1247,121 @@ void TestAnnotations::slideFolderScan() {
     // Opening the mixed folder itself lists its series.
     QCOMPARE(rel(slidefolder::slidesIn(dir.filePath("case"), false)), (QStringList{"case/a-level-0.dcm", "case/b-label.dcm"}));
     QVERIFY(slidefolder::slidesIn(dir.filePath("a_files"), true).isEmpty());
+}
+
+// Magic wand: color matching in CIELAB, and outlines on pixel edges.
+void TestAnnotations::wandCore() {
+    float L, a, b;
+    wand::toLab(255, 255, 255, &L, &a, &b);
+    QVERIFY(qAbs(L - 100) < 0.05 && qAbs(a) < 0.05 && qAbs(b) < 0.05);
+    wand::toLab(255, 0, 0, &L, &a, &b);  // sRGB red: 53.24, 80.09, 67.20
+    QVERIFY2(qAbs(L - 53.24) < 0.1 && qAbs(a - 80.09) < 0.1 && qAbs(b - 67.20) < 0.1, qPrintable(QStringLiteral("%1 %2 %3").arg(L).arg(a).arg(b)));
+
+    // White, with a red 8x8 square (a 2x2 white hole in it) and a red 3x3
+    // square apart from it.
+    QImage img(20, 20, QImage::Format_RGBA8888);
+    img.fill(Qt::white);
+    for (int y = 4; y < 12; ++y)
+        for (int x = 4; x < 12; ++x) img.setPixelColor(x, y, QColor(200, 30, 40));
+    for (int y = 7; y < 9; ++y)
+        for (int x = 7; x < 9; ++x) img.setPixelColor(x, y, Qt::white);
+    for (int y = 15; y < 18; ++y)
+        for (int x = 15; x < 18; ++x) img.setPixelColor(x, y, QColor(205, 35, 40));  // ΔE ~ 2 from the big one
+    wand::Params p;
+    p.tolerance = 10;
+    p.sample = 1;
+    int n = 0;
+    std::vector<uint8_t> mask = wand::select(img, QPoint(5, 5), p, &n);
+    QCOMPARE(n, 60);  // contiguous: the big square less its hole
+    geom::MultiPolygon mp = wand::outline(mask, 20, 20);
+    QCOMPARE(mp.size(), size_t(1));
+    QCOMPARE(mp[0].size(), size_t(2));  // exterior and the hole
+    QCOMPARE(geom::area(mp), 60.0);
+    QCOMPARE(geom::area(wand::outline(mask, 20, 20, 5)), 64.0);  // the 4-px hole filled
+    p.contiguous = false;
+    mask = wand::select(img, QPoint(5, 5), p, &n);
+    QCOMPARE(n, 69);
+    mp = wand::outline(mask, 20, 20);
+    QCOMPARE(mp.size(), size_t(2));
+    QCOMPARE(geom::area(mp), 69.0);
+    QCOMPARE(geom::area(wand::outline(mask, 20, 20, 10)), 64.0);  // 9-px piece and 4-px hole dropped
+    QVERIFY(wand::select(img, QPoint(-1, 3), p).empty());
+
+    // Pixels touching only at a corner stay separate (4-connectivity),
+    // including a checkerboard's saddles.
+    QCOMPARE(wand::outline({1, 0, 0, 1}, 2, 2).size(), size_t(2));
+    QCOMPARE(wand::outline({1, 0, 1, 0, 1, 0, 1, 0, 1}, 3, 3).size(), size_t(5));
+    QCOMPARE(geom::area(wand::outline({1, 0, 1, 0, 1, 0, 1, 0, 1}, 3, 3)), 5.0);
+    // An island in a hole.
+    std::vector<uint8_t> ring(49, 1);
+    for (int y = 1; y < 6; ++y)
+        for (int x = 1; x < 6; ++x) ring[size_t(y) * 7 + x] = 0;
+    ring[3 * 7 + 3] = 1;
+    mp = wand::outline(ring, 7, 7);
+    QCOMPARE(mp.size(), size_t(2));
+    QCOMPARE(geom::area(mp), 25.0);
+}
+
+// The wand on a real slide: a click picks a region around it; the subtract
+// version cuts the same region away again.
+void TestAnnotations::wandTool() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::Wand);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(400, 300));
+    QCOMPARE(m.featureCount(), size_t(1));
+    const Feature* f = m.feature(m.layers()[0].features[0]);
+    QCOMPARE(f->name(), QString("Wand"));
+    QVERIFY(f->id.startsWith("wand_"));
+    QVERIFY(geom::isArea(*f));
+    QVERIFY(f->bounds.contains(QPointF(10000, 10000)));
+    QVERIFY(geom::area(geom::fromFeature(*f)) > 0);
+    QVERIFY(m.isSelected(m.layers()[0].features[0]));
+    tool.setSubtract(true);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(400, 300));
+    QCOMPARE(m.featureCount(), size_t(0));
+    m.undoStack()->undo();
+    m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(0));
+}
+
+// Shapes with many holes (the wand makes them): holes go to the right
+// exterior, and it stays fast (Clipper's PolyTree took seconds here).
+void TestAnnotations::manyHoles() {
+    // A 50,000-vertex circle of radius 10,000 with 2,000 square holes.
+    QPolygonF outer;
+    constexpr int kN = 50000;
+    for (int i = 0; i < kN; ++i) {
+        const double t = 2 * 3.14159265358979 * i / kN;
+        outer.append(QPointF(10000 * std::cos(t), 10000 * std::sin(t)));
+    }
+    outer.append(outer.first());
+    geom::Polygon poly{outer};
+    for (int i = 0; i < 2000; ++i) {
+        const double x = -5000 + (i % 50) * 200, y = -5000 + (i / 50) * 200;
+        poly.push_back(geom::rectRing(QRectF(x, y, 50, 50)));
+    }
+    QElapsedTimer t;
+    t.start();
+    const geom::MultiPolygon mp = geom::normalized({poly});
+    QVERIFY2(t.elapsed() < 2000, qPrintable(QStringLiteral("%1 ms").arg(t.elapsed())));
+    QCOMPARE(mp.size(), size_t(1));
+    QCOMPARE(geom::holeCount(mp), 2000);
+    QVERIFY(qAbs(geom::area(mp) - (3.14159265358979 * 1e8 - 2000 * 2500.0)) < 1e5);
+
+    // An island in a hole of another shape, with a hole of its own.
+    const geom::MultiPolygon nested = geom::normalized({{geom::rectRing(QRectF(0, 0, 100, 100)), geom::rectRing(QRectF(10, 10, 80, 80))},
+                                                         {geom::rectRing(QRectF(30, 30, 40, 40)), geom::rectRing(QRectF(45, 45, 10, 10))}});
+    QCOMPARE(nested.size(), size_t(2));
+    QCOMPARE(geom::holeCount(nested), 2);
+    for (const geom::Polygon& p : nested) {
+        QCOMPARE(p.size(), size_t(2));  // each keeps its own hole
+        QVERIFY(p[1].boundingRect().width() < p[0].boundingRect().width());
+    }
+    QCOMPARE(geom::area(nested), 100.0 * 100 - 80 * 80 + 40 * 40 - 10 * 10);
 }
 
 void TestAnnotations::autosaveRoundTrip() {
