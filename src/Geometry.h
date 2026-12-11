@@ -47,6 +47,11 @@ MultiPolygon buffer(const QPolygonF& line, double width, Join join = Join::Round
 MultiPolygon simplify(const MultiPolygon& a, double tol);
 // The same for an open polyline; its ends stay.
 QPolygonF simplifyLine(const QPolygonF& line, double tol);
+// One closed ring by Douglas-Peucker, without Clipper: fast, but the result
+// may touch or cross itself or other rings (fine for drawing; normalize
+// before using it as a shape). The ring may or may not repeat its first
+// point; the result doesn't. Unchanged if it would drop below 3 points.
+QPolygonF simplifyRing(const QPolygonF& ring, double tol);
 // The convex hull of the points, as a closed ring (empty for fewer than
 // three points not all on a line).
 QPolygonF convexHull(std::vector<QPointF> pts);

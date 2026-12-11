@@ -121,6 +121,40 @@ C::JoinType joinType(Join j) {
     }
 }
 
+double segDist2(QPointF p, QPointF a, QPointF b) {
+    const QPointF d = b - a;
+    const double len2 = d.x() * d.x() + d.y() * d.y();
+    double t = len2 > 0 ? ((p - a).x() * d.x() + (p - a).y() * d.y()) / len2 : 0;
+    t = std::clamp(t, 0.0, 1.0);
+    const QPointF q = a + t * d - p;
+    return q.x() * q.x() + q.y() * q.y();
+}
+
+// Douglas-Peucker on pts[i0..i1] (an open run), marking kept points.
+void dpRun(const QPolygonF& pts, int i0, int i1, double tol2, std::vector<char>& keep) {
+    std::vector<std::pair<int, int>> stack{{i0, i1}};
+    while (!stack.empty()) {
+        const auto [a, b] = stack.back();
+        stack.pop_back();
+        if (b - a < 2) continue;
+        double best = -1;
+        int at = -1;
+        for (int i = a + 1; i < b; ++i) {
+            const double d = segDist2(pts[i], pts[a], pts[b]);
+            if (d > best) {
+                best = d;
+                at = i;
+            }
+        }
+        if (best > tol2) {
+            keep[at] = 1;
+            stack.push_back({a, at});
+            stack.push_back({at, b});
+        }
+    }
+}
+
+
 // Round joins: Clipper's default (0) keeps the arc within 0.2% of the offset
 // distance, about 50 segments per full turn at any size.
 constexpr double kArcTolerance = 0;
@@ -177,6 +211,35 @@ MultiPolygon simplify(const MultiPolygon& a, double tol) {
     C::Paths64 res;
     c.Execute(C::ClipType::Union, C::FillRule::NonZero, res);
     return fromPaths(res);
+}
+
+// Split at the first point and the point farthest from it, then
+// Douglas-Peucker on each half.
+QPolygonF simplifyRing(const QPolygonF& closedOrNot, double tol) {
+    QPolygonF ring = closedOrNot;
+    if (ring.size() > 1 && ring.first() == ring.last()) ring.removeLast();
+    const int n = int(ring.size());
+    if (tol <= 0 || n < 5) return ring;
+    int far = 0;
+    double best = -1;
+    for (int i = 1; i < n; ++i) {
+        const QPointF d = ring[i] - ring[0];
+        const double d2 = d.x() * d.x() + d.y() * d.y();
+        if (d2 > best) {
+            best = d2;
+            far = i;
+        }
+    }
+    QPolygonF pts = ring;
+    pts.append(ring[0]);  // index n is the start again
+    std::vector<char> keep(size_t(n) + 1, 0);
+    keep[0] = keep[size_t(far)] = keep[size_t(n)] = 1;
+    dpRun(pts, 0, far, tol * tol, keep);
+    dpRun(pts, far, n, tol * tol, keep);
+    QPolygonF out;
+    for (int i = 0; i < n; ++i)
+        if (keep[size_t(i)]) out.append(pts[i]);
+    return out.size() >= 3 ? out : ring;
 }
 
 QPolygonF simplifyLine(const QPolygonF& line, double tol) {

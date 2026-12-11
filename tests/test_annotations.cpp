@@ -22,6 +22,7 @@
 #include "AnnotationTools.h"
 #include "Annotations.h"
 #include "AppPaths.h"
+#include "DisplayCache.h"
 #include "Autosave.h"
 #include "Geometry.h"
 #include "Operations.h"
@@ -90,6 +91,7 @@ private slots:
     void wandCore();
     void wandTool();
     void manyHoles();
+    void displayCache();
     void quPathRoundTrip();
     void wsiViewerRoundTrip();
     void rejectsNonGeoJson();
@@ -1362,6 +1364,80 @@ void TestAnnotations::manyHoles() {
         QVERIFY(p[1].boundingRect().width() < p[0].boundingRect().width());
     }
     QCOMPARE(geom::area(nested), 100.0 * 100 - 80 * 80 + 40 * 40 - 10 * 10);
+}
+
+// Big areas are drawn from a simplified copy cut into blocks: the same
+// picture as drawing them whole, much faster, and redrawn after an edit.
+void TestAnnotations::displayCache() {
+    // A 60,000-vertex circle of radius 20,000 with 1,600 square holes.
+    QPolygonF outer;
+    constexpr int kN = 60000;
+    for (int i = 0; i < kN; ++i) {
+        const double t = 2 * 3.14159265358979 * i / kN;
+        outer.append(QPointF(30000 + 20000 * std::cos(t), 30000 + 20000 * std::sin(t)));
+    }
+    outer.append(outer.first());
+    geom::Polygon poly{outer};
+    for (int i = 0; i < 1600; ++i) poly.push_back(geom::rectRing(QRectF(15000 + (i % 40) * 750, 15000 + (i / 40) * 750, 300, 300)));
+    AnnotationModel m;
+    Feature f;
+    QVERIFY(geom::setGeometry(f, {poly}));
+    const FeatureId id = m.add(std::move(f), "big");
+    QVERIFY(DisplayCache::wants(*m.feature(id)));
+
+    auto render = [&](const QRectF& r, double scale) {
+        QImage im(256, 256, QImage::Format_ARGB32_Premultiplied);
+        im.fill(Qt::transparent);
+        QPainter p(&im);
+        paintAnnotations(p, m, r, scale);
+        p.end();
+        return im;
+    };
+    // Pixels that differ by more than a little, of 256 x 256.
+    auto differing = [](const QImage& a, const QImage& b) {
+        int n = 0;
+        for (int y = 0; y < a.height(); ++y)
+            for (int x = 0; x < a.width(); ++x) {
+                const QRgb pa = a.pixel(x, y), pb = b.pixel(x, y);
+                if (std::abs(qRed(pa) - qRed(pb)) > 40 || std::abs(qAlpha(pa) - qAlpha(pb)) > 40) ++n;
+            }
+        return n;
+    };
+    struct View {
+        double scale;
+        QPointF at;  // a tile's top-left, level-0 px
+    };
+    // Whole shape in view, the border, a hole grid, a block corner.
+    const View views[] = {{0.004, {0, 0}}, {0.05, {48000, 29000}}, {0.3, {20000, 20000}}, {0.3, {30000 - 256 / 0.3 / 2, 15000}}, {1, {1024, 1024}}};
+    for (const View& v : views) {
+        const QRectF r(v.at, QSizeF(256 / v.scale, 256 / v.scale));
+        DisplayCache::enabled = false;
+        const QImage whole = render(r, v.scale);
+        DisplayCache::enabled = true;
+        const QImage cached = render(r, v.scale);
+        const int diff = differing(whole, cached);
+        QVERIFY2(diff < 256 * 256 / 100, qPrintable(QStringLiteral("scale %1: %2 px differ").arg(v.scale).arg(diff)));
+    }
+
+    // A screen of tiles at the whole-slide zoom: fast.
+    QElapsedTimer t;
+    t.start();
+    for (int ty = 0; ty < 4; ++ty)
+        for (int tx = 0; tx < 6; ++tx) render(QRectF(tx * 256 / 0.004, ty * 256 / 0.004, 256 / 0.004, 256 / 0.004), 0.004);
+    QVERIFY2(t.elapsed() < 1500, qPrintable(QStringLiteral("%1 ms").arg(t.elapsed())));
+
+    // An edit drops the copy: the moved shape is drawn where it now is.
+    const QRectF r(48000, 29000, 256 / 0.05, 256 / 0.05);  // on the right-hand border
+    const QImage before = render(r, 0.05);
+    Feature moved = *m.feature(id);
+    geom::transform(moved, QTransform::fromTranslate(-5000, 0));
+    m.modify(id, std::move(moved), "move");
+    DisplayCache::enabled = false;
+    const QImage whole = render(r, 0.05);
+    DisplayCache::enabled = true;
+    const QImage after = render(r, 0.05);
+    QVERIFY(differing(before, after) > 1000);
+    QVERIFY(differing(whole, after) < 256 * 256 / 100);
 }
 
 void TestAnnotations::autosaveRoundTrip() {

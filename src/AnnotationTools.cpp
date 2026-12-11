@@ -13,6 +13,7 @@
 #include <cmath>
 #include <unordered_set>
 
+#include "DisplayCache.h"
 #include "PropertiesPanel.h"
 #include "Slide.h"
 #include "Wand.h"
@@ -152,6 +153,45 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
         if (f.kind() != Feature::Kind::Point && sb.width() < 2 && sb.height() < 2) {
             p.setBrush(Qt::NoBrush);
             p.drawPoint(sb.center());
+            continue;
+        }
+        // Big areas: only this tile's part of a copy simplified for the zoom.
+        if (DisplayCache::wants(f)) {
+            const QRectF need = slideRect.adjusted(-margin, -margin, margin, margin);
+            QPen cut = pen;
+            cut.setCapStyle(Qt::FlatCap);  // pieces meet at block edges: round caps would overlap
+            const auto blocks = m.displayCache().blocks(id, f, scale, need);
+            // Fills first, then borders, so no block's fill tints a
+            // neighbor's border where the stroke crosses the block edge.
+            QPainterPath path;
+            path.setFillRule(Qt::OddEvenFill);
+            for (const auto& b : blocks)
+                for (const QPolygonF& ring : b->fill) {
+                    QPolygonF r;
+                    r.reserve(ring.size());
+                    for (const QPointF& q : ring) r.append(map(q));
+                    path.addPolygon(r);
+                    path.closeSubpath();
+                }
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawPath(path);
+            p.setPen(cut);
+            p.setBrush(Qt::NoBrush);
+            for (const auto& b : blocks)
+                for (const QPolygonF& line : b->lines) {
+                    QPolygonF l;
+                    l.reserve(line.size());
+                    for (const QPointF& q : line) l.append(map(q));
+                    // A whole ring inside the block: closed, so its first
+                    // corner gets a join like the others.
+                    if (l.size() > 3 && l.first() == l.last()) {
+                        l.removeLast();
+                        p.drawPolygon(l);
+                    } else {
+                        p.drawPolyline(l);
+                    }
+                }
             continue;
         }
         for (const auto& part : f.parts) {

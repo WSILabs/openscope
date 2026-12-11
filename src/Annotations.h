@@ -26,12 +26,15 @@
 #include <QString>
 #include <QUndoStack>
 
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "AnnotationIO.h"
+
+class DisplayCache;
 
 using FeatureId = quint64;  // internal handle, stable for the session
 using LayerId = quint64;
@@ -123,6 +126,7 @@ class AnnotationModel : public QObject {
     Q_OBJECT
 public:
     AnnotationModel();
+    ~AnnotationModel() override;
 
     QUndoStack* undoStack() { return &m_undo; }
 
@@ -130,6 +134,9 @@ public:
     // (annotation tile painters) must hold the read lock while reading;
     // the GUI thread can read without it.
     QReadWriteLock& lock() const { return m_lock; }
+    // Display copies of big area shapes for the tile painters (see
+    // DisplayCache.h); dropped here whenever a shape changes.
+    DisplayCache& displayCache() const { return *m_display; }
 
     // The slide's µm per level-0 px (0 when unknown), for measurements'
     // labels. Read under the lock by the tile painters.
@@ -300,6 +307,7 @@ private:
     QJsonObject m_docExtra;  // the document's keys we don't model (its slide block, ...)
     std::vector<Layer> m_layers;
     std::unordered_map<FeatureId, Feature> m_features;
+    std::unique_ptr<DisplayCache> m_display;
     SpatialGrid m_grid;
     FeatureId m_nextFeature = 1;
     LayerId m_nextLayer = 1;

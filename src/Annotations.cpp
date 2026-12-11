@@ -1,5 +1,7 @@
 #include "Annotations.h"
 
+#include "DisplayCache.h"
+
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -370,7 +372,8 @@ public:
 // keeps it a real area.
 static QRectF dirtyArea(const QRectF& bounds) { return bounds.adjusted(-0.5, -0.5, 0.5, 0.5); }
 
-AnnotationModel::AnnotationModel() = default;
+AnnotationModel::AnnotationModel() : m_display(std::make_unique<DisplayCache>()) {}
+AnnotationModel::~AnnotationModel() = default;
 
 void AnnotationModel::beginEdit() { ++m_editDepth; }
 
@@ -766,6 +769,7 @@ Feature AnnotationModel::takeFeature(FeatureId id, size_t* order) {
     Q_ASSERT(it != m_features.end());
     Feature f = std::move(it->second);
     m_features.erase(it);
+    m_display->drop(id);
     m_grid.remove(id, f.bounds);
     if (Layer* l = layerMut(f.layer)) {
         auto pos = std::find(l->features.begin(), l->features.end(), id);
@@ -788,6 +792,7 @@ Feature AnnotationModel::replaceFeature(FeatureId id, Feature f) {
     noteClass(f);
     m_grid.remove(id, old.bounds);
     m_grid.insert(id, f.bounds);
+    m_display->drop(id);
     const bool moved = f.layer != old.layer;
     if (moved) {
         if (Layer* l = layerMut(old.layer)) l->features.erase(std::find(l->features.begin(), l->features.end(), id));
@@ -846,6 +851,7 @@ void AnnotationModel::clear() {
         QWriteLocker lock(&m_lock);
         m_layers.clear();
         m_features.clear();
+        m_display->clear();
         m_grid.clear();
         m_active = 0;
         m_selection.clear();

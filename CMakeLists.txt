@@ -23,6 +23,7 @@ qt_add_library(openscope_core STATIC
     src/AnnotationTools.cpp src/AnnotationTools.h
     src/AppPaths.cpp src/AppPaths.h
     src/Autosave.cpp src/Autosave.h
+    src/DisplayCache.cpp src/DisplayCache.h
     src/Geometry.cpp src/Geometry.h
     src/PropertiesPanel.cpp src/PropertiesPanel.h
     src/SelectEdit.cpp src/SelectEdit.h

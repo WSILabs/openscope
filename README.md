@@ -37,7 +37,11 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   come back when the slide is opened again. Export is for sharing.
   Annotations are painted with QPainter into slide-anchored 256-px tiles at
   quarter-octave zoom steps on worker threads (`SlideLayerPainter`), so the
-  frame rate doesn't depend on how many there are.
+  frame rate doesn't depend on how many there are. Area shapes with more than
+  2,000 vertices (a wand pick of the glass, a tissue outline) are drawn from a
+  copy simplified to a quarter pixel for the zoom octave and cut into blocks,
+  so a tile draws only its own part (`DisplayCache`); the shape itself is
+  untouched.
 - Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
   at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
   toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libopentile),

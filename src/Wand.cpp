@@ -93,66 +93,6 @@ double signedArea(const QPolygonF& ring) {  // positive: clockwise on screen (y 
     return s / 2;
 }
 
-double segDist2(QPointF p, QPointF a, QPointF b) {
-    const QPointF d = b - a;
-    const double len2 = d.x() * d.x() + d.y() * d.y();
-    double t = len2 > 0 ? ((p - a).x() * d.x() + (p - a).y() * d.y()) / len2 : 0;
-    t = std::clamp(t, 0.0, 1.0);
-    const QPointF q = a + t * d - p;
-    return q.x() * q.x() + q.y() * q.y();
-}
-
-// Douglas-Peucker on pts[i0..i1] (an open run), marking kept points.
-void dpRun(const QPolygonF& pts, int i0, int i1, double tol2, std::vector<char>& keep) {
-    std::vector<std::pair<int, int>> stack{{i0, i1}};
-    while (!stack.empty()) {
-        const auto [a, b] = stack.back();
-        stack.pop_back();
-        if (b - a < 2) continue;
-        double best = -1;
-        int at = -1;
-        for (int i = a + 1; i < b; ++i) {
-            const double d = segDist2(pts[i], pts[a], pts[b]);
-            if (d > best) {
-                best = d;
-                at = i;
-            }
-        }
-        if (best > tol2) {
-            keep[at] = 1;
-            stack.push_back({a, at});
-            stack.push_back({at, b});
-        }
-    }
-}
-
-// A closed ring (no repeated closing point) simplified by Douglas-Peucker:
-// split at the first point and the point farthest from it. Returns the
-// ring unchanged if simplifying would leave fewer than 3 points.
-QPolygonF simplifyRing(const QPolygonF& ring, double tol) {
-    const int n = int(ring.size());
-    if (tol <= 0 || n < 5) return ring;
-    int far = 0;
-    double best = -1;
-    for (int i = 1; i < n; ++i) {
-        const QPointF d = ring[i] - ring[0];
-        const double d2 = d.x() * d.x() + d.y() * d.y();
-        if (d2 > best) {
-            best = d2;
-            far = i;
-        }
-    }
-    QPolygonF pts = ring;
-    pts.append(ring[0]);  // index n is the start again
-    std::vector<char> keep(size_t(n) + 1, 0);
-    keep[0] = keep[size_t(far)] = keep[size_t(n)] = 1;
-    dpRun(pts, 0, far, tol * tol, keep);
-    dpRun(pts, far, n, tol * tol, keep);
-    QPolygonF out;
-    for (int i = 0; i < n; ++i)
-        if (keep[size_t(i)]) out.append(pts[i]);
-    return out.size() >= 3 ? out : ring;
-}
 }  // namespace
 
 void toLab(uint8_t r, uint8_t g, uint8_t b, float* L, float* a, float* bb) {
@@ -337,10 +277,10 @@ geom::MultiPolygon outline(const std::vector<uint8_t>& mask, int w, int h, doubl
         if (pc.outers.empty()) continue;
         // One outer border per piece; the largest if a pinch split it.
         std::sort(pc.outers.begin(), pc.outers.end(), [](const QPolygonF& x, const QPolygonF& y) { return signedArea(x) > signedArea(y); });
-        geom::Polygon poly{close(simplifyRing(pc.outers[0], smooth))};
-        for (const QPolygonF& hole : pc.holes) poly.push_back(close(simplifyRing(hole, smooth)));
+        geom::Polygon poly{close(geom::simplifyRing(pc.outers[0], smooth))};
+        for (const QPolygonF& hole : pc.holes) poly.push_back(close(geom::simplifyRing(hole, smooth)));
         mp.push_back(std::move(poly));
-        for (size_t i = 1; i < pc.outers.size(); ++i) mp.push_back({close(simplifyRing(pc.outers[i], smooth))});
+        for (size_t i = 1; i < pc.outers.size(); ++i) mp.push_back({close(geom::simplifyRing(pc.outers[i], smooth))});
     }
     return mp;
 }
