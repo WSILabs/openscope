@@ -49,6 +49,7 @@
 #include "PropertiesPanel.h"
 #include "ToolOptionsBar.h"
 #include "Slide.h"
+#include "TissueDialog.h"
 #include "SlideGallery.h"
 #include "SlideView.h"
 
@@ -475,6 +476,31 @@ void MainWindow::closeShownSlide(bool showNext) {
     setWindowTitle(tr("OpenScope (Qt prototype)"));
     updateStatus();
     if (!next.isEmpty()) openSlide(next);
+}
+
+void MainWindow::findTissue() {
+    const Slide* s = m_view->slide();
+    if (!s) return;
+    TissueDialog dialog(s, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    // Default colors for the two classes, unless the app remembers others.
+    const QHash<QString, QColor> colors = {{QStringLiteral("Tissue"), QColor(0, 170, 90)},
+                                           {QStringLiteral("Background"), QColor(40, 110, 230)}};
+    std::vector<Feature> features;
+    for (TissueDialog::Result& r : dialog.results()) {
+        Feature f;
+        if (!geom::setGeometry(f, geom::normalized(r.shape))) continue;
+        f.id = newFeatureId(QStringLiteral("tissue"));
+        f.properties[QStringLiteral("name")] = r.name;
+        m_ann->ensureClass(r.name, m_ann->rememberedColors().contains(r.name) ? QColor() : colors.value(r.name));
+        f.properties[QStringLiteral("classification")] = QJsonObject{{QStringLiteral("name"), r.name}};
+        features.push_back(std::move(f));
+    }
+    const bool found = !features.empty();
+    if (found) m_ann->addMany(std::move(features), tr("Find tissue"));
+    QGuiApplication::restoreOverrideCursor();
+    if (!found) statusBar()->showMessage(tr("No tissue found"), 4000);
 }
 
 void MainWindow::setColorManagement(bool on) {
@@ -944,6 +970,9 @@ void MainWindow::buildAnnotationUi() {
     QMenu* opsMenu = operationsMenu(menu, tr("&Operations"), opsOperands);
     menu->addMenu(opsMenu);
     m_annActs << opsMenu->menuAction();
+    QAction* tissueAct = menu->addAction(tr("Find &Tissue…"), this, &MainWindow::findTissue);
+    tissueAct->setStatusTip(tr("Outline the tissue (or the glass around it) on the whole slide"));
+    m_annActs << tissueAct;
     connect(menu, &QMenu::aboutToShow, this, [this, opsMenu] {
         QString target;
         if (m_ann->selection().empty()) {

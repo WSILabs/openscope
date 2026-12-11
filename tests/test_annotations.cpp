@@ -28,12 +28,16 @@
 #include "Operations.h"
 #include "Slide.h"
 #include "SlideGallery.h"
+#include "Tissue.h"
 #include "Wand.h"
 #include "SlideView.h"
+#include "TissueDialog.h"
 #include "ToolOptionsBar.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QDoubleSpinBox>
 #include <QLabel>
 #include <QPainter>
@@ -89,6 +93,9 @@ class TestAnnotations : public QObject {
 private slots:
     void slideFolderScan();
     void slideThumbnail();
+    void tissueCore();
+    void tissueSlide();
+    void tissueDialog();
     void wandCore();
     void wandTool();
     void manyHoles();
@@ -1276,6 +1283,105 @@ void TestAnnotations::slideThumbnail() {
         s->setColorManagement(false);
         QCOMPARE(s->associatedImage("label", 256), label);
     }
+}
+
+// Tissue finder on a made-up slide: pale glass with a little noise, a pink
+// disk of tissue with one big and one small hole, a speck of dust, an
+// unscanned (pure white) margin and a band of brighter glass.
+void TestAnnotations::tissueCore() {
+    const int w = 400, h = 300;
+    QImage img(w, h, QImage::Format_RGBA8888);
+    quint32 rng = 12345;
+    auto noise = [&rng] { rng = rng * 1664525u + 1013904223u; return int(rng >> 29) - 4; };  // -4..3
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            QColor c(232 + noise(), 230 + noise(), 236 + noise());  // glass
+            const double d = std::hypot(x - 200.0, y - 150.0);
+            const bool bigHole = std::hypot(x - 170.0, y - 150.0) < 15;
+            const bool smallHole = std::hypot(x - 240.0, y - 150.0) < 2;
+            if (d < 100 && !bigHole && !smallHole) c = QColor(200 + noise(), 120 + noise(), 170 + noise());  // H&E pink
+            if (std::hypot(x - 30.0, y - 30.0) < 2) c = QColor(90, 60, 90);  // dust
+            if (x >= w - 20) c = Qt::white;  // unscanned
+            if (y < 15) c = QColor(246 + noise() / 2, 245 + noise() / 2, 249 + noise() / 2);  // brighter glass
+            img.setPixelColor(x, y, c);
+        }
+    const tissue::Scores sc = tissue::score(img);
+    QCOMPARE(sc.w, w);
+    QVERIFY2(qAbs(sc.glassL - 92) < 3, qPrintable(QString::number(sc.glassL)));  // the glass, not the white margin
+    QVERIFY2(sc.autoThreshold > 3 && sc.autoThreshold < 40, qPrintable(QString::number(sc.autoThreshold)));
+
+    tissue::Params p;
+    p.minPiece = 50;  // drops the dust (about 13 px)
+    p.minHole = 50;   // fills the small hole, keeps the big one (about 700 px)
+    const std::vector<uint8_t> m = tissue::mask(sc, p);
+    QVERIFY(!m[size_t(30) * w + 30]);    // dust gone
+    QVERIFY(m[size_t(150) * w + 240]);   // small hole filled
+    QVERIFY(!m[size_t(150) * w + 170]);  // big hole kept
+    QVERIFY(!m[size_t(150) * w + 390]);  // the white margin isn't tissue
+    QVERIFY(!m[size_t(5) * w + 100]);    // nor is glass brighter than the rest
+    QVERIFY(m[size_t(150) * w + 250]);
+
+    // Outlines in level-0 px of a slide 10x the picture's size.
+    const geom::MultiPolygon t = tissue::outline(m, w, h, QSizeF(4000, 3000), false);
+    QCOMPARE(int(t.size()), 1);
+    QCOMPARE(int(t[0].size()), 2);  // the disk and its big hole
+    const double expected = 3.14159265358979 * (100 * 100 - 15 * 15) * 100;
+    QVERIFY2(qAbs(geom::area(geom::normalized(t)) / expected - 1) < 0.03, qPrintable(QString::number(geom::area(t) / expected)));
+    const geom::MultiPolygon g = tissue::outline(m, w, h, QSizeF(4000, 3000), true);
+    // Glass: the slide less the disk, plus the big hole as its own piece.
+    QCOMPARE(int(g.size()), 2);
+    QVERIFY(qAbs(geom::area(geom::normalized(g)) - (4000.0 * 3000 - expected)) < 0.03 * expected);
+}
+
+// Tissue finder on the test slide: fast enough to run from a menu, and the
+// result is plausible (CMU-2 is mostly glass, with a few tissue pieces).
+void TestAnnotations::tissueSlide() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    QElapsedTimer clock;
+    clock.start();
+    const QImage img = tissue::slideImage(*s);
+    const qint64 readMs = clock.restart();
+    QVERIFY(!img.isNull());
+    QCOMPARE(std::max(img.width(), img.height()), tissue::kLongSide);
+    const tissue::Scores sc = tissue::score(img);
+    const std::vector<uint8_t> m = tissue::mask(sc, {});
+    const qint64 maskMs = clock.restart();
+    const geom::MultiPolygon t = tissue::outline(m, sc.w, sc.h, s->size(), false);
+    const geom::MultiPolygon n = geom::normalized(t);
+    const qint64 outlineMs = clock.elapsed();
+    const double frac = geom::area(n) / (s->size().width() * s->size().height());
+    qInfo("tissue: read %lld ms, score+mask %lld ms, outline+normalize %lld ms; glass L %.1f, auto %.1f, tissue %.1f%%, %d vertices",
+          readMs, maskMs, outlineMs, sc.glassL, sc.autoThreshold, frac * 100, geom::vertexCount(n));
+    QVERIFY(frac > 0.02 && frac < 0.6);
+    QVERIFY(readMs + maskMs + outlineMs < 5000);
+}
+
+// Find Tissue's dialog: reads the slide off the UI thread, previews, and
+// hands back the shapes for what was chosen.
+void TestAnnotations::tissueDialog() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    TissueDialog d(s.get());
+    d.show();
+    auto* buttons = d.findChild<QDialogButtonBox*>();
+    QVERIFY(buttons);
+    QTRY_VERIFY_WITH_TIMEOUT(buttons->button(QDialogButtonBox::Ok)->isEnabled(), 10000);
+    auto* output = d.findChildren<QComboBox*>().first();
+    output->setCurrentIndex(output->findData(TissueDialog::Both));
+    const std::vector<TissueDialog::Result> r = d.results();
+    QCOMPARE(int(r.size()), 2);
+    QCOMPARE(r[0].name, QStringLiteral("Tissue"));
+    QCOMPARE(r[1].name, QStringLiteral("Background"));
+    // Together they cover the slide.
+    const double total = geom::area(geom::normalized(r[0].shape)) + geom::area(geom::normalized(r[1].shape));
+    QVERIFY(qAbs(total / (s->size().width() * s->size().height()) - 1) < 0.01);
 }
 
 // Magic wand: color matching in CIELAB, and outlines on pixel edges.

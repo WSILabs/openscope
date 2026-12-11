@@ -79,7 +79,8 @@ private:
 
     void openDialog();
     void openFolderDialog();
-    void stepSlide(int step);  // next (+1) / previous (-1) slide in the gallery
+    void stepSlide(int step);
+    void findTissue();  // Annotations > Find Tissue  // next (+1) / previous (-1) slide in the gallery
     void closeSlide();      // the shown slide: off the screen and out of the gallery
     void closeAllSlides();
     void closeShownSlide(bool showNext);

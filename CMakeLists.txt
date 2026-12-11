@@ -40,6 +40,8 @@ qt_add_library(openscope_core STATIC
     src/SlideView.cpp src/SlideView.h
     src/TileLoader.cpp src/TileLoader.h
     src/ToolOptionsBar.cpp src/ToolOptionsBar.h
+    src/Tissue.cpp src/Tissue.h
+    src/TissueDialog.cpp src/TissueDialog.h
     src/Wand.cpp src/Wand.h
 )
 target_include_directories(openscope_core PUBLIC src)

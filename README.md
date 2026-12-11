@@ -243,6 +243,17 @@ level's pixels, smoothed to about a pixel, and specks and pinholes under 3×3
 pixels are dropped. Shift adds to the selected shape, Alt (or the subtract
 version) cuts the picked area away, Ctrl+Shift clips it to the selection, as
 with the drawing tools.
+Find Tissue (Annotations menu) outlines the tissue on the whole slide, the
+glass around it, or both, as shapes of the classes "Tissue" and "Background"
+(one undo step). It works on a picture of the slide 2,048 px across (4,096 at
+Fine detail): pixels count as tissue when their color is far enough from the
+glass's (ΔE; lightness only counts when darker, since tissue absorbs light).
+The automatic threshold sits just above the glass's own variation. Gaps
+narrower than "Bridge gaps" are closed, pieces under "Smallest piece" dropped,
+and holes under "Fill holes" filled ("All" keeps only outer borders). Fat is
+the glass's color inside its cells, so it's found by its septa, with the cells
+filled as holes; large fat lobules need a larger hole size or "All". A preview
+shows the result as the settings change.
 The tool options bar (beside the main toolbar; View → Tool Options) holds
 the settings of the tools that have any, and is hidden for the rest. Brush,
 eraser and nudge: the size, shown in µm too, or fixed in µm so the brush
