@@ -1,9 +1,9 @@
 # openscope-qt
 
 A native whole-slide image viewer prototype in C++ with Qt 6, by WSILabs.
-It reads slides through **libopentile**, opentile-go's C API: a self-contained
-DLL (opentile-go plus codecs) released from
-[opentile-go](https://github.com/WSILabs/opentile-go/releases).
+It reads slides through **libwsireader**, wsireader's C API: a self-contained
+DLL (wsireader plus codecs) released from
+[wsireader](https://github.com/WSILabs/wsireader/releases) (formerly opentile-go).
 
 Goals: maximum viewing performance, and annotations that don't fight us.
 
@@ -44,7 +44,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   untouched.
 - Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
   at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
-  toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libopentile),
+  toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libwsireader),
   built-in benchmarks, a crash handler that writes a symbolized stack
   (`openscope-crash.txt`, in `data\`, else beside the exe, else `%TEMP%`).
 - **Portable mode**: when a writable `data` folder sits beside the exe (the
@@ -80,9 +80,9 @@ like-for-like comparison:
 Needs Visual Studio 2022 or 2026 with the C++ tools (Build Tools is enough;
 it includes MSVC, CMake and Ninja), Qt 6.7+ for MSVC 2022 x64
 (tested with 6.10.3 from aqtinstall), and an internet connection the first
-time: CMake downloads libopentile, the release of
-[opentile-go](https://github.com/WSILabs/opentile-go)'s C library pinned in
-`cmake/libopentile.cmake` (version and SHA-256). Nothing here builds it.
+time: CMake downloads libwsireader, the release of
+[wsireader](https://github.com/WSILabs/wsireader)'s C library pinned in
+`cmake/libwsireader.cmake` (version and SHA-256). Nothing here builds it.
 It also fetches wsi-annotations at the commit pinned in
 `cmake/wsiannotations.cmake` and builds its C++ library with ours (a public
 repository: no credentials needed). To build against a local checkout, configure
@@ -100,18 +100,18 @@ tools; set `VS_DIR` to choose one) and uses the presets in
 `CMakePresets.json`, which Visual Studio and VS Code also pick up. From a
 Developer PowerShell, `cmake --preset release` and `cmake --build --preset
 release` do the same. Machine-specific settings go in `CMakeUserPresets.json`
-(not committed). To try another libopentile build (a pre-release or a CI
+(not committed). To try another libwsireader build (a pre-release or a CI
 artifact), unpack its archive and configure with
-`-DLIBOPENTILE_ROOT=<folder with bin\, lib\ and include\>`.
+`-DLIBWSIREADER_ROOT=<folder with bin\, lib\ and include\>`.
 
-To move to a new libopentile release, change `LIBOPENTILE_VERSION` and
-`LIBOPENTILE_SHA256` in `cmake/libopentile.cmake` (the SHA-256 is in the
+To move to a new libwsireader release, change `LIBWSIREADER_VERSION` and
+`LIBWSIREADER_SHA256` in `cmake/libwsireader.cmake` (the SHA-256 is in the
 release's `SHA256SUMS` file).
 
 ## Releases
 
 `.github/workflows/release.yml` builds openscope-qt on a Windows runner with
-MSVC and the pinned libopentile release. Pushing a `v*` tag
+MSVC and the pinned libwsireader release. Pushing a `v*` tag
 (`git tag v0.1.0 && git push origin v0.1.0`) publishes a GitHub release with
 the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
 prerelease. Running it from the Actions tab makes the same build as an
@@ -124,8 +124,8 @@ The exe's icon, `resources/openscope.ico`, is made from
 
 Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
-from the libopentile archive's `LICENSE`, `NOTICE` and `licenses/`
-(every C library and Go module linked into libopentile.dll), and from
+from the libwsireader archive's `LICENSE`, `NOTICE` and `licenses/`
+(every C library and Go module linked into libwsireader.dll), and from
 wsi-annotations (its `LICENSE`, and Clipper2's, yyjson's and
 pugixml's).
 
@@ -136,12 +136,12 @@ openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
              [--bench tour|pan] [--out results.json]
 ```
 
-It opens what libopentile reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
+It opens what libwsireader reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
 OME-TIFF, Ventana BIF, Leica SCN, Iris IFE, SZI, COG-WSI, generic tiled TIFF,
 DZI and DICOM WSI. A DICOM series is a folder: use File → Open Folder…
 (Ctrl+Shift+O), drop the folder on the window, or pass it as `slide`. BIF
 frames and bordered DZI/SZI tiles overlap; they're read through
-`ot_tile_stitched`, which composites them into a clean grid.
+`wr_tile_stitched`, which composites them into a clean grid.
 
 **Slide gallery**: the Slides panel lists every open slide, however it was
 opened, as a card with its label image, thumbnail and name, plus how many

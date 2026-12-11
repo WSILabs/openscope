@@ -9,8 +9,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Svg ShaderTools)
 qt_standard_project_setup()
 
-# libopentile (opentile-go's C API): the pinned release, downloaded.
-include(cmake/libopentile.cmake)
+# libwsireader (wsireader's C API): the pinned release, downloaded.
+include(cmake/libwsireader.cmake)
 
 # wsi-annotations: annotation file I/O, and Clipper2 2.0.1 (Boost license),
 # the polygon booleans and offsetting our geometry code uses too.
@@ -56,7 +56,7 @@ qt_add_resources(openscope_core "icons"
     BASE "resources/icons"
     FILES ${ICON_FILES}
 )
-target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg opentile clipper2 wsiannotations_core)
+target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg wsireader clipper2 wsiannotations_core)
 
 if(MSVC)
     target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
@@ -97,17 +97,17 @@ qt_add_executable(test_annotations tests/test_annotations.cpp)
 target_link_libraries(test_annotations PRIVATE openscope_core Qt6::Test)
 target_compile_definitions(test_annotations PRIVATE WSIANNOTATIONS_CORPUS="${WSIANNOTATIONS_CORPUS}")
 add_test(NAME annotations COMMAND test_annotations)
-# Copy libopentile.dll and the Qt runtime (DLLs + platform plugin) next to the
+# Copy libwsireader.dll and the Qt runtime (DLLs + platform plugin) next to the
 # exes so the dev build (app and tests) runs without Qt on PATH.
 find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
 # Both targets deploy into the same folder; build them one after the other so
 # the two windeployqt runs don't copy the same DLLs at once.
 add_dependencies(test_annotations openscope-qt)
 add_custom_command(TARGET test_annotations POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
 add_custom_command(TARGET openscope-qt POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBOPENTILE_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope-qt>")

@@ -483,7 +483,7 @@ void TestAnnotations::sidecars() {
     QVERIFY(annio::sidecarsFor(dir.path()).isEmpty());  // a folder slide
 }
 
-// libopentile doesn't report the NDPI offsets yet; Slide reads the tags.
+// libwsireader doesn't report the NDPI offsets yet; Slide reads the tags.
 void TestAnnotations::ndpiSlideCenterOffset() {
     const QString path = corpus("formats/ndpa/CMU-1.ndpi");
     if (!QFileInfo::exists(path)) QSKIP("no CMU-1.ndpi in the corpus (tools/fetch_slides.py)");
@@ -1259,7 +1259,7 @@ void TestAnnotations::slideFolderScan() {
     QVERIFY(slidefolder::slidesIn(dir.filePath("a_files"), true).isEmpty());
 }
 
-// Gallery pictures: the thumbnail rendered from the pyramid (ot_thumbnail),
+// Gallery pictures: the thumbnail rendered from the pyramid (wr_thumbnail),
 // with and without color management, and the label.
 void TestAnnotations::slideThumbnail() {
     const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");

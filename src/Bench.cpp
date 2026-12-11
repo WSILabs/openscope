@@ -132,7 +132,7 @@ void Bench::finish() {
     QJsonObject o;
     o["label"] = "Q";
     o["engine"] = "native/qt-rhi";
-    o["backend"] = "libopentile (opentile-go)";
+    o["backend"] = "libwsireader (wsireader)";
     o["adapter"] = m_view->adapterInfo();
     o["colorManaged"] = m_view->slide()->colorManaged();
     o["viewport"] = QJsonArray{m_view->width(), m_view->height(), m_view->devicePixelRatio()};

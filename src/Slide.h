@@ -1,4 +1,4 @@
-// Slide: an open whole-slide image, read through libopentile (opentile-go).
+// Slide: an open whole-slide image, read through libwsireader (wsireader).
 #pragma once
 
 #include <QByteArray>
@@ -16,7 +16,7 @@ struct LevelInfo {
     int gridW = 0, gridH = 0;     // tiles per axis (the stitched grid when `stitched`)
     double downsample = 1.0;      // level-0 width / this level's width
     // Stored tiles overlap (BIF frames, bordered DZI/SZI): read display tiles
-    // with ot_tile_stitched, which composites/crops them into a clean grid.
+    // with wr_tile_stitched, which composites/crops them into a clean grid.
     bool stitched = false;
 };
 
@@ -60,7 +60,7 @@ public:
 
     // Small pictures of the whole slide for the slide gallery, fitted into
     // maxSide x maxSide, in RGBA8. Null when the slide has none.
-    // The slide's thumbnail, rendered from the pyramid (ot_thumbnail), so it
+    // The slide's thumbnail, rendered from the pyramid (wr_thumbnail), so it
     // is color-managed with the slide's profile when that's on; overviewImage
     // if that fails.
     QImage thumbnailImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
@@ -81,7 +81,7 @@ public:
 private:
     Slide() = default;
     void readSlideCenterOffset();
-    uint64_t m_handle = 0;  // ot_slide; 0 = none
+    uint64_t m_handle = 0;  // wr_slide; 0 = none
     QString m_path;
     QVector<LevelInfo> m_levels;
     double m_magnification = 0, m_mppX = 0, m_mppY = 0;
@@ -94,4 +94,4 @@ private:
     std::atomic<bool> m_cmWanted{false};      // associated images (their own profiles)
 };
 
-QString lastOpentileError();
+QString lastReaderError();

@@ -702,7 +702,7 @@ void MainWindow::showInfo() {
     dlg.setWindowTitle(tr("Slide Info"));
     auto* form = new QFormLayout;
     form->addRow(tr("File:"), new QLabel(QDir::toNativeSeparators(s->path())));
-    form->addRow(tr("Reader:"), new QLabel(QStringLiteral("opentile-go (libopentile)")));
+    form->addRow(tr("Reader:"), new QLabel(QStringLiteral("wsireader (libwsireader)")));
     form->addRow(tr("Size:"), new QLabel(tr("%1 × %2 px").arg(s->size().width()).arg(s->size().height())));
     form->addRow(tr("Magnification:"), new QLabel(s->magnification() > 0 ? QStringLiteral("%1×").arg(s->magnification()) : tr("unknown")));
     form->addRow(tr("Resolution:"), new QLabel(s->mppX() > 0 ? tr("%1 × %2 µm/px").arg(s->mppX(), 0, 'f', 4).arg(s->mppY(), 0, 'f', 4) : tr("unknown")));

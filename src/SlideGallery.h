@@ -48,7 +48,7 @@ bool isWsmInstance(const DicomInfo& info);
 
 // The DICOM slides among the .dcm files directly in `dir`, one per series:
 // {dir} when they're all one series (the folder is that slide), one .dcm per
-// series when there are several (libopentile opens a file's whole series),
+// series when there are several (libwsireader opens a file's whole series),
 // none when there are no whole-slide instances.
 QStringList dicomSlides(const QString& dir);
 // A folder that is itself one slide: a single DICOM-WSI series.

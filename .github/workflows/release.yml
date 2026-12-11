@@ -5,8 +5,8 @@
 #                            e.g. v0.1.0-rc1, become prereleases)
 #   Actions > Run workflow → the same build; the zip is a workflow artifact only
 #
-# libopentile is the pinned opentile-go release that CMake downloads
-# (cmake/libopentile.cmake); nothing here builds it. No secrets are needed.
+# libwsireader is the pinned wsireader release that CMake downloads
+# (cmake/libwsireader.cmake); nothing here builds it. No secrets are needed.
 name: Release
 
 on:
@@ -95,7 +95,7 @@ jobs:
           pre=""; [[ "$VERSION" == *-* ]] && pre="--prerelease"
           notes="Portable Windows x64 build: unzip and run openscope-qt.exe (no installer, not code-signed, so SmartScreen may warn).
 
-          libopentile $(tr -d '\r\n' < build/libopentile-licenses/VERSION) (opentile-go release), Qt $QT_VERSION.
+          libwsireader $(tr -d '\r\n' < build/libwsireader-licenses/VERSION) (wsireader release), Qt $QT_VERSION.
 
           SHA-256 of the zip: \`$sha\`
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a portable folder + zip: openscope-qt.exe, libopentile.dll, the Qt
+# Build a portable folder + zip: openscope-qt.exe, libwsireader.dll, the Qt
 # DLLs/plugins it actually loads (signed by The Qt Company) and the MSVC
 # runtime (signed by Microsoft). Run after build.cmd.
 #
@@ -40,7 +40,7 @@ fi
 
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
-cp build/openscope-qt.exe build/libopentile.dll "$OUT/"
+cp build/openscope-qt.exe build/libwsireader.dll "$OUT/"
 # Portable by default: a data folder beside the exe holds the settings and
 # autosaves (src/AppPaths.h).
 mkdir -p "$OUT/data"
@@ -71,8 +71,8 @@ else
 fi
 cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime140_1.dll} "$OUT/"
 
-# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt. libopentile's come from its
-# release archive (CMake stages them in build/libopentile-licenses).
+# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt. libwsireader's come from its
+# release archive (CMake stages them in build/libwsireader-licenses).
 LIC="$OUT/LICENSES"
 mkdir -p "$LIC"
 cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt "$LIC/"
@@ -88,21 +88,21 @@ mkdir -p "$LIC/wsi-annotations"
 cp "$WALIC/LICENSE" "$LIC/wsi-annotations/LICENSE.txt"
 cp "$WALIC/yyjson-LICENSE.txt" "$WALIC/pugixml-LICENSE.txt" "$LIC/wsi-annotations/"
 cp resources/icons/LICENSE-FontAwesome.txt "$LIC/FontAwesome-LICENSE.txt"
-OTLIC=build/libopentile-licenses
-if [ ! -f "$OTLIC/VERSION" ]; then
-    echo "package.sh: no $OTLIC (configure with CMake first)" >&2
+WRLIC=build/libwsireader-licenses
+if [ ! -f "$WRLIC/VERSION" ]; then
+    echo "package.sh: no $WRLIC (configure with CMake first)" >&2
     exit 1
 fi
-mkdir -p "$LIC/libopentile"
-cp -r "$OTLIC"/{LICENSE,NOTICE,licenses} "$LIC/libopentile/"
+mkdir -p "$LIC/libwsireader"
+cp -r "$WRLIC"/{LICENSE,NOTICE,licenses} "$LIC/libwsireader/"
 names() { for f in "$1"/*.txt; do [ -e "$f" ] && basename "$f" .txt; done | paste -sd, - | sed 's/,/, /g'; }
-components="  libopentile $(tr -d '\r\n' < "$OTLIC/VERSION"), from opentile-go (LICENSE, NOTICE)
-  Statically linked C libraries: $(names "$OTLIC/licenses/vcpkg")
-  Go runtime and modules: $(names "$OTLIC/licenses/go")"
+components="  libwsireader $(tr -d '\r\n' < "$WRLIC/VERSION"), from wsireader (LICENSE, NOTICE)
+  Statically linked C libraries: $(names "$WRLIC/licenses/vcpkg")
+  Go runtime and modules: $(names "$WRLIC/licenses/go")"
 QT_VERSION="$(basename "$(dirname "$QT_DIR")")"   # .../Qt/6.10.3/msvc2022_64
 COMPONENTS="$components" awk -v waver="$(tr -d '\r\n' < "$WALIC/VERSION")" -v ver="$VERSION" -v qt="$QT_VERSION" \
     -v qtminor="${QT_VERSION%.*}" -v qtmajor="${QT_VERSION%%.*}" '
-    /^@LIBOPENTILE_COMPONENTS@$/ { print ENVIRON["COMPONENTS"]; next }
+    /^@LIBWSIREADER_COMPONENTS@$/ { print ENVIRON["COMPONENTS"]; next }
     { gsub(/@VERSION@/, ver); gsub(/@QT_VERSION@/, qt); gsub(/@QT_MINOR@/, qtminor);
       gsub(/@QT_MAJOR@/, qtmajor); gsub(/@WSIANNOTATIONS_VERSION@/, waver); print }' \
     licenses/THIRD-PARTY-NOTICES.txt | sed 's/$/\r/' > "$OUT/THIRD-PARTY-NOTICES.txt"
