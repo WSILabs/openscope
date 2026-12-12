@@ -94,6 +94,7 @@ private slots:
     void slideFolderScan();
     void slideThumbnail();
     void viewRotation();
+    void mrxsThumbnailSeams();
     void tissueCore();
     void tissueRefine();
     void tissueSlide();
@@ -1336,6 +1337,33 @@ void TestAnnotations::viewRotation() {
     QVERIFY(near(v.toWindow({1010, 500}), c + QPointF(0, -20)));
     v.setRotation(450);
     QCOMPARE(v.rotation(), 90);
+}
+
+// A MIRAX thumbnail has no white seams (OPENSCOPE_TEST_MRXS: CMU-2.mrxs, whose
+// smallest levels have 1-px white columns between tiles). A seam: a column
+// brighter than both columns 2 px away in most rows where those are tissue
+// (on CMU-2: 90-100% of rows before the fix, at most 50% after).
+void TestAnnotations::mrxsThumbnailSeams() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_MRXS");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_MRXS");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    const QImage t = s->thumbnailImage(320).convertToFormat(QImage::Format_Grayscale8);
+    QVERIFY(!t.isNull());
+    for (int x = 2; x + 2 < t.width(); ++x) {
+        int rows = 0, brighter = 0;
+        for (int y = 0; y < t.height(); ++y) {
+            const uchar* r = t.constScanLine(y);
+            const int side = std::max(r[x - 2], r[x + 2]);
+            if (side < 215) {
+                ++rows;
+                brighter += r[x] - side > 12;
+            }
+        }
+        QVERIFY2(rows < 20 || brighter * 10 < rows * 7,
+                 qPrintable(QStringLiteral("seam at x = %1 (%2 of %3 rows)").arg(x).arg(brighter).arg(rows)));
+    }
 }
 
 // Tissue finder on a made-up slide: pale glass with a little noise, a pink

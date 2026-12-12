@@ -243,9 +243,16 @@ QImage decodeImage(uint32_t flags, Call call) {
 
 QImage Slide::thumbnailImage(int maxSide, const std::atomic<bool>* cancel) const {
     const uint32_t flags = m_colorManaged.load(std::memory_order_relaxed) ? WR_DECODE_SRGB : 0u;
+    // MIRAX: rendered at twice the size and shrunk here. The smallest levels
+    // (CMU-2's levels 7-9) have 1-px white seams between tiles, which a
+    // thumbnail built from them shows as stripes; twice the size keeps to a
+    // level without them. Only MIRAX, as it costs 3-4 times as long.
+    const int ask = m_mirax ? 2 * maxSide : maxSide;
     QImage img = decodeImage(flags, [&](const wr_decode_opts* o, wr_image* out) {
-        return wr_thumbnail(m_handle, maxSide, maxSide, o, out);
+        return wr_thumbnail(m_handle, ask, ask, o, out);
     });
+    if (!img.isNull() && std::max(img.width(), img.height()) > maxSide)
+        img = img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     if (img.isNull() && !(cancel && *cancel)) img = overviewImage(maxSide, cancel);
     return img;
 }
