@@ -12,7 +12,7 @@ qt_standard_project_setup()
 # libwsireader (wsireader's C API): the pinned release, downloaded.
 include(cmake/libwsireader.cmake)
 
-# wsi-annotations: annotation file I/O, and Clipper2 2.0.1 (Boost license),
+# wsi-annotations: annotation file I/O, and Clipper2 3.0.0 (Boost license),
 # the polygon booleans and offsetting our geometry code uses too.
 include(cmake/wsiannotations.cmake)
 

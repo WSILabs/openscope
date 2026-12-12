@@ -656,7 +656,7 @@ void MainWindow::openDialog() {
     QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
     const QStringList paths = QFileDialog::getOpenFileNames(
         this, tr("Open Slides"), dir,
-        tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.dcm *.dzi *.szi *.iris);;All files (*)"));
+        tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.mrxs *.dcm *.dzi *.szi *.iris);;All files (*)"));
     openPaths(paths);
 }
 

@@ -29,7 +29,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   ellipse and measure. Multi-select,
   locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
   (name, class, layer, color, lock; area, perimeter and length in µm).
-  Geometry operations use [Clipper2](https://github.com/AngusJohnson/Clipper2)
+  Geometry operations use [Clipper2](https://github.com/PolyClipping/Clipper2) 3.0.0
   (Boost license; wsi-annotations' copy), holes included.
 - **Autosave**: each slide's annotations are saved a moment after every
   change to the annotations folder (see Portable mode below), keyed by a hash
@@ -137,8 +137,9 @@ openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
 ```
 
 It opens what libwsireader reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
-OME-TIFF, Ventana BIF, Leica SCN, Iris IFE, SZI, COG-WSI, generic tiled TIFF,
-DZI and DICOM WSI. A DICOM series is a folder: use File → Open Folder…
+OME-TIFF, Ventana BIF, Leica SCN, 3DHISTECH MIRAX (brightfield), Iris IFE, SZI,
+COG-WSI, generic tiled TIFF, DZI and DICOM WSI. A MIRAX slide is a `.mrxs` file
+and the folder of data beside it: open the `.mrxs`. A DICOM series is a folder: use File → Open Folder…
 (Ctrl+Shift+O), drop the folder on the window, or pass it as `slide`. BIF
 frames and bordered DZI/SZI tiles overlap; they're read through
 `wr_tile_stitched`, which composites them into a clean grid.

@@ -6,11 +6,12 @@
 # To build against a local checkout instead (to try a change to the library),
 # set WSIANNOTATIONS_SOURCE_DIR to it.
 #
-# Its Clipper2 (2.0.1) is the one our geometry code uses too: the target
+# Its Clipper2 (3.0.0, from PolyClipping, which continues the archived
+# original) is the one our geometry code uses too: the target
 # `clipper2`. Linking a second static copy would clash.
 
-# master after spec-1.0, under the PolyForm Noncommercial License 1.0.0 (#49).
-set(WSIANNOTATIONS_COMMIT "e2ba76591be7263f05e92904720a0085300480fa")
+# master: spec 1.0, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0 (#55, #56, #58).
+set(WSIANNOTATIONS_COMMIT "1547bf8d3cf57e49306512fad81b8ad138875f2a")
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
     "Local wsi-annotations checkout; empty = fetch commit ${WSIANNOTATIONS_COMMIT}")

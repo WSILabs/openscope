@@ -33,23 +33,11 @@ class QVariantAnimation;
 
 namespace slidefolder {
 
-// What a DICOM file's header says, as far as the gallery needs it.
-struct DicomInfo {
-    QString sopClassUid;
-    QString seriesUid;
-    QString containerId;        // (0040,0512): the slide's identifier, often its barcode
-    QString seriesDescription;  // (0008,103E)
-};
-// Reads the header of a DICOM Part 10 file (up to group 0040). False if the
-// file isn't one or has no Series Instance UID.
-bool readDicomInfo(const QString& path, DicomInfo* out);
-// A DICOM whole-slide-image instance (VL Whole Slide Microscopy Image Storage).
-bool isWsmInstance(const DicomInfo& info);
-
-// The DICOM slides among the .dcm files directly in `dir`, one per series:
-// {dir} when they're all one series (the folder is that slide), one .dcm per
-// series when there are several (libwsireader opens a file's whole series),
-// none when there are no whole-slide instances.
+// The DICOM slides among the files directly in `dir`, one per series
+// (libwsireader's listing: files are found by their DICM preamble, whatever
+// their names): {dir} when they're all one series (the folder is that
+// slide), a file of each series when there are several (libwsireader opens
+// a file's whole series), none when there are no whole-slide instances.
 QStringList dicomSlides(const QString& dir);
 // A folder that is itself one slide: a single DICOM-WSI series.
 bool isSlideFolder(const QString& dir);

@@ -38,18 +38,17 @@ namespace slidefolder {
 
 namespace {
 // What File > Open offers, less .dcm (DICOM slides are found per series).
-const QStringList kSlideSuffixes = {"svs", "ndpi", "tif", "tiff", "bif", "scn", "dzi", "szi", "iris"};
-
-QFileInfoList dicomFiles(const QString& dir) {
-    QFileInfoList files = QDir(dir).entryInfoList({QStringLiteral("*.dcm")}, QDir::Files, QDir::Name | QDir::IgnoreCase);
-    return files;
-}
+const QStringList kSlideSuffixes = {"svs", "ndpi", "tif", "tiff", "bif", "scn", "dzi", "szi", "iris", "mrxs"};
 
 // Folders that belong to a slide file beside them: a DZI's tiles
-// (name_files) and exported associated images (name_associated).
+// (name_files), exported associated images (name_associated) and a MIRAX
+// slide's data (name, beside name.mrxs).
 bool isSlidePart(const QFileInfo& fi) {
     const QString n = fi.fileName();
-    return n.endsWith(QLatin1String("_files")) || n.endsWith(QLatin1String("_associated"));
+    if (n.endsWith(QLatin1String("_files")) || n.endsWith(QLatin1String("_associated"))) return true;
+    // A MIRAX slide's data folder (Slidedat.ini and its data files), beside
+    // its .mrxs: the slide is listed once, as the .mrxs.
+    return QFileInfo::exists(fi.dir().filePath(n + QLatin1String(".mrxs")));
 }
 
 void collect(const QString& dir, bool recursive, bool top, QStringList* out) {
@@ -74,143 +73,15 @@ void collect(const QString& dir, bool recursive, bool top, QStringList* out) {
     }
 }
 
-// A little-endian DICOM element reader over the start of a file.
-struct DicomReader {
-    const uchar* d;
-    qsizetype n;
-    qsizetype pos = 0;
-    bool implicitVr = false;
-
-    bool has(qsizetype k) const { return pos + k <= n; }
-    quint16 u16() {
-        const quint16 v = quint16(d[pos] | d[pos + 1] << 8);
-        pos += 2;
-        return v;
-    }
-    quint32 u32() {
-        const quint32 v = quint32(d[pos]) | quint32(d[pos + 1]) << 8 | quint32(d[pos + 2]) << 16 | quint32(d[pos + 3]) << 24;
-        pos += 4;
-        return v;
-    }
-    // An element's tag and value length (0xFFFFFFFF: undefined).
-    bool header(quint16* g, quint16* e, quint32* len, bool explicitVr) {
-        if (!has(8)) return false;
-        *g = u16();
-        *e = u16();
-        if (*g == 0xFFFE || !explicitVr) {  // items and delimiters have no VR
-            *len = u32();
-            return true;
-        }
-        const char vr[2] = {char(d[pos]), char(d[pos + 1])};
-        pos += 2;
-        static const char* kLong[] = {"OB", "OD", "OF", "OL", "OV", "OW", "SQ", "SV", "UC", "UN", "UR", "UT", "UV"};
-        bool isLong = false;
-        for (const char* l : kLong) isLong |= vr[0] == l[0] && vr[1] == l[1];
-        if (isLong) {
-            if (!has(6)) return false;
-            pos += 2;
-            *len = u32();
-        } else {
-            if (!has(2)) return false;
-            *len = u16();
-        }
-        return true;
-    }
-    bool skip(quint32 len) {
-        if (!has(qsizetype(len))) return false;
-        pos += qsizetype(len);
-        return true;
-    }
-    // After an undefined-length sequence's header: skip to its end.
-    bool skipSequence() {
-        for (;;) {
-            quint16 g, e;
-            quint32 len;
-            if (!header(&g, &e, &len, false)) return false;
-            if (g == 0xFFFE && e == 0xE0DD) return true;      // sequence delimiter
-            if (g != 0xFFFE || e != 0xE000) return false;     // not an item
-            if (len == 0xFFFFFFFF ? !skipItem() : !skip(len)) return false;
-        }
-    }
-    bool skipItem() {
-        for (;;) {
-            quint16 g, e;
-            quint32 len;
-            if (!header(&g, &e, &len, !implicitVr)) return false;
-            if (g == 0xFFFE && e == 0xE00D) return true;  // item delimiter
-            if (len == 0xFFFFFFFF ? !skipSequence() : !skip(len)) return false;
-        }
-    }
-};
-
-QString dicomString(const uchar* p, quint32 len) {
-    QString s = QString::fromUtf8(reinterpret_cast<const char*>(p), qsizetype(len));
-    while (!s.isEmpty() && (s.back() == QChar(0) || s.back().isSpace())) s.chop(1);
-    return s.trimmed();
-}
 }  // namespace
 
-bool readDicomInfo(const QString& path, DicomInfo* out) {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return false;
-    const QByteArray buf = f.read(512 * 1024);
-    if (buf.size() < 132 || buf.mid(128, 4) != "DICM") return false;
-    DicomReader r{reinterpret_cast<const uchar*>(buf.constData()), buf.size(), 132};
-    // File meta information: always explicit VR little endian.
-    QString transferSyntax;
-    for (;;) {
-        if (!r.has(4) || (r.d[r.pos] | r.d[r.pos + 1] << 8) != 0x0002) break;
-        quint16 g, e;
-        quint32 len;
-        if (!r.header(&g, &e, &len, true) || len == 0xFFFFFFFF || !r.has(len)) return false;
-        if (e == 0x0010) transferSyntax = dicomString(r.d + r.pos, len);
-        r.pos += len;
-    }
-    if (transferSyntax == QLatin1String("1.2.840.10008.1.2")) r.implicitVr = true;
-    else if (transferSyntax == QLatin1String("1.2.840.10008.1.2.2") || transferSyntax.startsWith(QLatin1String("1.2.840.10008.1.2.1.99")))
-        return false;  // big endian, deflated
-    DicomInfo info;
-    for (;;) {
-        quint16 g, e;
-        quint32 len;
-        if (!r.header(&g, &e, &len, !r.implicitVr) || g > 0x0040) break;
-        if (len == 0xFFFFFFFF) {
-            if (!r.skipSequence()) break;
-            continue;
-        }
-        if (!r.has(len)) break;
-        const uchar* v = r.d + r.pos;
-        if (g == 0x0008 && e == 0x0016) info.sopClassUid = dicomString(v, len);
-        else if (g == 0x0008 && e == 0x103E) info.seriesDescription = dicomString(v, len);
-        else if (g == 0x0020 && e == 0x000E) info.seriesUid = dicomString(v, len);
-        else if (g == 0x0040 && e == 0x0512) info.containerId = dicomString(v, len);
-        r.pos += len;
-    }
-    if (info.seriesUid.isEmpty()) return false;
-    *out = info;
-    return true;
-}
-
-bool isWsmInstance(const DicomInfo& info) {
-    return info.sopClassUid == QLatin1String("1.2.840.10008.5.1.4.1.1.77.1.6");
-}
-
 QStringList dicomSlides(const QString& dir) {
-    const QFileInfoList files = dicomFiles(dir);
-    if (files.isEmpty()) return {};
-    QStringList order;            // series, first seen
-    QHash<QString, QString> first;  // series -> its first file
-    for (const QFileInfo& fi : files) {
-        DicomInfo info;
-        if (!readDicomInfo(fi.absoluteFilePath(), &info) || !isWsmInstance(info)) continue;
-        if (!first.contains(info.seriesUid)) {
-            first.insert(info.seriesUid, fi.absoluteFilePath());
-            order << info.seriesUid;
-        }
-    }
-    if (order.size() == 1) return {QDir(dir).absolutePath()};
+    const QList<DicomSeries> series = Slide::dicomSeries(dir);
+    if (series.isEmpty()) return {};
+    if (series.size() == 1) return {QDir(dir).absolutePath()};
     QStringList out;
-    for (const QString& uid : order) out << first.value(uid);
+    for (const DicomSeries& d : series) out << QFileInfo(d.openPath).absoluteFilePath();
+    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -535,12 +406,15 @@ void SlideGallery::load(const QString& path) {
         if (*cancel) return;
         const int saved = ok ? autosave::savedCount(autosave::slideKey(path)) : -1;
         QString name;  // one series of a folder of DICOM files: its identifier
-        slidefolder::DicomInfo info;
-        if (path.endsWith(QLatin1String(".dcm"), Qt::CaseInsensitive) && slidefolder::readDicomInfo(path, &info)) {
-            const QString folder = QFileInfo(path).dir().dirName();
-            name = !info.containerId.isEmpty()        ? info.containerId
-                   : !info.seriesDescription.isEmpty() ? QStringLiteral("%1 / %2").arg(folder, info.seriesDescription)
-                                                       : QString();
+        if (ok && QFileInfo(path).isFile()) {
+            const QList<DicomSeries> series = Slide::dicomSeries(path);
+            if (series.size() == 1) {
+                const DicomSeries& d = series.first();
+                const QString folder = QFileInfo(path).dir().dirName();
+                name = !d.containerId.isEmpty() ? d.containerId
+                       : !d.description.isEmpty() ? QStringLiteral("%1 / %2").arg(folder, d.description)
+                                                  : QString();
+            }
         }
         QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name] {
             if (!self || *cancel) return;

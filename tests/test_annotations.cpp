@@ -1166,36 +1166,60 @@ void TestAnnotations::locking() {
 }
 
 namespace {
-// A minimal DICOM Part 10 file: the elements the gallery reads, with an
-// undefined-length sequence before them to skip.
-QByteArray dicomFile(const QString& series, const QString& container, bool implicitVr = false,
+// A minimal DICOM Part 10 whole-slide instance, enough for libwsireader to
+// list it: file meta (with its group length), the identifying elements, a
+// 16x16 single-frame image and encapsulated Pixel Data holding one tiny
+// JPEG item. Every file gets its own SOP Instance UID.
+QByteArray dicomFile(const QString& series, const QString& container,
                      const char* sopClass = "1.2.840.10008.5.1.4.1.1.77.1.6") {
-    QByteArray b(128, '\0');
-    b += "DICM";
+    static int instance = 0;
+    const QByteArray sop = "1.2.99." + QByteArray::number(++instance);
+    QByteArray b;
     auto le16 = [&](quint16 v) { b += char(v & 0xFF); b += char(v >> 8); };
     auto le32 = [&](quint32 v) { for (int i = 0; i < 4; ++i) b += char((v >> (8 * i)) & 0xFF); };
-    auto pad = [](QByteArray v) { if (v.size() % 2) v += '\0'; return v; };
-    auto elem = [&](quint16 g, quint16 e, const char* vr, QByteArray v, bool implicit) {
-        v = pad(v);
+    auto elem = [&](quint16 g, quint16 e, const char* vr, QByteArray v) {
+        if (v.size() % 2) v += (qstrcmp(vr, "UI") == 0 || qstrcmp(vr, "OB") == 0) ? '\0' : ' ';
         le16(g); le16(e);
-        if (implicit) { le32(quint32(v.size())); }
-        else { b += vr; le16(quint16(v.size())); }
+        b += vr;
+        if (qstrcmp(vr, "OB") == 0) { le16(0); le32(quint32(v.size())); }
+        else le16(quint16(v.size()));
         b += v;
     };
-    const QByteArray ts = implicitVr ? "1.2.840.10008.1.2" : "1.2.840.10008.1.2.1";
-    elem(0x0002, 0x0010, "UI", ts, false);
-    elem(0x0008, 0x0016, "UI", sopClass, implicitVr);
-    // (0008,1115) SQ, undefined length, one undefined-length item.
-    le16(0x0008); le16(0x1115);
-    if (!implicitVr) { b += "SQ"; le16(0); }
-    le32(0xFFFFFFFF);
-    le16(0xFFFE); le16(0xE000); le32(0xFFFFFFFF);
-    elem(0x0008, 0x1150, "UI", "1.2.3", implicitVr);
-    le16(0xFFFE); le16(0xE00D); le32(0);
+    auto us = [](quint16 v) { return QByteArray(1, char(v & 0xFF)) + char(v >> 8); };
+    auto ul = [](quint32 v) { QByteArray r; for (int i = 0; i < 4; ++i) r += char((v >> (8 * i)) & 0xFF); return r; };
+
+    elem(0x0002, 0x0001, "OB", QByteArray("\0\1", 2));
+    elem(0x0002, 0x0002, "UI", sopClass);
+    elem(0x0002, 0x0003, "UI", sop);
+    elem(0x0002, 0x0010, "UI", "1.2.840.10008.1.2.4.50");  // JPEG baseline
+    const QByteArray meta = b;
+    b.clear();
+    elem(0x0002, 0x0000, "UL", ul(quint32(meta.size())));
+    b = QByteArray(128, '\0') + "DICM" + b + meta;
+
+    elem(0x0008, 0x0008, "CS", QByteArray("ORIGINAL") + char(92) + "PRIMARY" + char(92) + "VOLUME" + char(92) + "NONE");
+    elem(0x0008, 0x0016, "UI", sopClass);
+    elem(0x0008, 0x0018, "UI", sop);
+    elem(0x0008, 0x103E, "LO", "Level");
+    elem(0x0020, 0x000D, "UI", "1.2.9");
+    elem(0x0020, 0x000E, "UI", series.toLatin1());
+    elem(0x0028, 0x0002, "US", us(3));
+    elem(0x0028, 0x0004, "CS", "YBR_FULL_422");
+    elem(0x0028, 0x0008, "IS", "1");
+    elem(0x0028, 0x0010, "US", us(16));
+    elem(0x0028, 0x0011, "US", us(16));
+    elem(0x0028, 0x0100, "US", us(8));
+    elem(0x0028, 0x0101, "US", us(8));
+    elem(0x0028, 0x0102, "US", us(7));
+    elem(0x0028, 0x0103, "US", us(0));
+    elem(0x0040, 0x0512, "LO", container.toLatin1());
+    elem(0x0048, 0x0006, "UL", ul(16));
+    elem(0x0048, 0x0007, "UL", ul(16));
+    // Pixel Data, encapsulated: an empty offset table, one item, the end.
+    le16(0x7FE0); le16(0x0010); b += "OB"; le16(0); le32(0xFFFFFFFF);
+    le16(0xFFFE); le16(0xE000); le32(0);
+    le16(0xFFFE); le16(0xE000); le32(4); b += QByteArray("\xFF\xD8\xFF\xD9", 4);
     le16(0xFFFE); le16(0xE0DD); le32(0);
-    elem(0x0008, 0x103E, "LO", "Level", implicitVr);
-    elem(0x0020, 0x000E, "UI", series.toLatin1(), implicitVr);
-    elem(0x0040, 0x0512, "LO", container.toLatin1(), implicitVr);
     return b;
 }
 }  // namespace
@@ -1221,22 +1245,23 @@ void TestAnnotations::slideFolderScan() {
     put("series/level-0.dcm", dicomFile("1.2.1", "S1"));  // one DICOM slide: the folder
     put("series/level-1.dcm", dicomFile("1.2.1", "S1"));
     put("case/b-level-0.dcm", dicomFile("1.2.2", "S2"));  // two slides' files in one folder
-    put("case/a-level-0.dcm", dicomFile("1.2.3", "S3", true));
-    put("case/a-level-1.dcm", dicomFile("1.2.3", "S3", true));
+    put("case/a-level-0.dcm", dicomFile("1.2.3", "S3"));
+    put("case/a-level-1", dicomFile("1.2.3", "S3"));  // no extension: found by its preamble
     put("case/b-label.dcm", dicomFile("1.2.2", "S2"));
-    put("case/other.dcm", dicomFile("1.2.4", "X", false, "1.2.840.10008.5.1.4.1.1.7"));  // not a slide
+    put("case/other.dcm", dicomFile("1.2.4", "X", "1.2.840.10008.5.1.4.1.1.7"));  // not a slide
+    put("m.mrxs");                 // a MIRAX slide: the .mrxs is listed,
+    put("m/Slidedat.ini");         // its data folder isn't searched
+    put("m/Data0000.dat");
     put("sub/deep.ndpi");
     put("sub/inner/x.tiff");
 
-    slidefolder::DicomInfo info;
-    QVERIFY(slidefolder::readDicomInfo(dir.filePath("case/a-level-0.dcm"), &info));
-    QCOMPARE(info.seriesUid, QStringLiteral("1.2.3"));
-    QCOMPARE(info.containerId, QStringLiteral("S3"));
-    QCOMPARE(info.seriesDescription, QStringLiteral("Level"));
-    QVERIFY(slidefolder::isWsmInstance(info));
-    QVERIFY(slidefolder::readDicomInfo(dir.filePath("case/b-label.dcm"), &info));
-    QCOMPARE(info.containerId, QStringLiteral("S2"));
-    QVERIFY(!slidefolder::readDicomInfo(dir.filePath("case10.svs"), &info));
+    const QList<DicomSeries> a = Slide::dicomSeries(dir.filePath("case/a-level-0.dcm"));
+    QCOMPARE(a.size(), 1);
+    QCOMPARE(a[0].uid, QStringLiteral("1.2.3"));
+    QCOMPARE(a[0].containerId, QStringLiteral("S3"));
+    QCOMPARE(a[0].description, QStringLiteral("Level"));
+    QCOMPARE(Slide::dicomSeries(dir.filePath("case")).size(), 2);  // other.dcm isn't a slide
+    QVERIFY(Slide::dicomSeries(dir.filePath("case10.svs")).isEmpty());
 
     QVERIFY(!slidefolder::isSlideFolder(dir.path()));
     QVERIFY(slidefolder::isSlideFolder(dir.filePath("series")));
@@ -1250,10 +1275,10 @@ void TestAnnotations::slideFolderScan() {
     // One slide per series, opened through its first file (by name).
     QCOMPARE(rel(slidefolder::dicomSlides(dir.filePath("case"))), (QStringList{"case/a-level-0.dcm", "case/b-label.dcm"}));
     QCOMPARE(rel(slidefolder::slidesIn(dir.path(), false)),
-             (QStringList{"a.dzi", "case/a-level-0.dcm", "case/b-label.dcm", "case2.SVS", "case10.svs", "series"}));
+             (QStringList{"a.dzi", "case/a-level-0.dcm", "case/b-label.dcm", "case2.SVS", "case10.svs", "m.mrxs", "series"}));
     QCOMPARE(rel(slidefolder::slidesIn(dir.path(), true)),
-             (QStringList{"a.dzi", "case/a-level-0.dcm", "case/b-label.dcm", "case2.SVS", "case10.svs", "series",
-                          "sub/deep.ndpi", "sub/inner/x.tiff"}));
+             (QStringList{"a.dzi", "case/a-level-0.dcm", "case/b-label.dcm", "case2.SVS", "case10.svs", "m.mrxs",
+                          "series", "sub/deep.ndpi", "sub/inner/x.tiff"}));
     // Opening the mixed folder itself lists its series.
     QCOMPARE(rel(slidefolder::slidesIn(dir.filePath("case"), false)), (QStringList{"case/a-level-0.dcm", "case/b-label.dcm"}));
     QVERIFY(slidefolder::slidesIn(dir.filePath("a_files"), true).isEmpty());

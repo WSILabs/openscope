@@ -2,6 +2,7 @@
 
 #include <wsireader.h>
 
+#include <QDir>
 #include <QJsonArray>
 #include <QPainter>
 #include <QJsonDocument>
@@ -20,6 +21,27 @@ QString lastReaderError() {
     if (n == 0 || wr_last_error(buf.data(), size_t(buf.size()), &n) != WR_OK)
         return QStringLiteral("libwsireader error %1").arg(wr_last_error_code());
     return QString::fromUtf8(buf.constData(), qsizetype(n));
+}
+
+QList<DicomSeries> Slide::dicomSeries(const QString& path) {
+    const QByteArray p = path.toUtf8();
+    size_t n = 0;
+    if (wr_dicom_list_series(p.constData(), nullptr, 0, &n) != WR_OK || n == 0) return {};  // size query
+    QByteArray buf(qsizetype(n) + 1, '\0');  // and the terminating NUL
+    if (wr_dicom_list_series(p.constData(), buf.data(), size_t(buf.size()), &n) != WR_OK) return {};
+    buf.resize(qsizetype(n));
+    QList<DicomSeries> out;
+    for (const QJsonValue& v : QJsonDocument::fromJson(buf).object().value(QLatin1String("series")).toArray()) {
+        const QJsonObject o = v.toObject();
+        DicomSeries s;
+        s.uid = o.value(QLatin1String("series_uid")).toString();
+        s.containerId = o.value(QLatin1String("container_identifier")).toString().trimmed();
+        s.description = o.value(QLatin1String("series_description")).toString().trimmed();
+        s.openPath = QDir::fromNativeSeparators(o.value(QLatin1String("open_path")).toString());
+        s.dominant = o.value(QLatin1String("dominant")).toBool();
+        if (!s.openPath.isEmpty()) out << s;
+    }
+    return out;
 }
 
 // NDPI tags 65422 and 65423 (SLONG, nm), from level 0's IFD. libwsireader

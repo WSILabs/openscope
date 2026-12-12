@@ -20,10 +20,24 @@ struct LevelInfo {
     bool stitched = false;
 };
 
+// A DICOM whole-slide series, as libwsireader lists it.
+struct DicomSeries {
+    QString uid;
+    QString containerId;  // (0040,0512): the slide's identifier, often its barcode
+    QString description;  // (0008,103E)
+    QString openPath;     // a file that opens this series
+    bool dominant = false;  // the series opening the folder shows
+};
+
 class Slide {
 public:
     // Opens `path`; returns nullptr and sets `error` on failure.
     static std::unique_ptr<Slide> open(const QString& path, QString* error);
+    // The DICOM whole-slide series among the files directly in folder `path`
+    // (found by their DICM preamble, whatever their names), or, for one
+    // DICOM file, its own series. Empty if there are none or `path` isn't
+    // DICOM. Reads only headers.
+    static QList<DicomSeries> dicomSeries(const QString& path);
     ~Slide();
     Slide(const Slide&) = delete;
     Slide& operator=(const Slide&) = delete;
