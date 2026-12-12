@@ -210,7 +210,6 @@ MainWindow::MainWindow() {
     m_galleryDock = new GalleryDock(this);
     m_gallery = m_galleryDock->gallery();
     addDockWidget(Qt::LeftDockWidgetArea, m_galleryDock);
-    resizeDocks({m_galleryDock}, {GalleryDock::kDefaultWidth}, Qt::Horizontal);  // a saved layout overrides it
     view->addSeparator();
     view->addAction(m_galleryDock->toggleViewAction());
     view->addAction(m_galleryDock->collapseAction());
@@ -232,7 +231,7 @@ MainWindow::MainWindow() {
         QMessageBox::about(this, tr("About OpenScope"),
                            tr("<b>OpenScope</b> %1 (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
                               "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 4/10/20/40× objectives. "
-                              "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop; Open Folder (Ctrl+Shift+O) adds a folder's slides to the Slides panel; Ctrl+PgDn / Ctrl+PgUp step through the open slides, Ctrl+W closes one and Ctrl+Shift+W all. "
+                              "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop; Open Folder (Ctrl+Shift+O) adds a folder's slides to the Gallery; Ctrl+PgDn / Ctrl+PgUp step through the open slides, Ctrl+W closes one and Ctrl+Shift+W all. "
                               "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
                               "Annotations: pick a tool on the left toolbar (V P L A G R C F B, or 1–9; M and O for box and lasso select); the middle button always pans. Polygon: click vertices, "
                               "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
@@ -848,7 +847,8 @@ void MainWindow::buildAnnotationUi() {
     selInvAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
     m_annActs << selAllAct << selNoneAct << selInvAct;
 
-    // Annotations menu + toolbar
+    // Annotations menu, and the tools' toolbar (the tools are only there:
+    // their keys pick them, and a menu of 25 tools is hard to use)
     QMenu* menu = menuBar()->addMenu(tr("&Annotations"));
     QToolBar* bar = new QToolBar(tr("Annotation tools"), this);
     bar->setObjectName("annotationTools");
@@ -918,7 +918,6 @@ void MainWindow::buildAnnotationUi() {
                 m_tool->setSubtract(!select && alt);
                 m_tool->setMode(mode);
             });
-            menu->addAction(a);
             m_annActs << a;
             acts << a;
         }
@@ -952,12 +951,10 @@ void MainWindow::buildAnnotationUi() {
             m_selectAct = acts[0];
             m_selectAct->setChecked(true);
         }
-        if (slot.key == Qt::Key_O || slot.key == Qt::Key_I || slot.key == Qt::Key_F) menu->addSeparator();
     }
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});
-    menu->addSeparator();
     // Operations act on the selected shapes or, with none, on the layers
     // selected in the Layers panel; the menu's title says which.
     auto opsOperands = [this] {

@@ -26,6 +26,7 @@
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
 #include <QThreadPool>
+#include <QStyle>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -249,6 +250,11 @@ SlideGallery::SlideGallery(QWidget* parent) : QWidget(parent) {
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    // One column of cards at a fixed width (panelWidth): never a horizontal
+    // scroll bar, and the vertical one always there, so the width doesn't
+    // change as slides are added.
+    m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_list->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     m_list->viewport()->installEventFilter(this);
     m_list->viewport()->setAttribute(Qt::WA_Hover);
@@ -304,6 +310,14 @@ bool SlideGallery::eventFilter(QObject* o, QEvent* e) {
 
 int SlideGallery::count() const {
     return m_model->rowCount();
+}
+
+int SlideGallery::panelWidth() const {
+    const QMargins m = layout()->contentsMargins();
+    const int scrollBar = m_list->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, m_list);
+    // A card with the list's spacing either side, the list's frame, the
+    // scroll bar, the panel's margins, and a pixel or two of slack.
+    return m.left() + m.right() + 2 * m_list->frameWidth() + kCardW + 2 * m_list->spacing() + scrollBar + 2;
 }
 
 bool SlideGallery::contains(const QString& path) const {
@@ -496,7 +510,7 @@ public:
     explicit GalleryStrip(QWidget* parent = nullptr) : QWidget(parent) {
         setFixedWidth(kStripW);
         setCursor(Qt::PointingHandCursor);
-        setToolTip(tr("Show the Slides panel"));
+        setToolTip(tr("Show the Gallery"));
         setAttribute(Qt::WA_Hover);
     }
     static QString tr(const char* s) { return QCoreApplication::translate("GalleryDock", s); }
@@ -512,11 +526,11 @@ protected:
         p.setPen(palette().color(QPalette::Mid));
         p.drawLine(width() - 1, 0, width() - 1, height());
         p.setPen(palette().color(QPalette::Text));
-        // » at the top, then "Slides" reading downward.
+        // » at the top, then "Gallery" reading downward.
         p.drawText(QRect(0, 6, width(), 18), Qt::AlignCenter, QStringLiteral("»"));
         p.translate(width() / 2.0 + p.fontMetrics().ascent() / 2.0 - 2, 30);
         p.rotate(90);
-        p.drawText(0, 0, tr("Slides"));
+        p.drawText(0, 0, tr("Gallery"));
     }
     bool event(QEvent* e) override {
         if (e->type() == QEvent::HoverEnter || e->type() == QEvent::HoverLeave) update();
@@ -525,7 +539,7 @@ protected:
 };
 }  // namespace
 
-GalleryDock::GalleryDock(QMainWindow* window) : QDockWidget(tr("Slides"), window), m_window(window) {
+GalleryDock::GalleryDock(QMainWindow* window) : QDockWidget(tr("Gallery"), window), m_window(window) {
     setObjectName("gallery");
     m_gallery = new SlideGallery;
     auto* strip = new GalleryStrip;
@@ -536,7 +550,7 @@ GalleryDock::GalleryDock(QMainWindow* window) : QDockWidget(tr("Slides"), window
     m_stack->addWidget(m_strip);
     setWidget(m_stack);
 
-    m_collapseAct = new QAction(tr("Collapse &Slides Panel"), this);
+    m_collapseAct = new QAction(tr("Collapse &Gallery"), this);
     m_collapseAct->setCheckable(true);
     m_collapseAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
     connect(m_collapseAct, &QAction::triggered, this, [this](bool on) { setCollapsed(on); });
@@ -546,7 +560,7 @@ GalleryDock::GalleryDock(QMainWindow* window) : QDockWidget(tr("Slides"), window
     auto* tl = new QHBoxLayout(m_titleBar);
     tl->setContentsMargins(6, 2, 2, 2);
     tl->setSpacing(0);
-    tl->addWidget(new QLabel(tr("Slides")));
+    tl->addWidget(new QLabel(tr("Gallery")));
     tl->addStretch();
     auto* collapse = new QToolButton;
     collapse->setText(QStringLiteral("«"));
@@ -557,12 +571,13 @@ GalleryDock::GalleryDock(QMainWindow* window) : QDockWidget(tr("Slides"), window
     auto* close = new QToolButton;
     close->setText(QStringLiteral("×"));
     close->setAutoRaise(true);
-    close->setToolTip(tr("Hide the Slides panel (View > Slides)"));
+    close->setToolTip(tr("Hide the Gallery (View > Gallery)"));
     connect(close, &QToolButton::clicked, this, &QWidget::hide);
     tl->addWidget(close);
     m_noTitleBar = new QWidget;
     setTitleBarWidget(m_titleBar);
 
+    m_stack->setFixedWidth(m_gallery->panelWidth());
     if (QSettings().value("gallery/collapsed", false).toBool()) setCollapsed(true, false);
 }
 
@@ -592,11 +607,12 @@ void GalleryDock::setCollapsed(bool c, bool animate) {
     st.setValue("gallery/collapsed", c);
     if (c) {
         if (isFloating()) setFloating(false);  // collapses against the window's edge
-        st.setValue("gallery/width", width());
         m_gallery->setMinimumWidth(1);  // so the dock can shrink past the panel's own minimum
+        m_stack->setMinimumWidth(0);    // and past its fixed width, while it slides
+        m_stack->setMaximumWidth(QWIDGETSIZE_MAX);
         auto finish = [this] {
             m_stack->setCurrentWidget(m_strip);
-            m_stack->setMaximumWidth(kStripW);
+            m_stack->setFixedWidth(kStripW);
             setTitleBarWidget(m_noTitleBar);
             if (m_window->dockWidgetArea(this) != Qt::NoDockWidgetArea)  // not yet added at startup
                 m_window->resizeDocks({this}, {kStripW}, Qt::Horizontal);
@@ -604,12 +620,14 @@ void GalleryDock::setCollapsed(bool c, bool animate) {
         if (animate && isVisible()) animateWidth(width(), kStripW, finish);
         else finish();
     } else {
-        const int to = std::max(st.value("gallery/width", kDefaultWidth).toInt(), 200);
+        const int to = m_gallery->panelWidth();
+        m_stack->setMinimumWidth(0);
         m_stack->setMaximumWidth(QWIDGETSIZE_MAX);
         m_stack->setCurrentWidget(m_gallery);
         setTitleBarWidget(m_titleBar);
         auto finish = [this, to] {
             m_gallery->setMinimumWidth(0);
+            m_stack->setFixedWidth(to);
             if (m_window->dockWidgetArea(this) != Qt::NoDockWidgetArea)
                 m_window->resizeDocks({this}, {to}, Qt::Horizontal);
         };

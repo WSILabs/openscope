@@ -62,6 +62,8 @@ public:
     void clear();
     QStringList slides() const;  // in list order
     int count() const;
+    // The panel's width: one column of cards and the vertical scroll bar.
+    int panelWidth() const;
     bool contains(const QString& path) const;
     // The card's name: the file or folder name, or for one series of a
     // folder of DICOM files, the slide's identifier or series description.
@@ -108,12 +110,11 @@ class GalleryDock : public QDockWidget {
     Q_OBJECT
 public:
     explicit GalleryDock(QMainWindow* window);
-    static constexpr int kDefaultWidth = 316;  // one card and a scroll bar
     SlideGallery* gallery() const { return m_gallery; }
     bool collapsed() const { return m_collapsed; }
     // Slides the panel to a strip at the window's edge, or back out.
     void setCollapsed(bool collapsed, bool animate = true);
-    // View > Collapse Slides Panel (checkable).
+    // View > Collapse Gallery (checkable).
     QAction* collapseAction() const { return m_collapseAct; }
 
 private:
