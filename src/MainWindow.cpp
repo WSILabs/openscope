@@ -10,6 +10,7 @@
 #include <QCloseEvent>
 #include <QListWidget>
 #include <QToolBar>
+#include <QStyleHints>
 #include <QToolButton>
 #include <QUndoStack>
 #include <QDialog>
@@ -224,6 +225,27 @@ MainWindow::MainWindow() {
         else m_gallery->removeSlide(path);
     });
     connect(m_gallery, &SlideGallery::closeAllRequested, this, &MainWindow::closeAllSlides);
+
+    // Light or dark, at the menu bar's right end: saved, else the system's.
+    {
+        auto* theme = new QToolButton(menuBar());
+        theme->setAutoRaise(true);
+        theme->setIconSize(QSize(16, 16));
+        auto dark = [] { return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark; };
+        auto refresh = [theme, dark] {
+            // The icon shows what a click switches to.
+            theme->setIcon(themeIcon(!dark()));
+            theme->setToolTip(dark() ? tr("Switch to light mode") : tr("Switch to dark mode"));
+        };
+        connect(theme, &QToolButton::clicked, this, [dark] {
+            const Qt::ColorScheme to = dark() ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark;
+            QGuiApplication::styleHints()->setColorScheme(to);
+            QSettings().setValue("view/colorScheme", to == Qt::ColorScheme::Dark ? "dark" : "light");
+        });
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, theme, refresh);
+        refresh();
+        menuBar()->setCornerWidget(theme, Qt::TopRightCorner);
+    }
 
     // Help
     QMenu* help = menuBar()->addMenu(tr("&Help"));
@@ -504,6 +526,7 @@ void MainWindow::findTissue() {
 
 void MainWindow::setColorManagement(bool on) {
     if (m_colorAct->isChecked() != on) m_colorAct->setChecked(on);  // re-enters via toggled
+    if (!m_benchLayout && !m_iccOverride) QSettings().setValue("view/colorManagement", on);
     m_gallery->setColorManagement(on);
     if (!m_view->slide()) return;
     stopThumbnail();

@@ -4,6 +4,8 @@
 //                     [--bench tour|pan] [--out results.json]
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QSettings>
+#include <QStyleHints>
 #include <QTimer>
 
 #include <cstdio>
@@ -50,8 +52,17 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    // Light or dark as chosen last (the switch at the menu bar's right end),
+    // else the system's.
+    const QString scheme = QSettings().value("view/colorScheme").toString();
+    if (scheme == QLatin1String("dark")) QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+    else if (scheme == QLatin1String("light")) QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
+
     MainWindow w;
-    if (cli.isSet(iccOpt)) w.setColorManagement(true);
+    // Color management as left last time; benchmarks start with it off
+    // unless --icc asks (which isn't saved).
+    if (cli.isSet(iccOpt)) w.setColorManagementForRun(true);
+    else if (bench.isEmpty() && QSettings().value("view/colorManagement", false).toBool()) w.setColorManagement(true);
     std::unique_ptr<Bench> runner;
     if (!bench.isEmpty()) {
         // Same logical canvas as the web and Rust benchmarks.

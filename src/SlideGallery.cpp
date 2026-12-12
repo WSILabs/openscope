@@ -18,6 +18,7 @@
 #include <QListView>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QConicalGradient>
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
@@ -113,7 +114,8 @@ enum Role {
     StateRole,   // State
     CountRole,   // int: saved annotations (-1: none saved)
     CurrentRole, // bool: the slide shown
-    NameRole     // QString: a DICOM series' own name, before telling duplicates apart
+    NameRole,    // QString: a DICOM series' own name, before telling duplicates apart
+    IccRole      // bool: the slide has an ICC profile
 };
 enum State { Pending, Loaded, Failed };
 
@@ -198,6 +200,22 @@ public:
             p->setPen(pal.color(QPalette::Text));
             p->drawText(pill.adjusted(21, 0, -5, 0), Qt::AlignLeft | Qt::AlignVCenter, n);
             nameBox.setRight(pill.left() - 4);
+        }
+        // An ICC profile: the palette in full color when it's applied
+        // (Color Management on), gray when it isn't.
+        if (idx.data(IccRole).toBool()) {
+            const QRectF icon(nameBox.right() - 14, nameBox.center().y() - 7, 14, 14);
+            const bool applied = opt.widget && opt.widget->property("colorManaged").toBool();
+            if (applied) {
+                QConicalGradient rainbow(QPointF(7, 7), 90);
+                const QColor stops[] = {QColor(230, 60, 60), QColor(240, 180, 40), QColor(70, 180, 80),
+                                        QColor(50, 150, 230), QColor(160, 80, 210), QColor(230, 60, 60)};
+                for (int i = 0; i < 6; ++i) rainbow.setColorAt(i / 5.0, stops[i]);
+                paintFaIcon(p, icon, QStringLiteral("palette"), rainbow);
+            } else {
+                paintFaIcon(p, icon, QStringLiteral("palette"), pal.color(QPalette::Disabled, QPalette::Text));
+            }
+            nameBox.setRight(icon.left() - 4);
         }
         QFont f = opt.font;
         f.setBold(current);
@@ -396,6 +414,9 @@ void SlideGallery::clear() {
 void SlideGallery::setColorManagement(bool on) {
     if (on == m_colorManaged) return;
     m_colorManaged = on;
+    m_list->setProperty("colorManaged", on);  // the cards' ICC badges
+    for (int r = 0; r < m_model->rowCount(); ++r) updateToolTip(m_model->item(r));
+    m_list->viewport()->update();
     *m_cancel = true;  // loads under the old setting are dropped
     m_pool->clear();
     m_cancel = std::make_shared<std::atomic<bool>>(false);
@@ -411,8 +432,10 @@ void SlideGallery::load(const QString& path) {
         QString err;
         QImage label, thumb;
         bool ok = false;
+        bool icc = false;
         if (std::unique_ptr<Slide> s = Slide::open(path, &err)) {
             ok = true;
+            icc = !s->iccProfile().isEmpty();
             s->setColorManagement(colorManaged);
             if (!*cancel) label = s->associatedImage("label", kReadLabel);
             if (!*cancel) thumb = s->thumbnailImage(kReadThumb, cancel.get());
@@ -430,13 +453,14 @@ void SlideGallery::load(const QString& path) {
                                                   : QString();
             }
         }
-        QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name] {
+        QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name, icc] {
             if (!self || *cancel) return;
             QStandardItem* item = self->m_items.value(path.toLower());
             if (!item) return;  // closed meanwhile
             item->setData(ok ? Loaded : Failed, StateRole);
             item->setData(label, LabelRole);
             item->setData(thumb, ThumbRole);
+            item->setData(icc, IccRole);
             if (!name.isEmpty()) {
                 // Identifiers aren't always unique (converters write
                 // placeholders): tell same-named cards apart by file.
@@ -493,8 +517,17 @@ void SlideGallery::setAnnotationCount(const QString& slidePath, int count) {
     QStandardItem* item = m_items.value(normPath(slidePath).toLower());
     if (!item) return;
     item->setData(count, CountRole);
-    const QString path = QDir::toNativeSeparators(item->data(PathRole).toString());
-    item->setToolTip(count > 0 ? tr("%1\n%n annotation(s) saved", nullptr, count).arg(path) : path);
+    updateToolTip(item);
+}
+
+void SlideGallery::updateToolTip(QStandardItem* item) {
+    if (item->data(StateRole).toInt() == Failed) return;  // it says why the slide can't open
+    QStringList lines{QDir::toNativeSeparators(item->data(PathRole).toString())};
+    const int count = item->data(CountRole).isValid() ? item->data(CountRole).toInt() : -1;
+    if (count > 0) lines << tr("%n annotation(s) saved", nullptr, count);
+    if (item->data(IccRole).toBool())
+        lines << (m_colorManaged ? tr("ICC profile: applied") : tr("ICC profile: not applied (View > Color Management is off)"));
+    item->setToolTip(lines.join(QLatin1Char('\n')));
 }
 
 // ---- GalleryDock -----------------------------------------------------------

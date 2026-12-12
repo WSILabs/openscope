@@ -52,6 +52,12 @@ public:
     void restoreSession();
     void saveSession();
     void setColorManagement(bool on);
+    // --icc: color management on for this run, without changing the saved
+    // setting.
+    void setColorManagementForRun(bool on) {
+        m_iccOverride = true;
+        setColorManagement(on);
+    }
     // Benchmark layout: just the canvas, at a fixed logical size. Turns
     // autosave off.
     void setBenchLayout(QSize canvas);
@@ -117,6 +123,7 @@ private:
     AnnotationTool* m_tool;
     QDockWidget* m_layerDock;
     bool m_benchLayout = false;
+    bool m_iccOverride = false;  // --icc: on for this run only, not saved
     QByteArray m_normalGeometry, m_normalState;  // from before full screen
     LayersPanel* m_layersPanel;
     QDockWidget* m_classesDock;

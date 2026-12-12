@@ -91,6 +91,7 @@ protected:
 private:
     void load(const QString& path);
     void updateTitle();
+    void updateToolTip(QStandardItem* item);  // path, saved annotations, ICC profile
     void refreshHover();  // the card now under the mouse, without waiting for a move
 
     QString m_current;

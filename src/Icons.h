@@ -5,10 +5,21 @@
 // high-DPI screens and follow light/dark palettes.
 #pragma once
 
+#include <QBrush>
 #include <QIcon>
+#include <QRectF>
+
+class QPainter;
 #include <QString>
 
 // `name` is a file in resources/icons without the extension, e.g. "map".
 // `minus` adds a small minus badge (bottom left): the subtract versions of
 // the drawing tools.
 QIcon faIcon(const QString& name, bool minus = false);
+
+// Paints icon `name` into `rect` filled with `brush` (a gradient makes it
+// full color), instead of tinting it.
+void paintFaIcon(QPainter* p, const QRectF& rect, const QString& name, const QBrush& brush);
+
+// The light/dark switch's icon: a sun (`dark` false) or a moon.
+QIcon themeIcon(bool dark);

@@ -44,8 +44,9 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   untouched.
 - Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
   at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
-  toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libwsireader),
-  built-in benchmarks, a crash handler that writes a symbolized stack
+  toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libwsireader;
+  View → Color Management, kept between runs), a light/dark switch at the menu bar's
+  right end (kept too; until it's used, the system's setting), built-in benchmarks, a crash handler that writes a symbolized stack
   (`openscope-crash.txt`, in `data\`, else beside the exe, else `%TEMP%`).
 - **Portable mode**: when a writable `data` folder sits beside the exe (the
   release zip ships one), settings go to `data\WSILabs\OpenScope.ini` and
@@ -148,7 +149,9 @@ frames and bordered DZI/SZI tiles overlap; they're read through
 opened, as a card with its label image, thumbnail and name, plus how many
 annotations it has saved; click a card to show that slide. With color
 management on, thumbnails use the slide's ICC profile, and labels are
-converted only when they carry a profile of their own. File → Open takes
+converted only when they carry a profile of their own. A palette icon by the
+name marks a slide with an ICC profile: in color when it's applied, gray when
+color management is off. File → Open takes
 several slides at once, and Open Folder (Ctrl+Shift+O), or dropping a folder,
 adds the folder's slides without switching the one on screen. `.dzi` files and
 DICOM slides count: a folder of `.dcm` files from one series is one slide, and
