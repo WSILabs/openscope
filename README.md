@@ -153,7 +153,9 @@ converted only when they carry a profile of their own. A palette icon by the
 name marks a slide with an ICC profile: in color when it's applied, gray when
 color management is off. File → Open takes
 several slides at once, and Open Folder (Ctrl+Shift+O), or dropping a folder,
-adds the folder's slides without switching the one on screen. `.dzi` files and
+adds the folder's slides without switching the one on screen. File → Recent Slides
+lists the last ten slides opened, one entry per slide (a DICOM series is one entry,
+under its Gallery name, not its files). `.dzi` files and
 DICOM slides count: a folder of `.dcm` files from one series is one slide, and
 `.dcm` files from several slides dumped into one folder are sorted out by
 Series Instance UID, one card each, named by the slide's Container Identifier.

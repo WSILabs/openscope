@@ -116,6 +116,10 @@ MainWindow::MainWindow() {
     QAction* openDirAct = file->addAction(tr("Open &Folder…"), this, &MainWindow::openFolderDialog);
     openDirAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
     openDirAct->setToolTip(tr("Add a folder's slides to the open slides (a DICOM series folder opens as one slide)"));
+    // Recent slides: one entry per slide, however many files it's stored in.
+    m_recentMenu = file->addMenu(tr("Recent &Slides"));
+    m_recentMenu->setToolTipsVisible(true);
+    connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
     m_closeAct = file->addAction(tr("&Close"), this, &MainWindow::closeSlide);
     m_closeAct->setShortcut(QKeySequence::Close);
     file->addAction(tr("Close A&ll"), this, &MainWindow::closeAllSlides)->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
@@ -465,9 +469,66 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     if (!m_benchLayout) m_gallery->addSlides({path});
     m_gallery->setCurrent(path);
     setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(m_gallery->displayName(path)));
+    if (!m_benchLayout) addRecentSlide(path);
     startThumbnail();
     updateStatus();
     return true;
+}
+
+// ---- recent slides ------------------------------------------------------------
+
+namespace {
+constexpr int kMaxRecent = 10;
+
+QString recentKey(const QString& path) {
+    return QDir::cleanPath(QFileInfo(path).absoluteFilePath()).toLower();
+}
+}  // namespace
+
+// Newest first, as {path, name} maps (the name as the Gallery shows it, so a
+// DICOM slide is listed by its identifier rather than one of its files).
+void MainWindow::addRecentSlide(const QString& path) {
+    QSettings st;
+    QVariantList list = st.value("recent/slides").toList();
+    const QString key = recentKey(path);
+    for (qsizetype i = list.size() - 1; i >= 0; --i)
+        if (recentKey(list[i].toMap().value("path").toString()) == key) list.removeAt(i);
+    list.prepend(QVariantMap{{"path", QDir::cleanPath(QFileInfo(path).absoluteFilePath())}, {"name", m_gallery->displayName(path)}});
+    while (list.size() > kMaxRecent) list.removeLast();
+    st.setValue("recent/slides", list);
+}
+
+void MainWindow::fillRecentMenu() {
+    m_recentMenu->clear();
+    QSettings st;
+    QVariantList list = st.value("recent/slides").toList();
+    bool renamed = false;
+    for (qsizetype i = 0; i < list.size(); ++i) {
+        QVariantMap m = list[i].toMap();
+        const QString path = m.value("path").toString();
+        // A card's name can arrive after the slide opened (a DICOM slide's
+        // identifier is read in the background): take the Gallery's.
+        if (m_gallery->contains(path) && m_gallery->displayName(path) != m.value("name").toString()) {
+            m["name"] = m_gallery->displayName(path);
+            list[i] = m;
+            renamed = true;
+        }
+        const QString name = m.value("name").toString().isEmpty() ? QFileInfo(path).fileName() : m.value("name").toString();
+        const QString folder = QFileInfo(path).dir().dirName();
+        const QString number = i < 9 ? QStringLiteral("&%1 ").arg(i + 1) : i == 9 ? QStringLiteral("1&0 ") : QString();
+        auto literal = [](QString s) { return s.replace(QLatin1Char('&'), QLatin1String("&&")); };  // no stray mnemonics
+        QString text = number + literal(name);
+        if (!folder.isEmpty() && folder != name) text += QStringLiteral("  (%1)").arg(literal(folder));
+        QAction* a = m_recentMenu->addAction(text, this, [this, path] { openSlide(path); });
+        const bool exists = QFileInfo::exists(path);
+        a->setEnabled(exists);
+        a->setToolTip(exists ? QDir::toNativeSeparators(path) : tr("%1 (not found)").arg(QDir::toNativeSeparators(path)));
+    }
+    if (renamed) st.setValue("recent/slides", list);
+    if (list.isEmpty()) m_recentMenu->addAction(tr("No recent slides"))->setEnabled(false);
+    m_recentMenu->addSeparator();
+    QAction* clear = m_recentMenu->addAction(tr("&Clear Recent Slides"), this, [] { QSettings().remove("recent/slides"); });
+    clear->setEnabled(!list.isEmpty());
 }
 
 void MainWindow::closeSlide() {
