@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QHash>
 #include <QIconEngine>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -156,4 +157,77 @@ QIcon themeIcon(bool dark) {
         bool m_dark;
     };
     return QIcon(new Engine(dark));
+}
+
+namespace {
+// ISO 8578 (DIN) magnification color code, as engraved on objectives.
+QColor objectiveBand(double m) {
+    if (m < 1.75) return QColor(25, 25, 25);       // 1-1.5x black
+    if (m < 3) return QColor(140, 80, 40);         // 2-2.5x brown
+    if (m < 7) return QColor(215, 40, 40);         // 4-5x red
+    if (m < 14) return QColor(245, 205, 30);       // 10x yellow
+    if (m < 22.5) return QColor(40, 165, 70);      // 16-20x green
+    if (m < 36) return QColor(40, 190, 190);       // 25-32x turquoise
+    if (m < 55) return QColor(110, 180, 240);      // 40-50x light blue
+    if (m < 80) return QColor(30, 70, 190);        // 60-63x cobalt blue
+    return QColor(250, 250, 250);                  // 100x white
+}
+
+class ObjectiveEngine : public QIconEngine {
+public:
+    explicit ObjectiveEngine(double m) : m_mag(m) {}
+    QIconEngine* clone() const override { return new ObjectiveEngine(m_mag); }
+
+    void paint(QPainter* p, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        if (mode == QIcon::Disabled) p->setOpacity(0.35);
+        // Upright, filling the height: thread, barrel (with the band near its
+        // foot), then the nose tapering to the front lens.
+        const double h = rect.height(), w = h * 0.74;
+        const double x0 = rect.left() + (rect.width() - w) / 2, y0 = rect.top();
+        auto X = [&](double f) { return x0 + f * w; };
+        auto Y = [&](double f) { return y0 + f * h; };
+        const QColor edge(70, 70, 75);
+        const QPen pen(edge, std::max(0.8, h / 22.0));
+        QLinearGradient metal(X(0), 0, X(1), 0);  // brushed metal, lit from the front
+        metal.setColorAt(0, QColor(150, 152, 158));
+        metal.setColorAt(0.45, QColor(235, 236, 240));
+        metal.setColorAt(1, QColor(130, 132, 138));
+        p->setPen(pen);
+        // Thread.
+        p->setBrush(QColor(175, 160, 120));
+        p->drawRect(QRectF(QPointF(X(0.24), Y(0.02)), QPointF(X(0.76), Y(0.13))));
+        // Barrel.
+        p->setBrush(metal);
+        const QRectF barrel(QPointF(X(0.04), Y(0.13)), QPointF(X(0.96), Y(0.64)));
+        p->drawRoundedRect(barrel, w * 0.06, w * 0.06);
+        // The color band.
+        QColor band = objectiveBand(m_mag);
+        p->setBrush(band);
+        p->drawRect(QRectF(QPointF(X(0.04), Y(0.38)), QPointF(X(0.96), Y(0.60))));
+        // Nose, then the front lens.
+        p->setBrush(metal);
+        const QPointF nose[] = {QPointF(X(0.08), Y(0.64)), QPointF(X(0.92), Y(0.64)), QPointF(X(0.70), Y(0.90)),
+                                QPointF(X(0.30), Y(0.90))};
+        p->drawPolygon(nose, 4);
+        p->setBrush(QColor(60, 75, 95));
+        p->drawRect(QRectF(QPointF(X(0.33), Y(0.90)), QPointF(X(0.67), Y(0.98))));
+        p->restore();
+    }
+    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
+        QPixmap pm(size);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        paint(&p, QRect(QPoint(), size), mode, state);
+        return pm;
+    }
+
+private:
+    double m_mag;
+};
+}  // namespace
+
+QIcon objectiveIcon(double magnification) {
+    return QIcon(new ObjectiveEngine(magnification));
 }

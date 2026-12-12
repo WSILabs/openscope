@@ -23,3 +23,8 @@ void paintFaIcon(QPainter* p, const QRectF& rect, const QString& name, const QBr
 
 // The light/dark switch's icon: a sun (`dark` false) or a moon.
 QIcon themeIcon(bool dark);
+
+// A microscope objective with the ISO 8578 color band for `magnification`
+// (2x brown, 4x red, 10x yellow, 20x green, 40x light blue, ...), drawn at
+// the size asked for.
+QIcon objectiveIcon(double magnification);

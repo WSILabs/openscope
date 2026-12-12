@@ -79,7 +79,7 @@ static void paintScaleBar(QPainter& g, const SlideView& v) {
 
 namespace {
 // Objective presets, as wsi-viewer's [ / ] keys.
-constexpr double kObjectives[] = {4, 10, 20, 40};
+constexpr double kObjectives[] = {2, 4, 10, 20, 40};
 
 // "Zoom In (+)": the action's text without mnemonics, plus its first shortcut
 // (or `keys` when the shortcut is handled by the canvas itself).
@@ -154,7 +154,7 @@ MainWindow::MainWindow() {
     // Objective presets: zoom to N x about the view center.
     QMenu* magMenu = view->addMenu(tr("&Magnification"));
     for (double m : kObjectives) {
-        QAction* a = magMenu->addAction(QStringLiteral("%1×").arg(m), this, [this, m] { setObjective(m); });
+        QAction* a = magMenu->addAction(objectiveIcon(m), QStringLiteral("%1×").arg(m), this, [this, m] { setObjective(m); });
         a->setToolTip(tr("%1× objective").arg(m));
         m_magActs << a;
     }
@@ -201,13 +201,18 @@ MainWindow::MainWindow() {
     mainBar->addSeparator();
     mainBar->addActions({m_navAct, m_colorAct});
     mainBar->addSeparator();
-    // Current magnification, then the objective presets (as text buttons).
+    // Current magnification, then the objective presets: an objective with
+    // its color band, and the power beside it.
     m_magLabel = new QLabel;
     m_magLabel->setMinimumWidth(48);
     m_magLabel->setAlignment(Qt::AlignCenter);
     m_magLabel->setToolTip(tr("Magnification"));
     mainBar->addWidget(m_magLabel);
-    for (int i = 0; i < int(std::size(kObjectives)); ++i) mainBar->addAction(m_magActs[i]);
+    for (int i = 0; i < int(std::size(kObjectives)); ++i) {
+        mainBar->addAction(m_magActs[i]);
+        if (auto* b = qobject_cast<QToolButton*>(mainBar->widgetForAction(m_magActs[i])))
+            b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    }
 
     buildAnnotationUi();
 
@@ -256,7 +261,7 @@ MainWindow::MainWindow() {
     help->addAction(tr("&About"), this, [this] {
         QMessageBox::about(this, tr("About OpenScope"),
                            tr("<b>OpenScope</b> %1 (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
-                              "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 4/10/20/40× objectives. "
+                              "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 2/4/10/20/40× objectives. "
                               "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop; Open Folder (Ctrl+Shift+O) adds a folder's slides to the Gallery; Ctrl+PgDn / Ctrl+PgUp step through the open slides, Ctrl+W closes one and Ctrl+Shift+W all. "
                               "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
                               "Annotations: pick a tool on the left toolbar (V P L A G R C F B, or 1–9; M and O for box and lasso select); the middle button always pans. Polygon: click vertices, "

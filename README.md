@@ -168,7 +168,7 @@ width. The « on it (or Ctrl+B) slides it into a strip at the window's edge;
 click the strip to bring it back.
 
 Drag (or middle-drag) to pan, and flick to let it coast; wheel to zoom (animated,
-about the cursor); Home to fit; `[` / `]` step through the 4/10/20/40×
+about the cursor); Home to fit; `[` / `]` step through the 2/4/10/20/40×
 objectives (also on the toolbar); N toggles the navigator (click or drag on it
 to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. The window size and the
