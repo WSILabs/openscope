@@ -40,7 +40,7 @@ protected:
 
 private:
     void load();  // reads the picture at the chosen detail, off the UI thread
-    void loaded(QImage img, tissue::Scores sc);
+    void loaded(QImage img, tissue::Scores&& sc);
     tissue::Params params() const;
     double umPerPx() const;  // of the picture (0: the slide has no scale)
     void update();           // the mask and the preview

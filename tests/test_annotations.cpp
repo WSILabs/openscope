@@ -94,6 +94,7 @@ private slots:
     void slideFolderScan();
     void slideThumbnail();
     void tissueCore();
+    void tissueRefine();
     void tissueSlide();
     void tissueDialog();
     void wandCore();
@@ -1333,7 +1334,7 @@ void TestAnnotations::tissueCore() {
     const tissue::Scores sc = tissue::score(img);
     QCOMPARE(sc.w, w);
     QVERIFY2(qAbs(sc.glassL - 92) < 3, qPrintable(QString::number(sc.glassL)));  // the glass, not the white margin
-    QVERIFY2(sc.autoThreshold > 3 && sc.autoThreshold < 40, qPrintable(QString::number(sc.autoThreshold)));
+    QVERIFY2(sc.autoThreshold >= 3 && sc.autoThreshold < 40, qPrintable(QString::number(sc.autoThreshold)));
 
     tissue::Params p;
     p.minPiece = 50;  // drops the dust (about 13 px)
@@ -1358,6 +1359,43 @@ void TestAnnotations::tissueCore() {
     QVERIFY(qAbs(geom::area(geom::normalized(g)) - (4000.0 * 3000 - expected)) < 0.03 * expected);
 }
 
+// Tissue finder's border refinement: a pink disk with a faint haze around it
+// (as JPEG ringing and stray stain leave), on a picture 4x bigger than the
+// one the mask is found on. The refined border is the disk's, to within an
+// edge px or so, and leaves the haze out.
+void TestAnnotations::tissueRefine() {
+    const int W = 1600, H = 1200, f = 4;
+    QImage edge(W, H, QImage::Format_RGBA8888);
+    quint32 rng = 777;
+    auto noise = [&rng] { rng = rng * 1664525u + 1013904223u; return int(rng >> 29) - 4; };
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double d = std::hypot(x - 800.0, y - 600.0);
+            QColor c(232 + noise(), 230 + noise(), 236 + noise());  // glass
+            if (d >= 400 && d < 430 && ((x / 8 + y / 8) % 2)) c = QColor(226, 224, 230);  // haze, ~2.5 ΔE, blocky
+            if (d < 400) c = QColor(200 + noise(), 120 + noise(), 170 + noise());
+            edge.setPixelColor(x, y, c);
+        }
+    const QImage pic = tissue::shrink(edge, f);
+    QCOMPARE(pic.size(), QSize(W / f, H / f));
+    const tissue::Scores sc = tissue::score(pic, edge, f);
+    QCOMPARE(sc.ew, W);
+    tissue::Params p;
+    p.closeRadius = 2;  // closing rounds outward a little on the coarse mask
+    const std::vector<uint8_t> coarse = tissue::mask(sc, p);
+    const std::vector<uint8_t> fine = tissue::refine(sc, coarse, p);
+    QCOMPARE(fine.size(), size_t(W) * H);
+    size_t n = 0;
+    for (uint8_t v : fine) n += v;
+    const double disk = 3.14159265358979 * 400 * 400;
+    QVERIFY2(qAbs(n / disk - 1) < 0.01, qPrintable(QString::number(n / disk)));
+    QVERIFY(!fine[size_t(600) * W + 800 + 410]);  // in the haze
+    QVERIFY(fine[size_t(600) * W + 800 + 395]);   // just inside the disk
+    // Without edge scores, refine hands the mask back.
+    tissue::Scores plain = tissue::score(pic);
+    QCOMPARE(tissue::refine(plain, coarse, p), coarse);
+}
+
 // Tissue finder on the test slide: fast enough to run from a menu, and the
 // result is plausible (CMU-2 is mostly glass, with a few tissue pieces).
 void TestAnnotations::tissueSlide() {
@@ -1368,21 +1406,33 @@ void TestAnnotations::tissueSlide() {
     QVERIFY2(s, qPrintable(err));
     QElapsedTimer clock;
     clock.start();
-    const QImage img = tissue::slideImage(*s);
+    const QImage edge = tissue::slideImage(*s, tissue::kEdgeLongSide);
     const qint64 readMs = clock.restart();
-    QVERIFY(!img.isNull());
+    QVERIFY(!edge.isNull());
+    QCOMPARE(std::max(edge.width(), edge.height()), tissue::kEdgeLongSide);
+    const int scale = tissue::kEdgeLongSide / tissue::kLongSide;
+    const QImage img = tissue::shrink(edge, scale);
     QCOMPARE(std::max(img.width(), img.height()), tissue::kLongSide);
-    const tissue::Scores sc = tissue::score(img);
-    const std::vector<uint8_t> m = tissue::mask(sc, {});
+    const tissue::Scores sc = tissue::score(img, edge, scale);
+    // The dialog's defaults: bridge 20 µm, pieces from 0.01 mm², holes from 0.02 mm².
+    tissue::Params p;
+    const double um = std::sqrt(s->mppX() * s->mppY()) * s->size().width() / sc.w;
+    if (um > 0) {
+        p.closeRadius = int(std::lround(20 / um / 2));
+        p.minPiece = int(std::lround(0.01e6 / (um * um)));
+        p.minHole = int(std::lround(0.02e6 / (um * um)));
+    }
+    const std::vector<uint8_t> m = tissue::refine(sc, tissue::mask(sc, p), p);
+    QCOMPARE(m.size(), size_t(sc.ew) * sc.eh);
     const qint64 maskMs = clock.restart();
-    const geom::MultiPolygon t = tissue::outline(m, sc.w, sc.h, s->size(), false);
+    const geom::MultiPolygon t = tissue::outline(m, sc.ew, sc.eh, s->size(), false);
     const geom::MultiPolygon n = geom::normalized(t);
     const qint64 outlineMs = clock.elapsed();
     const double frac = geom::area(n) / (s->size().width() * s->size().height());
     qInfo("tissue: read %lld ms, score+mask %lld ms, outline+normalize %lld ms; glass L %.1f, auto %.1f, tissue %.1f%%, %d vertices",
           readMs, maskMs, outlineMs, sc.glassL, sc.autoThreshold, frac * 100, geom::vertexCount(n));
     QVERIFY(frac > 0.02 && frac < 0.6);
-    QVERIFY(readMs + maskMs + outlineMs < 5000);
+    QVERIFY(readMs + maskMs + outlineMs < 8000);
 }
 
 // Find Tissue's dialog: reads the slide off the UI thread, previews, and

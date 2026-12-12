@@ -45,7 +45,7 @@ TissueDialog::TissueDialog(const Slide* slide, QWidget* parent)
     m_detail->addItem(tr("Standard"), tissue::kLongSide);
     m_detail->addItem(tr("Fine (slower)"), tissue::kFineLongSide);
     m_detail->setToolTip(tr("How big a picture of the slide to work on. Fine keeps thinner septa, "
-                            "so more fat is found, and follows borders more closely."));
+                            "so more fat is found."));
 
     m_auto = new QCheckBox(tr("Automatic"));
     m_auto->setToolTip(tr("Just above the glass's own variation in color"));
@@ -163,16 +163,19 @@ void TissueDialog::load() {
     const Slide* slide = m_slide;
     const int longSide = m_detail->currentData().toInt();
     QThreadPool::globalInstance()->start([self, cancel, slide, longSide] {
-        QImage img = slide ? tissue::slideImage(*slide, longSide, cancel.get()) : QImage();
+        // The edge picture, and the picture averaged down from it.
+        const QImage edge = slide ? tissue::slideImage(*slide, tissue::kEdgeLongSide, cancel.get()) : QImage();
         if (*cancel) return;
-        tissue::Scores sc = img.isNull() ? tissue::Scores{} : tissue::score(img);
+        const int scale = edge.isNull() ? 1 : std::max(1, int(std::lround(double(std::max(edge.width(), edge.height())) / longSide)));
+        QImage img = tissue::shrink(edge, scale);
+        auto sc = std::make_shared<tissue::Scores>(img.isNull() ? tissue::Scores{} : tissue::score(img, edge, scale));
         QMetaObject::invokeMethod(self, [self, cancel, img, sc] {
-            if (self && !*cancel) self->loaded(img, sc);
+            if (self && !*cancel) self->loaded(img, std::move(*sc));
         }, Qt::QueuedConnection);
     });
 }
 
-void TissueDialog::loaded(QImage img, tissue::Scores sc) {
+void TissueDialog::loaded(QImage img, tissue::Scores&& sc) {
     if (img.isNull()) {
         m_preview->setText(tr("Couldn't read the slide."));
         return;
@@ -264,12 +267,16 @@ std::vector<TissueDialog::Result> TissueDialog::results() const {
     if (m_image.isNull() || m_mask.empty()) return out;
     const int which = m_output->currentData().toInt();
     const QSizeF size = m_slide->size();
+    // The border found again on the edge picture.
+    const std::vector<uint8_t> fine = tissue::refine(m_scores, m_mask, params());
+    const bool refined = fine.size() != m_mask.size();
+    const int w = refined ? m_scores.ew : m_scores.w, h = refined ? m_scores.eh : m_scores.h;
     if (which != BackgroundOnly) {
-        geom::MultiPolygon mp = tissue::outline(m_mask, m_scores.w, m_scores.h, size, false);
+        geom::MultiPolygon mp = tissue::outline(fine, w, h, size, false);
         if (!mp.empty()) out.push_back({QStringLiteral("Tissue"), std::move(mp)});
     }
     if (which != TissueOnly) {
-        geom::MultiPolygon mp = tissue::outline(m_mask, m_scores.w, m_scores.h, size, true);
+        geom::MultiPolygon mp = tissue::outline(fine, w, h, size, true);
         if (!mp.empty()) out.push_back({QStringLiteral("Background"), std::move(mp)});
     }
     return out;
