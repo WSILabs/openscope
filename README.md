@@ -169,7 +169,11 @@ click the strip to bring it back.
 
 Drag (or middle-drag) to pan, and flick to let it coast; wheel to zoom (animated,
 about the cursor); Home to fit; `[` / `]` step through the 2/4/10/20/40×
-objectives (also on the toolbar); N toggles the navigator (click or drag on it
+objectives (also on the toolbar); View → Rotate Right / Left (Ctrl+R, Ctrl+Shift+R)
+turns the view a quarter turn, remembered per slide (only the view turns: the
+slide's coordinates, and so its annotations, stay as stored). MIRAX slides open
+turned by their VIMSLIDE_SLIDE_ROTATION, else 90° clockwise, with the label
+turned 180°, since they're stored on their side. N toggles the navigator (click or drag on it
 to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. The window size and the
 arrangement of docks and toolbars (drag a dock onto another to tab them) are

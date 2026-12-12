@@ -70,7 +70,7 @@ void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size) {
     }
 }
 
-void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label) {
+void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label, int rotation) {
     if (line.size() < 2) return;
     auto tick = [&p](QPointF at, QPointF dir) {
         const double len = std::hypot(dir.x(), dir.y());
@@ -95,12 +95,15 @@ void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label) {
     const double tw = QFontMetricsF(font).horizontalAdvance(label);
     if (bestLen < tw + 24) return;  // no room: zoom in to read it
     const QPointF a = line[best], b = line[best + 1];
-    double deg = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180 / kPi;
-    if (deg > 90) deg -= 180;  // never upside down
+    // Along the segment, and never upside down as seen on screen (the view
+    // may be turned `rotation` degrees clockwise).
+    double deg = std::atan2(b.y() - a.y(), b.x() - a.x()) * 180 / kPi + rotation;
+    while (deg > 180) deg -= 360;
+    if (deg > 90) deg -= 180;
     else if (deg < -90) deg += 180;
     p.save();
     p.translate((a + b) / 2);
-    p.rotate(deg);
+    p.rotate(deg - rotation);
     p.setFont(font);
     const QRectF box(-tw / 2 - 4, -8, tw + 8, 16);
     p.setPen(Qt::NoPen);
@@ -119,7 +122,7 @@ static QString measureLabel(const Feature& f, double umPerPx) {
     return PropertiesPanel::formatLength(len, umPerPx);
 }
 
-void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale) {
+void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale, int rotation) {
     // Look a little beyond the rect so strokes and markers that cross into it
     // from outside are drawn too.
     QReadLocker lock(&m.lock());
@@ -207,7 +210,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
                 p.setBrush(Qt::NoBrush);
                 p.drawPolyline(line);
                 if (f.isArrow() && line.size() >= 2) arrowHead(p, line[line.size() - 2], line.last(), f.arrowSize());
-                if (f.isMeasure()) drawMeasure(p, line, measureLabel(f, m.umPerPx()));
+                if (f.isMeasure()) drawMeasure(p, line, measureLabel(f, m.umPerPx()), rotation);
                 break;
             }
             case Feature::Kind::Area: {
@@ -342,10 +345,7 @@ void AnnotationTool::finishShape(QPolygonF ring, double radius, Qt::KeyboardModi
     }
 }
 
-QPointF AnnotationTool::toWin(QPointF s) const {
-    const Viewport v = m_view->viewport();
-    return {(s.x() - v.cx) * v.scale + m_view->width() / 2.0, (s.y() - v.cy) * v.scale + m_view->height() / 2.0};
-}
+QPointF AnnotationTool::toWin(QPointF s) const { return m_view->toWindow(s); }
 
 void AnnotationTool::cancel() {
     m_stroke.cancel();

@@ -21,7 +21,7 @@
 
 class SlideLayerPainter {
 public:
-    using PaintFn = std::function<void(QPainter&, const QRectF& slideRect, double scale)>;
+    using PaintFn = std::function<void(QPainter&, const QRectF& slideRect, double scale, int rotation)>;
     using HasContentFn = std::function<bool(const QRectF& slideRect)>;
 
     struct Request {
@@ -32,6 +32,7 @@ public:
         int px;            // tile edge, device px
         qreal dpr;
         quint64 gen;       // model generation when requested
+        int rotation = 0;  // the view's, degrees clockwise
     };
     struct Result {
         TileKey key;

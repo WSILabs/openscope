@@ -107,8 +107,15 @@ public:
     // CPU time of the last frame's recording, ms.
     double lastRenderMs() const { return m_lastRenderMs; }
 
-    // Level-0 position under a logical window position.
+    // Level-0 position under a logical window position, and back.
     QPointF toSlide(QPointF logicalPos) const;
+    QPointF toWindow(QPointF slidePos) const;
+
+    // The view's rotation, in degrees clockwise: 0, 90, 180 or 270. Only the
+    // view turns: slide coordinates (and so annotations) stay as stored.
+    // Keeps the slide point at the window's center where it is.
+    int rotation() const { return m_rot; }
+    void setRotation(int degrees);
 
     // Overlay painted with QPainter over the slide, in logical window
     // coordinates, limited to the rect overlayRect returns (keep it small:
@@ -125,7 +132,9 @@ public:
     // at its top-left, `scale` logical px per level-0 px; slideLayerHasContent
     // lets empty tiles be skipped. Both run on worker threads (set them
     // before the first frame; they must be thread-safe).
-    std::function<void(QPainter&, const QRectF& slideRect, double scale)> paintSlideLayer;
+    // `rotation` is the view's (text drawn into the tiles counter-turns by it
+    // to stay upright).
+    std::function<void(QPainter&, const QRectF& slideRect, double scale, int rotation)> paintSlideLayer;
     std::function<bool(const QRectF& slideRect)> slideLayerHasContent;
     // Repaint tiles touching `area` (level-0 px; null = everything). Content
     // may reach slideLayerMargin logical px beyond a feature's bounds.
@@ -185,6 +194,16 @@ private:
         float rect[4];
         float uv[2];
     };
+
+    // Offsets: slide-aligned (level-0 px, unscaled) to window-aligned, and back.
+    QPointF turn(QPointF slideOffset) const;
+    QPointF unturn(QPointF windowOffset) const;
+    // Half the window's extent in level-0 px along the slide's x and y axes.
+    QSizeF slideHalfExtent() const;
+    // A slide-aligned rect's window rect, in GL-style clip space (x0, y0, x1, y1:
+    // left, top, right, bottom of the window).
+    void clipRect(const QRectF& slideRect, float out[4]) const;
+    int m_rot = 0;
 
     void initRhi();
     void releaseRhi();

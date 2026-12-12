@@ -27,7 +27,9 @@ class QPainter;
 // Paints the visible features intersecting `slideRect` (level-0 px) into a
 // painter whose logical origin is slideRect's top-left at `scale` logical px
 // per level-0 px. Stroke widths and markers are in logical px.
-void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale);
+// `rotation`: the view's, degrees clockwise (text is drawn to read upright on
+// screen).
+void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale, int rotation = 0);
 // A point marker of `size` (diameter, logical px) centered on c, with the
 // painter's pen and brush.
 void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size);
@@ -35,7 +37,7 @@ void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size);
 // and its label on the longest segment (when it fits), in logical px; the
 // line itself is the caller's. Everything stays within 8 px of the line,
 // inside SlideView::slideLayerMargin.
-void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label);
+void drawMeasure(QPainter& p, const QPolygonF& line, const QString& label, int rotation = 0);
 
 // The tools' settings (issue #10). Screen px unless the name says µm.
 struct ToolOptions {

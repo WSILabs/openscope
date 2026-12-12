@@ -140,10 +140,7 @@ SelectEditor::SelectEditor(SlideView* view, AnnotationModel* model, QObject* par
 
 double SelectEditor::scale() const { return m_view->viewport().scale; }
 
-QPointF SelectEditor::toWin(QPointF s) const {
-    const Viewport v = m_view->viewport();
-    return {(s.x() - v.cx) * v.scale + m_view->width() / 2.0, (s.y() - v.cy) * v.scale + m_view->height() / 2.0};
-}
+QPointF SelectEditor::toWin(QPointF s) const { return m_view->toWindow(s); }
 
 SelectEditor::Shape SelectEditor::shapeOf(const Feature& f) {
     switch (f.kind()) {
@@ -798,11 +795,14 @@ bool SelectEditor::key(QKeyEvent* e) {
     case Qt::Key_Up:
     case Qt::Key_Down: {
         if (m_drag != Drag::None || (e->modifiers() & Qt::ControlModifier)) return false;
+        // 1 (Shift: 10) screen px in the arrow's direction as seen on
+        // screen, in level-0 px (the view may be turned).
+        const double px = (e->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+        const int k = e->key();
+        const QPointF onScreen(k == Qt::Key_Left ? -px : k == Qt::Key_Right ? px : 0, k == Qt::Key_Up ? -px : k == Qt::Key_Down ? px : 0);
+        const QPointF d = m_view->toSlide(onScreen) - m_view->toSlide(QPointF(0, 0));
         if (!m_xform && !m_vsel.empty()) {
-            const double step = ((e->modifiers() & Qt::ShiftModifier) ? 10 : 1) / scale();
-            const int k = e->key();
-            nudgeSelectedVertices(QPointF(k == Qt::Key_Left ? -step : k == Qt::Key_Right ? step : 0,
-                                          k == Qt::Key_Up ? -step : k == Qt::Key_Down ? step : 0));
+            nudgeSelectedVertices(d);
             return true;
         }
         const std::vector<FeatureId> ids = m_xform ? [this] {
@@ -812,12 +812,6 @@ bool SelectEditor::key(QKeyEvent* e) {
         }()
                                                    : m_model->editableSelection();
         if (ids.empty()) return false;
-        const double step = ((e->modifiers() & Qt::ShiftModifier) ? 10 : 1) / scale();
-        QPointF d;
-        if (e->key() == Qt::Key_Left) d.setX(-step);
-        else if (e->key() == Qt::Key_Right) d.setX(step);
-        else if (e->key() == Qt::Key_Up) d.setY(-step);
-        else d.setY(step);
         auto edits = snapshot(ids);
         const QTransform t = QTransform::fromTranslate(d.x(), d.y());
         for (auto& x : edits) geom::transform(x.second, t);

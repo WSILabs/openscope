@@ -59,7 +59,7 @@ void SlideLayerPainter::run() {
             img.fill(Qt::transparent);
             {
                 QPainter p(&img);
-                m_paint(p, r.rect, r.scale);
+                m_paint(p, r.rect, r.scale, r.rotation);
             }
             res.image = std::move(img);
         }

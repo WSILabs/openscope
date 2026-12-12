@@ -177,20 +177,21 @@ void SlideView::setGpuBudget(quint64 bytes) {
     requestUpdate();  // evicts on the next frame if now over
 }
 
-static double fitScale(QSizeF slide, double w, double h) {
+static double fitScale(QSizeF slide, double w, double h, int rot = 0) {
+    if (rot == 90 || rot == 270) slide.transpose();  // shown on its side
     return std::min(qMax(1.0, w) / slide.width(), qMax(1.0, h) / slide.height());
 }
 
 void SlideView::fitToWindow() {
     if (!m_slide) return;
     const QSizeF s = m_slide->size();
-    setViewport({s.width() / 2, s.height() / 2, 0.95 * fitScale(s, width(), height())});
+    setViewport({s.width() / 2, s.height() / 2, 0.95 * fitScale(s, width(), height(), m_rot)});
     m_atFit = true;
 }
 
 double SlideView::minScale() const {
     if (!m_slide) return 0.002;
-    return std::min(0.5 * fitScale(m_slide->size(), width(), height()), kMaxScale);
+    return std::min(0.5 * fitScale(m_slide->size(), width(), height(), m_rot), kMaxScale);
 }
 
 void SlideView::zoomAt(double factor, QPointF p) { zoomTo(targetScale() * factor, p); }
@@ -207,8 +208,8 @@ void SlideView::zoomTo(double scale, QPointF p) {
     m_zoomAnchorSlide = toSlide(p);
     if (!smoothZoom || !isExposed() || std::abs(std::log2(s / m_view.scale)) >= 3) {
         m_zooming = false;
-        const double w = width(), h = height();
-        applyView({m_zoomAnchorSlide.x() - (p.x() - w / 2) / s, m_zoomAnchorSlide.y() - (p.y() - h / 2) / s, s});
+        const QPointF d = unturn(p - QPointF(width() / 2.0, height() / 2.0)) / s;
+        applyView({m_zoomAnchorSlide.x() - d.x(), m_zoomAnchorSlide.y() - d.y(), s});
         return;
     }
     if (!m_zooming) m_motionNs = m_clock.nsecsElapsed();
@@ -226,8 +227,9 @@ void SlideView::advanceMotion() {
     const double frames = dt / kFrameMs;
     Viewport v = m_view;
     if (m_flinging) {
-        v.cx -= m_flingVel.x() * dt / v.scale;
-        v.cy -= m_flingVel.y() * dt / v.scale;
+        const QPointF d = unturn(m_flingVel) * dt / v.scale;
+        v.cx -= d.x();
+        v.cy -= d.y();
         m_flingVel *= std::pow(kFlingFriction, frames);
         if (std::hypot(m_flingVel.x(), m_flingVel.y()) < kFlingStop) m_flinging = false;
     }
@@ -236,17 +238,66 @@ void SlideView::advanceMotion() {
         const double a = 1 - std::pow(1 - kZoomEase, frames);
         v.scale = std::abs(gap) < 0.005 ? m_zoomTarget : v.scale * std::exp(gap * a);
         if (v.scale == m_zoomTarget) m_zooming = false;
-        const double w = width(), h = height();
-        v.cx = m_zoomAnchorSlide.x() - (m_zoomAnchorWin.x() - w / 2) / v.scale;
-        v.cy = m_zoomAnchorSlide.y() - (m_zoomAnchorWin.y() - h / 2) / v.scale;
+        const QPointF d = unturn(m_zoomAnchorWin - QPointF(width() / 2.0, height() / 2.0)) / v.scale;
+        v.cx = m_zoomAnchorSlide.x() - d.x();
+        v.cy = m_zoomAnchorSlide.y() - d.y();
     }
     applyView(v);
 }
 
 void SlideView::centerOn(double x, double y) { setViewport({x, y, m_view.scale}); }
 
+QPointF SlideView::turn(QPointF d) const {
+    switch (m_rot) {
+    case 90: return {-d.y(), d.x()};
+    case 180: return {-d.x(), -d.y()};
+    case 270: return {d.y(), -d.x()};
+    default: return d;
+    }
+}
+
+QPointF SlideView::unturn(QPointF d) const {
+    switch (m_rot) {
+    case 90: return {d.y(), -d.x()};
+    case 180: return {-d.x(), -d.y()};
+    case 270: return {-d.y(), d.x()};
+    default: return d;
+    }
+}
+
+QSizeF SlideView::slideHalfExtent() const {
+    QSizeF s(width() / 2.0 / m_view.scale, height() / 2.0 / m_view.scale);
+    if (m_rot == 90 || m_rot == 270) s.transpose();
+    return s;
+}
+
 QPointF SlideView::toSlide(QPointF p) const {
-    return {m_view.cx + (p.x() - width() / 2.0) / m_view.scale, m_view.cy + (p.y() - height() / 2.0) / m_view.scale};
+    return QPointF(m_view.cx, m_view.cy) + unturn(p - QPointF(width() / 2.0, height() / 2.0)) / m_view.scale;
+}
+
+QPointF SlideView::toWindow(QPointF s) const {
+    return QPointF(width() / 2.0, height() / 2.0) + turn(s - QPointF(m_view.cx, m_view.cy)) * m_view.scale;
+}
+
+void SlideView::clipRect(const QRectF& r, float out[4]) const {
+    const QRectF w = QRectF(toWindow(r.topLeft()), toWindow(r.bottomRight())).normalized();
+    const double cw = width(), ch = height();
+    out[0] = float(w.left() / cw * 2 - 1);
+    out[1] = float(1 - w.top() / ch * 2);
+    out[2] = float(w.right() / cw * 2 - 1);
+    out[3] = float(1 - w.bottom() / ch * 2);
+}
+
+void SlideView::setRotation(int degrees) {
+    const int r = ((degrees % 360) + 360) % 360 / 90 * 90;
+    if (r == m_rot) return;
+    const bool fitted = m_atFit;
+    m_rot = r;
+    m_navImgDirty = true;  // the navigator's thumbnail turns too
+    invalidateSlideLayer();  // labels in it are drawn upright for the rotation
+    invalidateOverlay();
+    if (fitted) fitToWindow();
+    else applyView(m_view);
 }
 
 size_t SlideView::backlog() const {
@@ -314,7 +365,8 @@ int SlideView::chooseLevel() {
 
 std::vector<TileKey> SlideView::visibleTiles(int level) const {
     const LevelInfo& l = m_slide->levels()[level];
-    const double halfW = width() / 2.0 / m_view.scale, halfH = height() / 2.0 / m_view.scale;
+    const QSizeF half = slideHalfExtent();
+    const double halfW = half.width(), halfH = half.height();
     const double tw = l.tileW * l.downsample, th = l.tileH * l.downsample;
     const int x0 = std::max(0, int(std::floor((m_view.cx - halfW) / tw)));
     const int x1 = std::min(l.gridW - 1, int(std::ceil((m_view.cx + halfW) / tw)) - 1);
@@ -658,7 +710,6 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         m_workPending = q + f + m_pendingUploads.size() > 0;
 
         // Draw coarse to fine so finer tiles cover their fallback.
-        const double cw = width(), ch = height();
         for (int level = max; level >= target && int(draws.size()) < kMaxDraws; --level) {
             const LevelInfo& l = m_slide->levels()[level];
             for (const auto& k : visibleTiles(level)) {
@@ -670,9 +721,9 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
                 const int contentH = std::min(l.tileH, l.height - k.y * l.tileH);
                 const double x0 = k.x * tw, y0 = k.y * th;
                 const double x1 = x0 + contentW * l.downsample, y1 = y0 + contentH * l.downsample;
-                auto clipX = [&](double x) { return float(((x - m_view.cx) * m_view.scale + cw / 2) / cw * 2 - 1); };
-                auto clipY = [&](double y) { return float(1 - ((y - m_view.cy) * m_view.scale + ch / 2) / ch * 2); };
-                draws.push_back({k, {clipX(x0), clipY(y0), clipX(x1), clipY(y1)}, {float(contentW) / l.tileW, float(contentH) / l.tileH}});
+                Draw d{k, {}, {float(contentW) / l.tileW, float(contentH) / l.tileH}};
+                clipRect(QRectF(QPointF(x0, y0), QPointF(x1, y1)), d.rect);
+                draws.push_back(d);
                 if (int(draws.size()) == kMaxDraws) break;
             }
         }
@@ -711,6 +762,7 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         std::copy(draws[i].rect, draws[i].rect + 4, inst[i].rect);
         inst[i].uv[0] = draws[i].uv[0];
         inst[i].uv[1] = draws[i].uv[1];
+        inst[i].uv[2] = float(m_rot / 90);  // slide-aligned: turned with the view
     }
     {
         const double cw = width(), ch = height();
@@ -798,10 +850,10 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
     }
 
     const int step = int(std::ceil(4 * std::log2(m_view.scale) - 1e-9));
-    const double cw = width(), ch = height();
     auto tilesAt = [&](int k) {
         const double T = kAnnTile / annStepScale(k);
-        const double hw = cw / 2 / m_view.scale, hh = ch / 2 / m_view.scale;
+        const QSizeF half = slideHalfExtent();
+        const double hw = half.width(), hh = half.height();
         const int x0 = int(std::floor((m_view.cx - hw) / T)), x1 = int(std::floor((m_view.cx + hw) / T));
         const int y0 = int(std::floor((m_view.cy - hh) / T)), y1 = int(std::floor((m_view.cy + hh) / T));
         std::vector<TileKey> out;
@@ -822,7 +874,7 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
         auto it = m_annTiles.find(k);
         if (it == m_annTiles.end()) complete = false;
         else if (!it->second.stale) continue;
-        wanted.push_back({k, QRectF(k.x * T, k.y * T, T, T), s, slideLayerMargin / s, int(std::lround(kAnnTile * dpr)), dpr, m_annGen});
+        wanted.push_back({k, QRectF(k.x * T, k.y * T, T, T), s, slideLayerMargin / s, int(std::lround(kAnnTile * dpr)), dpr, m_annGen, m_rot});
     }
     m_annPainter->setWanted(std::move(wanted));
     if (m_annPainter->busy()) m_workPending = true;
@@ -832,14 +884,13 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
 
     const int shown = *m_annShownStep;
     const double ss = annStepScale(shown), TT = kAnnTile / ss;
-    auto clipX = [&](double x) { return float(((x - m_view.cx) * m_view.scale + cw / 2) / cw * 2 - 1); };
-    auto clipY = [&](double y) { return float(1 - ((y - m_view.cy) * m_view.scale + ch / 2) / ch * 2); };
     for (const TileKey& k : tilesAt(shown)) {
         auto it = m_annTiles.find(k);
         if (it == m_annTiles.end() || int(draws->size()) >= kMaxDraws + 1000) continue;
         it->second.lastUsed = m_frame;
-        const double x0 = k.x * TT, y0 = k.y * TT;
-        draws->push_back({k, {clipX(x0), clipY(y0), clipX(x0 + TT), clipY(y0 + TT)}, {1, 1}});
+        Draw d{k, {}, {1, 1}};
+        clipRect(QRectF(k.x * TT, k.y * TT, TT, TT), d.rect);
+        draws->push_back(d);
     }
 
     // Bound the caches.
@@ -877,6 +928,7 @@ void SlideView::setNavigatorVisible(bool on) {
 QRectF SlideView::navigatorRect() const {
     if (!m_navVisible || !m_slide || m_navImg.isNull()) return {};
     QSizeF s = m_navImg.size();
+    if (m_rot == 90 || m_rot == 270) s.transpose();  // shown turned with the view
     s.scale(navigatorSize, navigatorSize, Qt::KeepAspectRatio);
     s = QSizeF(std::round(s.width()), std::round(s.height()));
     return QRectF(QPointF(width() - navigatorMargin - s.width(), navigatorMargin), s);
@@ -885,9 +937,11 @@ QRectF SlideView::navigatorRect() const {
 QPointF SlideView::navToSlide(QPointF p) const {
     const QRectF r = navigatorRect();
     const QSizeF size = m_slide->size();
-    const double nx = std::clamp((p.x() - r.left()) / r.width(), 0.0, 1.0);
-    const double ny = std::clamp((p.y() - r.top()) / r.height(), 0.0, 1.0);
-    return {nx * size.width(), ny * size.height()};
+    const double qx = std::clamp((p.x() - r.left()) / r.width(), 0.0, 1.0);
+    const double qy = std::clamp((p.y() - r.top()) / r.height(), 0.0, 1.0);
+    // The thumbnail is shown turned with the view: back to the slide's axes.
+    const QPointF u = m_rot == 90 ? QPointF(qy, 1 - qx) : m_rot == 180 ? QPointF(1 - qx, 1 - qy) : m_rot == 270 ? QPointF(1 - qy, qx) : QPointF(qx, qy);
+    return {u.x() * size.width(), u.y() * size.height()};
 }
 
 void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* quads) {
@@ -911,9 +965,10 @@ void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* q
         m_navSrb.reset();
         m_navTex.reset();
         if (!m_navImg.isNull()) {
-            m_navTex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, m_navImg.size()));
+            const QImage shown = m_rot ? m_navImg.transformed(QTransform().rotate(m_rot)) : m_navImg;
+            m_navTex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, shown.size()));
             mustCreate(m_navTex.get(), "navigator texture");
-            u->uploadTexture(m_navTex.get(), m_navImg);
+            u->uploadTexture(m_navTex.get(), shown);
             m_navSrb.reset(m_rhi->newShaderResourceBindings());
             m_navSrb->setBindings({
                 QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
@@ -937,10 +992,15 @@ void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* q
 
     // Visible region, as wsi-viewer draws it: light tint, 2 px outline,
     // small crosshair at the center. Clipped to the thumbnail.
-    const QSizeF size = m_slide->size();
-    const double kx = r.width() / size.width(), ky = r.height() / size.height();
-    const double hw = width() / 2.0 / m_view.scale, hh = height() / 2.0 / m_view.scale;
-    const QRectF v(r.left() + (m_view.cx - hw) * kx, r.top() + (m_view.cy - hh) * ky, 2 * hw * kx, 2 * hh * ky);
+    // The window's slide rect, in the turned thumbnail's coordinates.
+    const QSizeF size = m_slide->size(), half = slideHalfExtent();
+    auto onNav = [&](double sx, double sy) {
+        const double u = sx / size.width(), w = sy / size.height();
+        const QPointF q = m_rot == 90 ? QPointF(1 - w, u) : m_rot == 180 ? QPointF(1 - u, 1 - w) : m_rot == 270 ? QPointF(w, 1 - u) : QPointF(u, w);
+        return QPointF(r.left() + q.x() * r.width(), r.top() + q.y() * r.height());
+    };
+    const QRectF v = QRectF(onNav(m_view.cx - half.width(), m_view.cy - half.height()),
+                            onNav(m_view.cx + half.width(), m_view.cy + half.height())).normalized();
     auto add = [&](const QRectF& q, Solid& sol) {
         const QRectF c = q.intersected(r);
         if (!c.isEmpty()) quads->push_back({c, sol.srb.get()});
@@ -1004,7 +1064,8 @@ void SlideView::mouseMoveEvent(QMouseEvent* e) {
         const qint64 now = m_clock.nsecsElapsed();
         m_panSamples.push_back({e->position(), now});
         while (m_panSamples.size() > 2 && now - m_panSamples.front().ns > kFlingWindowNs) m_panSamples.pop_front();
-        applyView({m_view.cx - d.x() / m_view.scale, m_view.cy - d.y() / m_view.scale, m_view.scale});
+        const QPointF s = unturn(d) / m_view.scale;
+        applyView({m_view.cx - s.x(), m_view.cy - s.y(), m_view.scale});
     }
 }
 
@@ -1071,10 +1132,11 @@ void SlideView::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Equal: zoomAt(1.5, c); break;
     case Qt::Key_Minus: zoomAt(1 / 1.5, c); break;
     case Qt::Key_Home: fitToWindow(); break;
-    case Qt::Key_Left: centerOn(m_view.cx - step, m_view.cy); break;
-    case Qt::Key_Right: centerOn(m_view.cx + step, m_view.cy); break;
-    case Qt::Key_Up: centerOn(m_view.cx, m_view.cy - step); break;
-    case Qt::Key_Down: centerOn(m_view.cx, m_view.cy + step); break;
+    // Arrows move the view as seen on screen, whatever its rotation.
+    case Qt::Key_Left: { const QPointF d = unturn({-step, 0}); centerOn(m_view.cx + d.x(), m_view.cy + d.y()); break; }
+    case Qt::Key_Right: { const QPointF d = unturn({step, 0}); centerOn(m_view.cx + d.x(), m_view.cy + d.y()); break; }
+    case Qt::Key_Up: { const QPointF d = unturn({0, -step}); centerOn(m_view.cx + d.x(), m_view.cy + d.y()); break; }
+    case Qt::Key_Down: { const QPointF d = unturn({0, step}); centerOn(m_view.cx + d.x(), m_view.cy + d.y()); break; }
     default: break;
     }
 }

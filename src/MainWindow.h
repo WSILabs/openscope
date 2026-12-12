@@ -125,6 +125,8 @@ private:
     AnnotationTool* m_tool;
     QDockWidget* m_layerDock;
     bool m_benchLayout = false;
+    int m_defaultRotation = 0;  // the shown slide's (Slide::defaultRotation)
+    void rotateView(int byDegrees);  // View > Rotate Right / Left
     bool m_iccOverride = false;  // --icc: on for this run only, not saved
     QMenu* m_recentMenu = nullptr;
     QByteArray m_normalGeometry, m_normalState;  // from before full screen

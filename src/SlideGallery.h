@@ -62,6 +62,8 @@ public:
     void clear();
     QStringList slides() const;  // in list order
     int count() const;
+    // Reads the slide's card again (its thumbnail after View > Rotate).
+    void reload(const QString& slidePath);
     // The panel's width: one column of cards and the vertical scroll bar.
     int panelWidth() const;
     bool contains(const QString& path) const;

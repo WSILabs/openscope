@@ -52,6 +52,11 @@ public:
     double magnification() const { return m_magnification; }
     double mppX() const { return m_mppX; }
     double mppY() const { return m_mppY; }
+    // How the slide is shown by default, in degrees clockwise (0, 90, 180 or
+    // 270). The pixels are read as stored; this is a viewing choice. MIRAX
+    // slides are stored turned a quarter turn from how they're read: their
+    // VIMSLIDE_SLIDE_ROTATION when the file has one, else 90.
+    int defaultRotation() const { return m_defaultRotation; }
     // Hamamatsu NDPI only: the image center's offset from the slide center,
     // in nm (tags 65422 and 65423), which NDPA annotations are relative to.
     // False when the slide has none.
@@ -99,6 +104,8 @@ private:
     QString m_path;
     QVector<LevelInfo> m_levels;
     double m_magnification = 0, m_mppX = 0, m_mppY = 0;
+    int m_defaultRotation = 0;
+    bool m_mirax = false;  // its label is stored upside down
     bool m_hasOffset = false;
     double m_offsetXnm = 0, m_offsetYnm = 0;
     QByteArray m_icc;

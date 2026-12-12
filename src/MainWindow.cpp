@@ -51,6 +51,7 @@
 #include "ToolOptionsBar.h"
 #include "Slide.h"
 #include "TissueDialog.h"
+#include "ViewRotation.h"
 #include "SlideGallery.h"
 #include "SlideView.h"
 
@@ -175,6 +176,13 @@ MainWindow::MainWindow() {
         m_view->setNavigatorVisible(on);
         QSettings().setValue("view/navigator", on);
     });
+    // Turn the view (the slide's pixels and annotations stay as stored),
+    // remembered per slide.
+    QAction* rotRightAct = view->addAction(tr("Rotate &Right"), this, [this] { rotateView(90); });
+    rotRightAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
+    QAction* rotLeftAct = view->addAction(tr("Rotate &Left"), this, [this] { rotateView(-90); });
+    rotLeftAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
+    m_annActs << rotRightAct << rotLeftAct;
     m_infoAct = view->addAction(tr("Slide &Info…"), this, &MainWindow::showInfo);
     m_infoAct->setShortcut(Qt::CTRL | Qt::Key_I);
     view->addSeparator();
@@ -455,9 +463,11 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     geo.mppY = s->mppY();
     geo.hasOffset = s->slideCenterOffsetNm(&geo.offsetXnm, &geo.offsetYnm);
     m_ann->setSlideGeometry(geo);
-    m_view->setSlide(std::move(s));
-    // This slide's annotations from last time.
+    // This slide's key: its annotations and how it's turned, from last time.
     m_slideKey = autosave::slideKey(path);
+    m_defaultRotation = s->defaultRotation();
+    m_view->setRotation(viewrotation::forSlide(m_slideKey, m_defaultRotation));
+    m_view->setSlide(std::move(s));
     m_tool->editor()->slideKey = m_slideKey;
     const bool saved = !autosave::savedFile(m_slideKey).isEmpty();
     if (m_autosave) {
@@ -588,6 +598,15 @@ void MainWindow::findTissue() {
     if (found) m_ann->addMany(std::move(features), tr("Find tissue"));
     QGuiApplication::restoreOverrideCursor();
     if (!found) statusBar()->showMessage(tr("No tissue found"), 4000);
+}
+
+void MainWindow::rotateView(int by) {
+    if (!m_view->slide()) return;
+    const int r = ((m_view->rotation() + by) % 360 + 360) % 360;
+    m_view->setRotation(r);
+    viewrotation::save(m_slideKey, r, m_defaultRotation);
+    m_gallery->reload(m_view->slide()->path());  // its card's thumbnail turns too
+    statusBar()->showMessage(tr("Rotated %1°").arg(r), 2000);
 }
 
 void MainWindow::setColorManagement(bool on) {
@@ -876,7 +895,7 @@ void MainWindow::buildAnnotationUi() {
     m_tool = new AnnotationTool(m_view, m_ann);
     m_tool->setParent(this);
     m_view->setTool(m_tool);
-    m_view->paintSlideLayer = [this](QPainter& p, const QRectF& r, double scale) { paintAnnotations(p, *m_ann, r, scale); };
+    m_view->paintSlideLayer = [this](QPainter& p, const QRectF& r, double scale, int rot) { paintAnnotations(p, *m_ann, r, scale, rot); };
     m_view->slideLayerHasContent = [this](const QRectF& r) { return m_ann->anyVisibleIn(r); };
     connect(m_ann, &AnnotationModel::changed, m_view, [this](QRectF area) { m_view->invalidateSlideLayer(area); });
 

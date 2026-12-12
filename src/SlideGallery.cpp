@@ -11,6 +11,7 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
+#include <QTransform>
 #include <QVariantAnimation>
 #include <QHoverEvent>
 #include <QFile>
@@ -33,6 +34,7 @@
 #include <algorithm>
 
 #include "Autosave.h"
+#include "ViewRotation.h"
 #include "Icons.h"
 #include "Slide.h"
 
@@ -423,6 +425,10 @@ void SlideGallery::setColorManagement(bool on) {
     for (int r = 0; r < m_model->rowCount(); ++r) load(m_model->item(r)->data(PathRole).toString());
 }
 
+void SlideGallery::reload(const QString& slidePath) {
+    if (m_items.contains(normPath(slidePath).toLower())) load(normPath(slidePath));
+}
+
 void SlideGallery::load(const QString& path) {
     auto cancel = m_cancel;
     QPointer<SlideGallery> self(this);
@@ -433,15 +439,19 @@ void SlideGallery::load(const QString& path) {
         QImage label, thumb;
         bool ok = false;
         bool icc = false;
+        const QString key = autosave::slideKey(path);
         if (std::unique_ptr<Slide> s = Slide::open(path, &err)) {
             ok = true;
             icc = !s->iccProfile().isEmpty();
             s->setColorManagement(colorManaged);
             if (!*cancel) label = s->associatedImage("label", kReadLabel);
             if (!*cancel) thumb = s->thumbnailImage(kReadThumb, cancel.get());
+            // Turned as the slide is shown (View > Rotate).
+            const int rot = viewrotation::forSlide(key, s->defaultRotation());
+            if (rot && !thumb.isNull()) thumb = thumb.transformed(QTransform().rotate(rot));
         }
         if (*cancel) return;
-        const int saved = ok ? autosave::savedCount(autosave::slideKey(path)) : -1;
+        const int saved = ok ? autosave::savedCount(key) : -1;
         QString name;  // one series of a folder of DICOM files: its identifier
         if (ok && QFileInfo(path).isFile()) {
             const QList<DicomSeries> series = Slide::dicomSeries(path);

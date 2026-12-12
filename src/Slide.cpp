@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QPainter>
+#include <QTransform>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -100,6 +101,22 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     s->m_mppX = si.mpp_x;
     s->m_mppY = si.mpp_y;
     if (si.format == WR_FORMAT_NDPI) s->readSlideCenterOffset();
+    if (si.format == WR_FORMAT_MRXS) {
+        s->m_mirax = true;
+        s->m_defaultRotation = 90;
+        size_t n = 0;
+        if (wr_metadata_json(h, nullptr, 0, &n) == WR_OK && n > 0) {  // size query
+            QByteArray buf(qsizetype(n) + 1, '\0');
+            if (wr_metadata_json(h, buf.data(), size_t(buf.size()), &n) == WR_OK) {
+                buf.resize(qsizetype(n));
+                const QJsonValue v = QJsonDocument::fromJson(buf).object().value(QLatin1String("properties")).toObject().value(
+                    QLatin1String("mrxs.GENERAL.VIMSLIDE_SLIDE_ROTATION"));
+                bool ok = false;
+                const int deg = v.isDouble() ? v.toInt() : v.toString().trimmed().toInt(&ok);
+                if (v.isDouble() || ok) s->m_defaultRotation = ((deg % 360) + 360) % 360 / 90 * 90;
+            }
+        }
+    }
     if (si.icc_size > 0) {
         s->m_icc.resize(qsizetype(si.icc_size));
         size_t n = 0;
@@ -267,6 +284,8 @@ QImage Slide::associatedImage(const char* type, int maxSide) const {
         });
         if (!img.isNull() && std::max(img.width(), img.height()) > maxSide)
             img = img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        // MIRAX stores the label upside down.
+        if (m_mirax && !img.isNull() && qstrcmp(type, "label") == 0) img = img.transformed(QTransform().rotate(180));
         return img;
     }
     return {};

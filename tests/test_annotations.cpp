@@ -93,6 +93,7 @@ class TestAnnotations : public QObject {
 private slots:
     void slideFolderScan();
     void slideThumbnail();
+    void viewRotation();
     void tissueCore();
     void tissueRefine();
     void tissueSlide();
@@ -1309,6 +1310,32 @@ void TestAnnotations::slideThumbnail() {
         s->setColorManagement(false);
         QCOMPARE(s->associatedImage("label", 256), label);
     }
+}
+
+// View rotation: the view turns in quarter turns clockwise, slide
+// coordinates stay as stored, and window and slide positions map both ways.
+void TestAnnotations::viewRotation() {
+    SlideView v;
+    v.resize(800, 600);
+    v.setViewport({1000, 500, 2});  // slide (1000, 500) at the window's center, 2 px per slide px
+    auto near = [](QPointF a, QPointF b) { return QLineF(a, b).length() < 1e-9; };
+    const QPointF c(400, 300);
+    for (int rot : {0, 90, 180, 270}) {
+        v.setRotation(rot);
+        QCOMPARE(v.rotation(), rot);
+        QVERIFY(near(v.toWindow({1000, 500}), c));  // the center stays put
+        for (QPointF w : {QPointF(0, 0), QPointF(800, 600), QPointF(123, 456)})
+            QVERIFY2(near(v.toWindow(v.toSlide(w)), w), qPrintable(QStringLiteral("rot %1").arg(rot)));
+    }
+    // 90° clockwise: the slide's +x points down the screen, its +y left.
+    v.setRotation(90);
+    QVERIFY(near(v.toWindow({1010, 500}), c + QPointF(0, 20)));
+    QVERIFY(near(v.toWindow({1000, 510}), c + QPointF(-20, 0)));
+    v.setRotation(-90);  // normalized
+    QCOMPARE(v.rotation(), 270);
+    QVERIFY(near(v.toWindow({1010, 500}), c + QPointF(0, -20)));
+    v.setRotation(450);
+    QCOMPARE(v.rotation(), 90);
 }
 
 // Tissue finder on a made-up slide: pale glass with a little noise, a pink
