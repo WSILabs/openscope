@@ -4,8 +4,11 @@
 //                     [--bench tour|pan] [--out results.json]
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QPainter>
+#include <QProxyStyle>
 #include <QSettings>
 #include <QStyleHints>
+#include <QStyleOptionToolButton>
 #include <QTimer>
 
 #include <cstdio>
@@ -18,9 +21,46 @@
 #include "MainWindow.h"
 #include "SlideView.h"
 
+namespace {
+
+// The Windows 11 style fills a checked tool button (the current annotation
+// tool, a shown panel) with the accent color but leaves the icon in the
+// ordinary text color: black on blue in light mode. Draw checked buttons'
+// icons in black or white, whichever stands out from the fill.
+class CheckedIconStyle : public QProxyStyle {
+public:
+    void drawComplexControl(ComplexControl cc, const QStyleOptionComplex* opt, QPainter* p,
+                            const QWidget* w) const override {
+        const auto* tb = qstyleoption_cast<const QStyleOptionToolButton*>(opt);
+        if (cc == CC_ToolButton && tb && (tb->state & State_On) && (tb->state & State_Enabled) && !tb->icon.isNull()) {
+            QStyleOptionToolButton o(*tb);
+            const qreal dpr = w ? w->devicePixelRatioF() : 1.0;
+            // Black or white, whichever stands out more from the fill.
+            const QColor fill = QApplication::palette().color(QPalette::Accent);
+            const QColor ink = fill.lightnessF() > 0.6 ? Qt::black : Qt::white;
+            QPixmap px = tb->icon.pixmap(tb->iconSize, dpr, QIcon::Normal, QIcon::On);
+            {
+                QPainter ip(&px);
+                ip.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                ip.fillRect(px.rect(), ink);
+            }
+            QIcon icon;
+            for (QIcon::Mode m : {QIcon::Normal, QIcon::Active, QIcon::Selected})
+                for (QIcon::State s : {QIcon::Off, QIcon::On}) icon.addPixmap(px, m, s);
+            o.icon = icon;
+            QProxyStyle::drawComplexControl(cc, &o, p, w);
+            return;
+        }
+        QProxyStyle::drawComplexControl(cc, opt, p, w);
+    }
+};
+
+}  // namespace
+
 int main(int argc, char** argv) {
     installCrashHandler();
     QApplication app(argc, argv);
+    QApplication::setStyle(new CheckedIconStyle);  // wraps the platform style
     QApplication::setApplicationName(QStringLiteral("OpenScope"));
     QApplication::setOrganizationName(QStringLiteral("WSILabs"));
     QApplication::setApplicationVersion(QStringLiteral(OPENSCOPE_VERSION));
