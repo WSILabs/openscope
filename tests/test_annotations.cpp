@@ -1343,9 +1343,10 @@ void TestAnnotations::viewRotation() {
 }
 
 // A MIRAX thumbnail has no white seams (OPENSCOPE_TEST_MRXS: CMU-2.mrxs, whose
-// smallest levels have 1-px white columns between tiles). A seam: a column
-// brighter than both columns 2 px away in most rows where those are tissue
-// (on CMU-2: 90-100% of rows before the fix, at most 50% after).
+// smallest levels had 1-px white columns between cameras before wsireader
+// v0.73). A seam: a column brighter than both columns 2 px away in most rows
+// where those are tissue (on CMU-2: 90-100% of rows with the seams, at most
+// 50% without).
 void TestAnnotations::mrxsThumbnailSeams() {
     const QString path = qEnvironmentVariable("OPENSCOPE_TEST_MRXS");
     if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_MRXS");
