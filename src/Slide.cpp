@@ -127,13 +127,7 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     }
     int32_t cmAvailable = 0;
     s->m_cmLibrary = wr_color_management_available(&cmAvailable) == WR_OK && cmAvailable;
-    s->m_cmAvailable = s->m_cmLibrary && !s->m_icc.isEmpty();
-#if WR_API_VERSION_MAJOR > 1 || WR_API_VERSION_MINOR >= 1
-    // Since API 1.1 an WR_DECODE_SRGB read fails (WR_ERR_UNSUPPORTED) when
-    // lcms2 can't use the slide's profile, so only offer color management
-    // when wr_srgb_check says those reads will succeed.
-    if (s->m_cmAvailable && wr_srgb_check(h) != WR_OK) s->m_cmAvailable = false;
-#endif
+    s->m_cmAvailable = s->m_cmLibrary && !s->m_icc.isEmpty();  // checked when first turned on
     for (int32_t i = 0; i < pi.level_count; ++i) {
         wr_level_info li{};
         li.struct_size = sizeof li;
@@ -193,6 +187,16 @@ QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
 bool Slide::setColorManagement(bool enable) {
     // Per decode (WR_DECODE_SRGB); active only with lcms2 in the library and
     // a profile in the slide.
+#if WR_API_VERSION_MAJOR > 1 || WR_API_VERSION_MINOR >= 1
+    // Since API 1.1 an WR_DECODE_SRGB read fails (WR_ERR_UNSUPPORTED) when
+    // lcms2 can't use the slide's profile, so only turn it on when
+    // wr_srgb_check says those reads will succeed. The check takes 130-190
+    // ms, so it waits until color management is wanted, not every open.
+    if (enable && m_cmAvailable && !m_cmChecked) {
+        m_cmChecked = true;
+        if (wr_srgb_check(m_handle) != WR_OK) m_cmAvailable = false;
+    }
+#endif
     m_colorManaged = enable && m_cmAvailable;
     m_cmWanted = enable && m_cmLibrary;
     return m_colorManaged;
@@ -242,6 +246,7 @@ QImage decodeImage(uint32_t flags, Call call) {
 }  // namespace
 
 QImage Slide::thumbnailImage(int maxSide, const std::atomic<bool>* cancel) const {
+    if (QImage stored = storedThumbnail(maxSide); !stored.isNull()) return stored;
     const uint32_t flags = m_colorManaged.load(std::memory_order_relaxed) ? WR_DECODE_SRGB : 0u;
     QImage img = decodeImage(flags, [&](const wr_decode_opts* o, wr_image* out) {
         return wr_thumbnail(m_handle, maxSide, maxSide, o, out);
@@ -265,6 +270,24 @@ QImage Slide::overviewImage(int maxSide, const std::atomic<bool>* cancel) const 
             }
     }
     return img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
+QImage Slide::storedThumbnail(int maxSide) const {
+    wr_slide_info si{};
+    si.struct_size = sizeof si;
+    if (wr_slide_info_get(m_handle, &si) != WR_OK) return {};
+    for (int32_t i = 0; i < si.associated_count; ++i) {
+        wr_associated_info ai{};
+        ai.struct_size = sizeof ai;
+        if (wr_associated_info_get(m_handle, i, &ai) != WR_OK || qstrcmp(ai.type, "thumbnail") != 0) continue;
+        if (std::max(ai.width, ai.height) < maxSide || ai.width <= 0 || ai.height <= 0) return {};
+        // The pyramid's shape, within a pixel of the thumbnail's rounding.
+        const double w0 = m_levels[0].width, h0 = m_levels[0].height;
+        if (std::abs(ai.height - ai.width * h0 / w0) > 1.5 && std::abs(ai.width - ai.height * w0 / h0) > 1.5) return {};
+        if (m_colorManaged.load(std::memory_order_relaxed) && ai.color_source != WR_COLOR_SOURCE_OWN) return {};
+        return associatedImage("thumbnail", maxSide);
+    }
+    return {};
 }
 
 QImage Slide::associatedImage(const char* type, int maxSide) const {

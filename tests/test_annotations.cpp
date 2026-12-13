@@ -44,6 +44,8 @@
 #include <QPainter>
 #include <QSettings>
 #include <QSpinBox>
+#include <QThreadPool>
+#include <mutex>
 
 namespace {
 
@@ -98,6 +100,7 @@ private slots:
     void mrxsThumbnailSeams();
     void labelOrientation();
     void labelOrientationSet();
+    void galleryTiming();
     void tissueCore();
     void tissueRefine();
     void tissueSlide();
@@ -1303,9 +1306,15 @@ void TestAnnotations::slideThumbnail() {
     QCOMPARE(std::max(plain.width(), plain.height()), 256);
     const double aspect = s->size().width() / s->size().height();
     QVERIFY(qAbs(double(plain.width()) / plain.height() - aspect) < 0.02 * aspect);
+    // A stored thumbnail that fits and has the pyramid's shape is used as is.
+    const QImage stored = s->storedThumbnail(256);
+    if (!stored.isNull()) QCOMPARE(plain, stored);
     if (s->setColorManagement(true)) {
+        // Rendered from the pyramid instead when the stored one has no
+        // profile of its own, which rounds the short side its own way.
         const QImage managed = s->thumbnailImage(256);
-        QCOMPARE(managed.size(), plain.size());
+        QCOMPARE(std::max(managed.width(), managed.height()), 256);
+        QVERIFY(qAbs(managed.width() - plain.width()) <= 1 && qAbs(managed.height() - plain.height()) <= 1);
         QVERIFY(managed != plain);  // the slide's profile was applied
     }
     // A label has no profile of its own: the same with color management on.
@@ -1402,6 +1411,103 @@ void TestAnnotations::labelOrientation() {
 
 // On a folder of real labels (LABEL_SET: NNN.png and gold.json, as the
 // gold-standard tool writes it): accuracy, and how many are confident.
+// How long each part of a Gallery card's load takes, per slide, and how long
+// the whole folder takes with the Gallery's thread pool. Set GALLERY_TIMING to
+// a folder; it doesn't check anything. Stages are as SlideGallery::load runs
+// them with label orientation set to detect.
+void TestAnnotations::galleryTiming() {
+    const QString dir = qEnvironmentVariable("GALLERY_TIMING");
+    if (dir.isEmpty()) QSKIP("set GALLERY_TIMING to a folder of slides");
+    QElapsedTimer t;
+    t.start();
+    const QStringList slides = slidefolder::slidesIn(dir, false);
+    std::printf("folder scan: %d slides in %lld ms\n", int(slides.size()), t.elapsed());
+    // Which slides' stored thumbnails are used, for the Gallery (320) and the
+    // navigator (512). GALLERY_TIMING_OUT: also save each card's thumbnail.
+    std::printf("\n%-44s %-22s %s\n", "slide", "stored thumbnail", "used at 320 / 512");
+    for (const QString& p : slides) {
+        QString err;
+        std::unique_ptr<Slide> s = Slide::open(p, &err);
+        if (!s) continue;
+        const QImage stored = s->associatedImage("thumbnail", 1 << 20);
+        std::printf("%-44s %-22s %s / %s\n", qPrintable(QDir(dir).relativeFilePath(p).right(44)),
+                    stored.isNull() ? "none" : qPrintable(QStringLiteral("%1x%2").arg(stored.width()).arg(stored.height())),
+                    s->storedThumbnail(320).isNull() ? "no" : "yes", s->storedThumbnail(512).isNull() ? "no" : "yes");
+        const QString out = qEnvironmentVariable("GALLERY_TIMING_OUT");
+        if (!out.isEmpty()) s->thumbnailImage(320).save(out + "/" + QFileInfo(p).completeBaseName() + ".png");
+    }
+    std::printf("\n");
+    labelorientation::detect(QImage(64, 64, QImage::Format_RGB32));  // load the model first
+
+    struct Times { double open = 0, label = 0, detect = 0, thumb = 0, series = 0, saved = 0, total = 0; };
+    // One card's load. "open" includes turning color management on (the
+    // Gallery follows the viewer's setting).
+    auto loadOne = [](const QString& path, bool cm, Times* tm) {
+        QElapsedTimer all, t;
+        all.start();
+        t.start();
+        auto lap = [&t] { const double ms = t.nsecsElapsed() / 1e6; t.restart(); return ms; };
+        QString err;
+        std::unique_ptr<Slide> s = Slide::open(path, &err);
+        if (s) s->setColorManagement(cm);
+        tm->open = lap();
+        if (s) {
+            QImage label = s->associatedImage("label", std::max(192, labelorientation::kDetectSide));
+            tm->label = lap();
+            if (!label.isNull()) labelorientation::detect(label);
+            tm->detect = lap();
+            s->thumbnailImage(320);
+            tm->thumb = lap();
+            if (QFileInfo(path).isFile()) Slide::dicomSeries(path);
+            tm->series = lap();
+            autosave::savedCount(autosave::slideKey(path));
+            tm->saved = lap();
+        }
+        tm->total = all.nsecsElapsed() / 1e6;
+    };
+
+    const int appThreads = std::clamp(QThread::idealThreadCount() / 2, 1, 4);
+    for (bool cm : {false, true}) {
+        std::printf("\n=== color management %s ===\n", cm ? "on" : "off");
+        // The whole folder as the Gallery loads it, at several pool sizes.
+        // The first pass may read files the system hasn't cached yet.
+        for (int threads : {appThreads, 1, 2, 4, 8}) {
+            QThreadPool pool;
+            pool.setMaxThreadCount(threads);
+            std::mutex mu;
+            double worst = 0;
+            t.restart();
+            for (const QString& p : slides)
+                pool.start([&, p] {
+                    Times tm;
+                    loadOne(p, cm, &tm);
+                    std::lock_guard<std::mutex> lock(mu);
+                    worst = std::max(worst, tm.total);
+                });
+            pool.waitForDone();
+            std::printf("pool %d thread(s)%s: all %d cards in %lld ms (slowest card %.0f ms)\n", threads,
+                        threads == appThreads ? " [app]" : "", int(slides.size()), t.elapsed(), worst);
+        }
+
+        // One at a time, warm, each stage.
+        std::printf("\n%-44s %7s %7s %7s %7s %7s %7s %8s\n", "slide", "open", "label", "detect", "thumb", "series", "saved", "total");
+        Times sum;
+        for (const QString& p : slides) {
+            Times tm;
+            loadOne(p, cm, &tm);
+            sum.open += tm.open; sum.label += tm.label; sum.detect += tm.detect; sum.thumb += tm.thumb;
+            sum.series += tm.series; sum.saved += tm.saved; sum.total += tm.total;
+            QString name = QDir(dir).relativeFilePath(p);
+            if (name.size() > 44) name = QStringLiteral("...") + name.right(41);
+            std::printf("%-44s %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f %8.0f\n", qPrintable(name), tm.open, tm.label, tm.detect,
+                        tm.thumb, tm.series, tm.saved, tm.total);
+        }
+        std::printf("%-44s %7.0f %7.0f %7.0f %7.0f %7.0f %7.0f %8.0f\n", "SUM", sum.open, sum.label, sum.detect, sum.thumb,
+                    sum.series, sum.saved, sum.total);
+    }
+    std::fflush(stdout);
+}
+
 void TestAnnotations::labelOrientationSet() {
     const QString dir = qEnvironmentVariable("LABEL_SET");
     if (dir.isEmpty()) QSKIP("set LABEL_SET");

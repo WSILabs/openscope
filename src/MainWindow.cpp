@@ -35,6 +35,7 @@
 #include <QPointer>
 #include <QStatusBar>
 #include <QTableWidget>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -387,16 +388,27 @@ void MainWindow::setBenchLayout(QSize canvas) {
 }
 
 void MainWindow::openFolder(const QString& dir) {
-    QSettings().setValue("gallery/folder", QDir(dir).absolutePath());
-    const QStringList slides = slidefolder::slidesIn(dir, false);
-    const int added = m_gallery->addSlides(slides);
-    m_galleryDock->show();
-    m_galleryDock->raise();
-    if (added) m_galleryDock->setCollapsed(false);
-    statusBar()->showMessage(slides.isEmpty() ? tr("No slides in %1").arg(QDir::toNativeSeparators(dir))
-                             : added == 0     ? tr("The slides in %1 are already open").arg(QDir::toNativeSeparators(dir))
-                                              : tr("Added %n slide(s) from %1", nullptr, added).arg(QDir::toNativeSeparators(dir)),
-                             5000);
+    const QString abs = QDir(dir).absolutePath();
+    QSettings().setValue("gallery/folder", abs);
+    // The scan reads DICOM headers, which takes a second or more on a cold
+    // disk: off the GUI thread, so the window doesn't freeze meanwhile.
+    statusBar()->showMessage(tr("Looking for slides in %1…").arg(QDir::toNativeSeparators(abs)));
+    QPointer<MainWindow> self(this);
+    QThreadPool::globalInstance()->start([self, abs] {
+        const QStringList slides = slidefolder::slidesIn(abs, false);
+        QMetaObject::invokeMethod(self, [self, abs, slides] {
+            if (!self) return;
+            const int added = self->m_gallery->addSlides(slides);
+            self->m_galleryDock->show();
+            self->m_galleryDock->raise();
+            if (added) self->m_galleryDock->setCollapsed(false);
+            const QString where = QDir::toNativeSeparators(abs);
+            self->statusBar()->showMessage(slides.isEmpty() ? tr("No slides in %1").arg(where)
+                                           : added == 0     ? tr("The slides in %1 are already open").arg(where)
+                                                            : tr("Added %n slide(s) from %1", nullptr, added).arg(where),
+                                           5000);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void MainWindow::closeAllSlides() {
@@ -439,9 +451,9 @@ void MainWindow::stepSlide(int step) {
 }
 
 bool MainWindow::openSlide(const QString& path, QString* error) {
-    // A folder of slides (not a slide stored as a folder): add them.
-    if (!m_benchLayout && QFileInfo(path).isDir() && !slidefolder::isSlideFolder(path) &&
-        !slidefolder::slidesIn(path, false).isEmpty()) {
+    // A folder of slides (not a slide stored as a folder): add them, once
+    // they're found (openFolder).
+    if (!m_benchLayout && QFileInfo(path).isDir() && !slidefolder::isSlideFolder(path)) {
         openFolder(path);
         return true;
     }
@@ -891,8 +903,10 @@ void MainWindow::startThumbnail() {
     m_thumbCancel = cancel;
     QPointer<MainWindow> self(this);
     m_thumbThread = std::thread([self, s, cancel] {
-        // The overview level, shrunk to ~512 px.
-        const QImage thumb = s->overviewImage(512, cancel.get());
+        // The scanner's stored thumbnail when it will do (milliseconds), else
+        // the overview level shrunk to ~512 px.
+        QImage thumb = s->storedThumbnail(512);
+        if (thumb.isNull()) thumb = s->overviewImage(512, cancel.get());
         if (*cancel) return;
         QMetaObject::invokeMethod(self, [self, thumb, cancel] {
             if (self && !*cancel) self->m_view->setNavigatorImage(thumb);

@@ -83,10 +83,17 @@ public:
 
     // Small pictures of the whole slide for the slide gallery, fitted into
     // maxSide x maxSide, in RGBA8. Null when the slide has none.
-    // The slide's thumbnail, rendered from the pyramid (wr_thumbnail), so it
-    // is color-managed with the slide's profile when that's on; overviewImage
-    // if that fails.
+    // The slide's thumbnail: the stored one (storedThumbnail) when it will
+    // do, else rendered from the pyramid (wr_thumbnail), else overviewImage.
+    // Color-managed with the slide's profile when that's on.
     QImage thumbnailImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
+    // The thumbnail image the scanner stored with the slide, fitted into
+    // maxSide. Null unless it is at least maxSide on its long side, has the
+    // pyramid's shape (so it covers the whole slide) and needs no color
+    // conversion it can't get (with color management on, one without its own
+    // profile is left to the pyramid). Reading it takes milliseconds, where
+    // rendering from the pyramid decodes a whole small level (up to 1.5 s).
+    QImage storedThumbnail(int maxSide) const;
     // The overview level, composed from its tiles and fitted into maxSide.
     // Null if `cancel` was set meanwhile.
     QImage overviewImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
@@ -115,6 +122,7 @@ private:
     QByteArray m_icc;
     bool m_cmLibrary = false;                // lcms2 in the library
     bool m_cmAvailable = false;              // ... and a profile in the slide
+    bool m_cmChecked = false;                // wr_srgb_check has run (on first use)
     std::atomic<bool> m_colorManaged{false};  // pyramid decodes; read by decode threads
     std::atomic<bool> m_cmWanted{false};      // associated images (their own profiles)
 };
