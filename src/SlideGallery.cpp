@@ -2,7 +2,9 @@
 
 #include <QCollator>
 #include <QDir>
+#include <QClipboard>
 #include <QDirIterator>
+#include <QGuiApplication>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -313,10 +315,17 @@ SlideGallery::SlideGallery(QWidget* parent) : QWidget(parent) {
         if (idx.isValid()) {
             const QString path = idx.data(PathRole).toString();
             menu.addAction(tr("&Open"), this, [this, path] { emit openRequested(path); });
-            menu.addAction(tr("&Close"), this, [this, path] { emit closeRequested(path); });
-            menu.addAction(tr("Show in &Folder"), this, [path] {
+            menu.addAction(faIcon(QStringLiteral("circle-info")), tr("Slide &Info…"), this, [this, path] { emit infoRequested(path); });
+            menu.addSeparator();
+            menu.addAction(faIcon(QStringLiteral("copy")), tr("Copy &Path"), this,
+                           [path] { QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path)); });
+            menu.addAction(faIcon(QStringLiteral("folder-open")), tr("Show in &Folder"), this, [path] {
                 QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(path)});
             });
+            menu.addSeparator();
+            menu.addAction(faIcon(QStringLiteral("xmark")), tr("&Close"), this, [this, path] { emit closeRequested(path); });
+            QAction* others = menu.addAction(tr("Close &Others"), this, [this, path] { emit closeOthersRequested(path); });
+            others->setEnabled(count() > 1);
             menu.addSeparator();
         }
         QAction* all = menu.addAction(tr("Close &All"), this, [this] { emit closeAllRequested(); });

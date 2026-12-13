@@ -15,6 +15,7 @@
 #include "AnnotationIO.h"
 #include "Operations.h"
 
+class Slide;
 class SlideView;
 class AnnotationModel;
 class AnnotationTool;
@@ -93,7 +94,9 @@ private:
     void openPaths(const QStringList& paths);
     void addRecentSlide(const QString& path);  // File > Recent Slides
     void fillRecentMenu();
-    void showInfo();
+    void showInfo();                        // the shown slide
+    void showInfoFor(const QString& path);  // any slide (a Gallery card)
+    void showInfo(const Slide& s);
     void updateStatus();
     void startThumbnail();
     void stopThumbnail();

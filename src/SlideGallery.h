@@ -87,6 +87,8 @@ signals:
     void openRequested(const QString& slidePath);
     void closeRequested(const QString& slidePath);
     void closeAllRequested();
+    void closeOthersRequested(const QString& keepPath);
+    void infoRequested(const QString& slidePath);
 
 protected:
     bool eventFilter(QObject* o, QEvent* e) override;

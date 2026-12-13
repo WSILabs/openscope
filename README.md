@@ -162,7 +162,9 @@ Series Instance UID, one card each, named by the slide's Container Identifier.
 Ctrl+PgDn / Ctrl+PgUp step through the open slides. Close a slide with the ✕ on
 its card (on hover), its context menu or File → Close (Ctrl+W, the slide on
 screen; the next slide in the Gallery takes its place); File → Close All
-(Ctrl+Shift+W) closes them all. Open slides aren't kept between sessions unless
+(Ctrl+Shift+W) closes them all. A card's context menu also has Slide Info (for
+any open slide, not just the one on screen), Copy Path, Show in Folder and
+Close Others. Open slides aren't kept between sessions unless
 Preferences → Slides → Reopen is on. The Gallery is one card wide, at a fixed
 width. The « on it (or Ctrl+B) slides it into a strip at the window's edge;
 click the strip to bring it back.
@@ -188,7 +190,8 @@ brushes, or 1–9; M and O for box and lasso select; I to measure; W for the
 magic wand). A tool with a small
 corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Esc cancels a shape in
-progress, then clears the selection, then goes back to Select / Pan. Click
+progress, then clears the selection, then goes back to Select / Pan (also
+the first item on the slide's right-click menu). Click
 selects: a point or line before an area, an area's border before another
 area's inside, and the smallest of the areas it's inside, so a shape under
 a bigger one can still be picked; clicking again in the same spot picks the

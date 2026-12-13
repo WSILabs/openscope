@@ -185,7 +185,7 @@ MainWindow::MainWindow() {
     QAction* rotLeftAct = view->addAction(tr("Rotate &Left"), this, [this] { rotateView(-90); });
     rotLeftAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
     m_annActs << rotRightAct << rotLeftAct;
-    m_infoAct = view->addAction(tr("Slide &Info…"), this, &MainWindow::showInfo);
+    m_infoAct = view->addAction(faIcon(QStringLiteral("circle-info")), tr("Slide &Info…"), this, qOverload<>(&MainWindow::showInfo));
     m_infoAct->setShortcut(Qt::CTRL | Qt::Key_I);
     view->addSeparator();
     m_colorAct = view->addAction(faIcon(QStringLiteral("palette")), tr("&Color Management (ICC)"));
@@ -244,6 +244,15 @@ MainWindow::MainWindow() {
         else m_gallery->removeSlide(path);
     });
     connect(m_gallery, &SlideGallery::closeAllRequested, this, &MainWindow::closeAllSlides);
+    connect(m_gallery, &SlideGallery::closeOthersRequested, this, [this](const QString& keep) {
+        for (const QString& p : m_gallery->slides()) {
+            if (QFileInfo(p) == QFileInfo(keep)) continue;
+            const Slide* s = m_view->slide();
+            if (s && QFileInfo(s->path()) == QFileInfo(p)) closeSlide();
+            else m_gallery->removeSlide(p);
+        }
+    });
+    connect(m_gallery, &SlideGallery::infoRequested, this, &MainWindow::showInfoFor);
 
     // Light or dark, at the menu bar's right end: saved, else the system's.
     {
@@ -834,8 +843,30 @@ void MainWindow::dropEvent(QDropEvent* e) {
 }
 
 void MainWindow::showInfo() {
-    Slide* s = m_view->slide();
-    if (!s) return;
+    if (const Slide* s = m_view->slide()) showInfo(*s);
+}
+
+void MainWindow::showInfoFor(const QString& path) {
+    const Slide* shown = m_view->slide();
+    if (shown && QFileInfo(shown->path()) == QFileInfo(path)) {
+        showInfo(*shown);
+        return;
+    }
+    // A slide not on screen: opened just for this (milliseconds to a few
+    // tenths of a second).
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QGuiApplication::restoreOverrideCursor();
+    if (!s) {
+        QMessageBox::warning(this, tr("Slide Info"), tr("Can't open %1:\n%2").arg(QDir::toNativeSeparators(path), err));
+        return;
+    }
+    showInfo(*s);
+}
+
+void MainWindow::showInfo(const Slide& slide) {
+    const Slide* s = &slide;
     QDialog dlg(this);
     dlg.setWindowTitle(tr("Slide Info"));
     auto* form = new QFormLayout;
@@ -964,13 +995,13 @@ void MainWindow::buildAnnotationUi() {
     connect(m_ann, &AnnotationModel::selectionChanged, delAct, [this] { m_delAct->setEnabled(m_view->slide() && !m_ann->editableSelection().empty()); });
     edit->addSeparator();
     SelectEditor* ed = m_tool->editor();
-    QAction* cutAct = edit->addAction(tr("Cu&t"), ed, &SelectEditor::cut);
+    QAction* cutAct = edit->addAction(faIcon(QStringLiteral("scissors")), tr("Cu&t"), ed, &SelectEditor::cut);
     cutAct->setShortcut(QKeySequence::Cut);
-    QAction* copyAct = edit->addAction(tr("&Copy"), ed, &SelectEditor::copy);
+    QAction* copyAct = edit->addAction(faIcon(QStringLiteral("copy")), tr("&Copy"), ed, &SelectEditor::copy);
     copyAct->setShortcut(QKeySequence::Copy);
-    QAction* pasteAct = edit->addAction(tr("&Paste"), ed, &SelectEditor::paste);
+    QAction* pasteAct = edit->addAction(faIcon(QStringLiteral("paste")), tr("&Paste"), ed, &SelectEditor::paste);
     pasteAct->setShortcut(QKeySequence::Paste);
-    QAction* dupAct = edit->addAction(tr("D&uplicate"), ed, &SelectEditor::duplicate);
+    QAction* dupAct = edit->addAction(faIcon(QStringLiteral("clone")), tr("D&uplicate"), ed, &SelectEditor::duplicate);
     dupAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
     QAction* xformAct = edit->addAction(tr("&Transform"), this, [this] {
         m_selectAct->trigger();  // the box belongs to the Select tool
@@ -1257,9 +1288,18 @@ void MainWindow::buildAnnotationUi() {
     viewMenu->addAction(m_propsDock->toggleViewAction());
     refreshLayers();
 
-    // Right-click on the slide: edit commands and operations on the
-    // selection (a shape right-clicked outside the selection becomes it).
+    // Right-click on the slide: Select / Pan first (to put down a drawing
+    // tool quickly), then edit commands and operations on the selection (a
+    // shape right-clicked outside the selection becomes it).
     auto* viewMenuCtx = new QMenu(this);
+    // Its own action, not the toolbar's checkable one, so it shows no check
+    // box; the key is only shown (V is handled by the tool slot's action).
+    QAction* handAct = viewMenuCtx->addAction(faIcon(QStringLiteral("hand-pointer")),
+                                              tr("Select / Pan") + QStringLiteral("\tV"), this,
+                                              [this] { if (m_selectAct) m_selectAct->trigger(); });
+    connect(viewMenuCtx, &QMenu::aboutToShow, handAct,
+            [this, handAct] { handAct->setEnabled(m_tool->mode() != AnnotationTool::Select); });
+    viewMenuCtx->addSeparator();
     viewMenuCtx->addActions({cutAct, copyAct, pasteAct, dupAct, delAct});
     viewMenuCtx->addSeparator();
     viewMenuCtx->addActions({selAllAct, selNoneAct, selInvAct});
