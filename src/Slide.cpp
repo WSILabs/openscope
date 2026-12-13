@@ -291,8 +291,6 @@ QImage Slide::associatedImage(const char* type, int maxSide) const {
         });
         if (!img.isNull() && std::max(img.width(), img.height()) > maxSide)
             img = img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        // MIRAX stores the label upside down.
-        if (m_mirax && !img.isNull() && qstrcmp(type, "label") == 0) img = img.transformed(QTransform().rotate(180));
         return img;
     }
     return {};

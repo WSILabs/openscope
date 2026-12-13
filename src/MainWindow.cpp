@@ -4,6 +4,7 @@
 #include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QHBoxLayout>
 #include <QGroupBox>
 #include <QKeyEvent>
 #include <QApplication>
@@ -712,6 +713,24 @@ void MainWindow::showPreferences() {
     auto* slidesLayout = new QVBoxLayout(slides);
     addCheck(slidesLayout, tr("Reopen the slides that were open when OpenScope was closed"),
              tr("Off: OpenScope starts with no slides open."), "gallery/reopen", false);
+    {
+        auto* row = new QHBoxLayout;
+        row->addWidget(new QLabel(tr("Label orientation:")));
+        auto* labels = new QComboBox;
+        labels->addItem(tr("As the format stores it"), QStringLiteral("format"));
+        labels->addItem(tr("Detect automatically"), QStringLiteral("detect"));
+        labels->setToolTip(tr("As stored: labels are shown as the slide file keeps them, turned only where the format "
+                              "is known to store them turned (MIRAX: upside down).\n"
+                              "Detect: a small built-in model finds the turn that makes the text read upright; "
+                              "when it isn't sure, the format's rule is used."));
+        labels->setCurrentIndex(QSettings().value("labels/orientation").toString() == QLatin1String("detect") ? 1 : 0);
+        connect(labels, &QComboBox::currentIndexChanged, this, [this, labels] {
+            QSettings().setValue("labels/orientation", labels->currentData());
+            m_gallery->reloadAll();
+        });
+        row->addWidget(labels, 1);
+        slidesLayout->addLayout(row);
+    }
 
     auto* perf = new QGroupBox(tr("Performance"));
     auto* perfLayout = new QFormLayout(perf);

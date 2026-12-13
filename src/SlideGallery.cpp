@@ -34,6 +34,7 @@
 #include <algorithm>
 
 #include "Autosave.h"
+#include "LabelOrientation.h"
 #include "ViewRotation.h"
 #include "Icons.h"
 #include "Slide.h"
@@ -108,6 +109,25 @@ QStringList slidesIn(const QString& dir, bool recursive) {
 }  // namespace slidefolder
 
 namespace {
+
+// The slide's label, at most maxSide, turned so its text reads upright: by
+// the format's rule, or, with Preferences > Slides > Label orientation set to
+// detect, by what the detector finds when it's sure enough (else the format's
+// rule). Detection reads the label larger (kDetectSide), as small copies make
+// it less sure and sometimes wrong.
+QImage uprightLabel(const Slide& s, int maxSide) {
+    const bool detect = QSettings().value("labels/orientation").toString() == QLatin1String("detect");
+    QImage label = s.associatedImage("label", detect ? std::max(maxSide, labelorientation::kDetectSide) : maxSide);
+    if (label.isNull()) return label;
+    int rot = s.labelRotation();
+    if (detect) {
+        const labelorientation::Result r = labelorientation::detect(label);
+        if (r.confidence >= labelorientation::kMinConfidence) rot = r.rotation;
+        if (std::max(label.width(), label.height()) > maxSide)
+            label = label.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return rot ? label.transformed(QTransform().rotate(rot)) : label;
+}
 
 enum Role {
     PathRole = Qt::UserRole + 1,
@@ -425,6 +445,10 @@ void SlideGallery::setColorManagement(bool on) {
     for (int r = 0; r < m_model->rowCount(); ++r) load(m_model->item(r)->data(PathRole).toString());
 }
 
+void SlideGallery::reloadAll() {
+    for (int r = 0; r < m_model->rowCount(); ++r) load(m_model->item(r)->data(PathRole).toString());
+}
+
 void SlideGallery::reload(const QString& slidePath) {
     if (m_items.contains(normPath(slidePath).toLower())) load(normPath(slidePath));
 }
@@ -444,7 +468,7 @@ void SlideGallery::load(const QString& path) {
             ok = true;
             icc = !s->iccProfile().isEmpty();
             s->setColorManagement(colorManaged);
-            if (!*cancel) label = s->associatedImage("label", kReadLabel);
+            if (!*cancel) label = uprightLabel(*s, kReadLabel);
             if (!*cancel) thumb = s->thumbnailImage(kReadThumb, cancel.get());
             // Turned as the slide is shown (View > Rotate).
             const int rot = viewrotation::forSlide(key, s->defaultRotation());

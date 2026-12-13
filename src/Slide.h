@@ -57,6 +57,10 @@ public:
     // slides are stored turned a quarter turn from how they're read: their
     // VIMSLIDE_SLIDE_ROTATION when the file has one, else 90.
     int defaultRotation() const { return m_defaultRotation; }
+    // The format's rule for the label image: the clockwise turn that makes
+    // its text lines horizontal and upright (MIRAX stores it upside down:
+    // 180). associatedImage returns labels as stored.
+    int labelRotation() const { return m_mirax ? 180 : 0; }
     // Hamamatsu NDPI only: the image center's offset from the slide center,
     // in nm (tags 65422 and 65423), which NDPA annotations are relative to.
     // False when the slide has none.

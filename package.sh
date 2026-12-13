@@ -40,7 +40,7 @@ fi
 
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
-cp build/openscope-qt.exe build/libwsireader.dll "$OUT/"
+cp build/openscope-qt.exe build/libwsireader.dll build/onnxruntime.dll "$OUT/"
 # Portable by default: a data folder beside the exe holds the settings and
 # autosaves (src/AppPaths.h).
 mkdir -p "$OUT/data"
@@ -75,7 +75,17 @@ cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime
 # release archive (CMake stages them in build/libwsireader-licenses).
 LIC="$OUT/LICENSES"
 mkdir -p "$LIC"
-cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt "$LIC/"
+cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt licenses/Apache-2.0.txt "$LIC/"
+# ONNX Runtime and the label orientation model (CMake stages them in
+# build/onnxruntime-licenses).
+ORTLIC=build/onnxruntime-licenses
+if [ ! -f "$ORTLIC/VERSION" ]; then
+    echo "package.sh: no $ORTLIC (configure with CMake first)" >&2
+    exit 1
+fi
+mkdir -p "$LIC/onnxruntime"
+cp "$ORTLIC/LICENSE" "$LIC/onnxruntime/LICENSE.txt"
+cp "$ORTLIC/ThirdPartyNotices.txt" "$ORTLIC/PP-LCNet_x1_0_doc_ori.txt" "$LIC/onnxruntime/"
 # wsi-annotations and the code vendored in it (CMake stages them in
 # build/wsiannotations-licenses).
 WALIC=build/wsiannotations-licenses
@@ -100,11 +110,11 @@ components="  libwsireader $(tr -d '\r\n' < "$WRLIC/VERSION"), from wsireader (L
   Statically linked C libraries: $(names "$WRLIC/licenses/vcpkg")
   Go runtime and modules: $(names "$WRLIC/licenses/go")"
 QT_VERSION="$(basename "$(dirname "$QT_DIR")")"   # .../Qt/6.10.3/msvc2022_64
-COMPONENTS="$components" awk -v waver="$(tr -d '\r\n' < "$WALIC/VERSION")" -v ver="$VERSION" -v qt="$QT_VERSION" \
+COMPONENTS="$components" awk -v ortver="$(tr -d '\r\n' < "$ORTLIC/VERSION")" -v waver="$(tr -d '\r\n' < "$WALIC/VERSION")" -v ver="$VERSION" -v qt="$QT_VERSION" \
     -v qtminor="${QT_VERSION%.*}" -v qtmajor="${QT_VERSION%%.*}" '
     /^@LIBWSIREADER_COMPONENTS@$/ { print ENVIRON["COMPONENTS"]; next }
     { gsub(/@VERSION@/, ver); gsub(/@QT_VERSION@/, qt); gsub(/@QT_MINOR@/, qtminor);
-      gsub(/@QT_MAJOR@/, qtmajor); gsub(/@WSIANNOTATIONS_VERSION@/, waver); print }' \
+      gsub(/@QT_MAJOR@/, qtmajor); gsub(/@WSIANNOTATIONS_VERSION@/, waver); gsub(/@ONNXRUNTIME_VERSION@/, ortver); print }' \
     licenses/THIRD-PARTY-NOTICES.txt | sed 's/$/\r/' > "$OUT/THIRD-PARTY-NOTICES.txt"
 
 # Windows' own tar (bsdtar) writes the zip with forward slashes, which every

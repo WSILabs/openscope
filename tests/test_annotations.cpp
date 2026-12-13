@@ -30,6 +30,7 @@
 #include "SlideGallery.h"
 #include "Tissue.h"
 #include "Wand.h"
+#include "LabelOrientation.h"
 #include "SlideView.h"
 #include "TissueDialog.h"
 #include "ToolOptionsBar.h"
@@ -95,6 +96,8 @@ private slots:
     void slideThumbnail();
     void viewRotation();
     void mrxsThumbnailSeams();
+    void labelOrientation();
+    void labelOrientationSet();
     void tissueCore();
     void tissueRefine();
     void tissueSlide();
@@ -1364,6 +1367,78 @@ void TestAnnotations::mrxsThumbnailSeams() {
         QVERIFY2(rows < 20 || brighter * 10 < rows * 7,
                  qPrintable(QStringLiteral("seam at x = %1 (%2 of %3 rows)").arg(x).arg(brighter).arg(rows)));
     }
+}
+
+// Label orientation: a printed label turned each of the four ways is turned
+// back upright, confidently, in a few ms.
+void TestAnnotations::labelOrientation() {
+    QImage label(420, 400, QImage::Format_RGB32);
+    label.fill(QColor(236, 236, 230));
+    {
+        QPainter p(&label);
+        p.setRenderHint(QPainter::TextAntialiasing);
+        QFont f(QStringLiteral("Arial"));
+        f.setPixelSize(34);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(QColor(25, 25, 25));
+        const char* lines[] = {"S10-39847", "Human Bone", "Marrow, c.s.", "H&E  2/14/2024", "Johns Hopkins"};
+        for (int i = 0; i < 5; ++i) p.drawText(28, 70 + i * 68, QString::fromLatin1(lines[i]));
+    }
+    QElapsedTimer t;
+    for (int turn : {0, 90, 180, 270}) {
+        const QImage stored = turn ? label.transformed(QTransform().rotate(turn)) : label;
+        t.start();
+        const labelorientation::Result r = labelorientation::detect(stored);
+        const qint64 ms = t.elapsed();
+        QVERIFY2(r.confidence > 0, "the model didn't run");
+        QVERIFY2(r.rotation == (360 - turn) % 360,
+                 qPrintable(QStringLiteral("stored turned %1: got %2 (confidence %3)").arg(turn).arg(r.rotation).arg(r.confidence)));
+        QVERIFY2(r.confidence >= labelorientation::kMinConfidence, qPrintable(QString::number(r.confidence)));
+        if (turn) QVERIFY2(ms < 100, qPrintable(QStringLiteral("%1 ms").arg(ms)));  // the first call also loads the model
+    }
+}
+
+// On a folder of real labels (LABEL_SET: NNN.png and gold.json, as the
+// gold-standard tool writes it): accuracy, and how many are confident.
+void TestAnnotations::labelOrientationSet() {
+    const QString dir = qEnvironmentVariable("LABEL_SET");
+    if (dir.isEmpty()) QSKIP("set LABEL_SET");
+    QFile f(dir + "/gold.json");
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    int n = 0, right = 0, confident = 0, confidentWrong = 0;
+    qint64 total = 0;
+    QElapsedTimer t;
+    for (const QJsonValue& v : QJsonDocument::fromJson(f.readAll()).array()) {
+        const QJsonObject o = v.toObject();
+        if (!o.value("rotation").isDouble()) continue;  // ambiguous or not done
+        const int truth = o.value("rotation").toInt();
+        QImage img(dir + "/" + o.value("file").toString());
+        QVERIFY(!img.isNull());
+        // LABEL_SIDE: shrink first, as the gallery reads labels (192 px).
+        const int side = qEnvironmentVariableIntValue("LABEL_SIDE");
+        if (side > 0 && std::max(img.width(), img.height()) > side)
+            img = img.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        for (int turn : {0, 90, 180, 270}) {  // each label in all four stored turns
+            const QImage stored = turn ? img.transformed(QTransform().rotate(turn)) : img;
+            t.start();
+            const labelorientation::Result r = labelorientation::detect(stored);
+            total += t.nsecsElapsed();
+            const bool ok = r.rotation == ((truth - turn) % 360 + 360) % 360;
+            ++n;
+            right += ok;
+            if (r.confidence >= labelorientation::kMinConfidence) {
+                ++confident;
+                confidentWrong += !ok;
+            }
+            if (!ok || (turn == 0 && qEnvironmentVariableIsSet("LABEL_VERBOSE")))
+                qInfo("%s stored +%d: truth %d, got %d (confidence %.2f)%s", qPrintable(o.value("file").toString()), turn,
+                      ((truth - turn) % 360 + 360) % 360, r.rotation, r.confidence, ok ? "" : " WRONG");
+        }
+    }
+    qInfo("labels: %d/%d right; %d confident, %d of those wrong; %.1f ms each", right, n, confident, confidentWrong,
+          total / 1e6 / std::max(n, 1));
+    QVERIFY(n > 0);
 }
 
 // Tissue finder on a made-up slide: pale glass with a little noise, a pink

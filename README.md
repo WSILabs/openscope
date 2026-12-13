@@ -173,7 +173,10 @@ objectives (also on the toolbar); View → Rotate Right / Left (Ctrl+R, Ctrl+Shi
 turns the view a quarter turn, remembered per slide (only the view turns: the
 slide's coordinates, and so its annotations, stay as stored). MIRAX slides open
 turned by their VIMSLIDE_SLIDE_ROTATION, else 90° clockwise, with the label
-turned 180°, since they're stored on their side. N toggles the navigator (click or drag on it
+turned 180°, since they're stored on their side. Preferences → Slides → Label orientation
+can instead detect each label's turn with a small built-in model (PaddleOCR's
+PP-LCNet document orientation classifier, Apache-2.0, run by ONNX Runtime, MIT;
+about 50 ms a label), falling back to the format's rule when it isn't sure. N toggles the navigator (click or drag on it
 to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. The window size and the
 arrangement of docks and toolbars (drag a dock onto another to tab them) are

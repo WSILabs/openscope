@@ -16,6 +16,9 @@ include(cmake/libwsireader.cmake)
 # the polygon booleans and offsetting our geometry code uses too.
 include(cmake/wsiannotations.cmake)
 
+# ONNX Runtime and the label orientation model (see the file).
+include(cmake/onnxruntime.cmake)
+
 # Everything but main() goes in a static library shared with the tests.
 qt_add_library(openscope_core STATIC
     src/Annotations.cpp src/Annotations.h
@@ -34,6 +37,7 @@ qt_add_library(openscope_core STATIC
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/Icons.cpp src/Icons.h
+    src/LabelOrientation.cpp src/LabelOrientation.h
     src/MainWindow.cpp src/MainWindow.h
     src/Slide.cpp src/Slide.h
     src/SlideGallery.cpp src/SlideGallery.h
@@ -57,7 +61,14 @@ qt_add_resources(openscope_core "icons"
     BASE "resources/icons"
     FILES ${ICON_FILES}
 )
-target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg wsireader clipper2 wsiannotations_core)
+# The label orientation model (cmake/onnxruntime.cmake).
+qt_add_resources(openscope_core "models"
+    PREFIX "/models"
+    BASE "${CMAKE_BINARY_DIR}/models"
+    BIG_RESOURCES
+    FILES "${DOC_ORI_MODEL}"
+)
+target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivate Qt6::Svg wsireader clipper2 wsiannotations_core onnxruntime)
 
 if(MSVC)
     target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
@@ -106,9 +117,11 @@ find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DI
 add_dependencies(test_annotations openscope-qt)
 add_custom_command(TARGET test_annotations POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
 add_custom_command(TARGET openscope-qt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope-qt>")
