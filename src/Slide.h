@@ -90,17 +90,19 @@ public:
     // The thumbnail image the scanner stored with the slide, fitted into
     // maxSide. Null unless it is at least maxSide on its long side, has the
     // pyramid's shape (so it covers the whole slide) and needs no color
-    // conversion it can't get (with color management on, one without its own
-    // profile is left to the pyramid). Reading it takes milliseconds, where
-    // rendering from the pyramid decodes a whole small level (up to 1.5 s).
+    // conversion it can't get (with color management on, one no profile
+    // describes is left to the pyramid; an Aperio thumbnail uses the slide's).
+    // Reading it takes milliseconds, where rendering from the pyramid decodes
+    // a whole small level.
     QImage storedThumbnail(int maxSide) const;
     // The overview level, composed from its tiles and fitted into maxSide.
     // Null if `cancel` was set meanwhile.
     QImage overviewImage(int maxSide, const std::atomic<bool>* cancel = nullptr) const;
     // An associated image by type ("label", "overview", "macro", ...). With
-    // color management on, converted to sRGB only when the image carries its
-    // own profile (DICOM); the slide's profile describes the pyramid, not a
-    // label camera.
+    // color management on, converted to sRGB only when a profile describes
+    // the image: its own (DICOM), or the slide's for a thumbnail built from
+    // the pyramid (Aperio SVS; wsireader reports that only where it's
+    // certain). The slide's profile never applies to a label or macro camera.
     QImage associatedImage(const char* type, int maxSide) const;
 
     // ICC color management (-> sRGB, lcms2) for subsequent decodes. Returns

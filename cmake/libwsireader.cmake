@@ -9,8 +9,8 @@
 # executables), and stages the archive's LICENSE, NOTICE and licenses/ in
 # <build>/libwsireader-licenses, with its version in VERSION, for package.sh.
 
-set(LIBWSIREADER_VERSION "v0.74.0")
-set(LIBWSIREADER_SHA256 "cc94f385344720056a51a6d2bb89fac83d01f4c0246fa281f958bb54b381edfb")
+set(LIBWSIREADER_VERSION "v0.77.0")
+set(LIBWSIREADER_SHA256 "165310242478d933112ef060ae2007f556ff8fd526ffe25d903bb10190fb8663")
 
 set(LIBWSIREADER_ROOT "" CACHE PATH
     "Unpacked libwsireader release (bin/, lib/, include/); empty = download ${LIBWSIREADER_VERSION}")

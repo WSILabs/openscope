@@ -284,7 +284,10 @@ QImage Slide::storedThumbnail(int maxSide) const {
         // The pyramid's shape, within a pixel of the thumbnail's rounding.
         const double w0 = m_levels[0].width, h0 = m_levels[0].height;
         if (std::abs(ai.height - ai.width * h0 / w0) > 1.5 && std::abs(ai.width - ai.height * w0 / h0) > 1.5) return {};
-        if (m_colorManaged.load(std::memory_order_relaxed) && ai.color_source != WR_COLOR_SOURCE_OWN) return {};
+        // With color management on, it must be one a profile describes: its
+        // own, or the slide's (an Aperio thumbnail, built from the pyramid).
+        if (m_colorManaged.load(std::memory_order_relaxed) && ai.color_source != WR_COLOR_SOURCE_OWN && ai.color_source != WR_COLOR_SOURCE_SLIDE)
+            return {};
         return associatedImage("thumbnail", maxSide);
     }
     return {};
@@ -298,10 +301,13 @@ QImage Slide::associatedImage(const char* type, int maxSide) const {
         wr_associated_info ai{};
         ai.struct_size = sizeof ai;
         if (wr_associated_info_get(m_handle, i, &ai) != WR_OK || qstrcmp(ai.type, type) != 0) continue;
-        // Only an image with its own profile is converted; one lcms2 can't
-        // use is shown as stored.
-        const bool convert = m_cmWanted.load(std::memory_order_relaxed) && ai.color_source == WR_COLOR_SOURCE_OWN &&
-                             wr_associated_srgb_check(m_handle, i) == WR_OK;
+        // Converted only when a profile describes it: its own (with color
+        // management wanted), or the slide's for one built from the pyramid
+        // (wsireader says so only where that's certain: an Aperio thumbnail),
+        // like the pyramid itself. One lcms2 can't use is shown as stored.
+        const bool own = ai.color_source == WR_COLOR_SOURCE_OWN && m_cmWanted.load(std::memory_order_relaxed);
+        const bool slide = ai.color_source == WR_COLOR_SOURCE_SLIDE && m_colorManaged.load(std::memory_order_relaxed);
+        const bool convert = (own || slide) && wr_associated_srgb_check(m_handle, i) == WR_OK;
         QImage img = decodeImage(convert ? WR_DECODE_SRGB : 0u, [&](const wr_decode_opts* o, wr_image* out) {
             return wr_associated_decode(m_handle, i, o, out);
         });
