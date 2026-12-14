@@ -3,3 +3,4 @@
 *.svs
 .vs/
 CMakeUserPresets.json
+/models/

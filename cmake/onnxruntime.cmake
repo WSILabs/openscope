@@ -62,3 +62,12 @@ https://huggingface.co/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx (revision ${DOC_O
 Copyright PaddlePaddle Authors. Licensed under the Apache License, Version 2.0:
 https://www.apache.org/licenses/LICENSE-2.0
 ")
+file(WRITE "${_ort_lic}/MobileSAM.txt"
+"MobileSAM (Faster Segment Anything), https://github.com/ChaoningZhang/MobileSAM
+(commit f706ad9, weights/mobile_sam.pt). Copyright the MobileSAM authors.
+Licensed under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+Converted to ONNX by OpenScope's tools/sam_export.py; the image encoder's
+LayerNorm2d is written as 1x1 convolutions computing the same mean and
+variance.
+")

@@ -41,6 +41,14 @@ fi
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
 cp build/openscope-qt.exe build/libwsireader.dll build/onnxruntime.dll "$OUT/"
+# Smart outline's models (CMake copies them into build/models when it has them).
+SAM_MODELS=(build/models/mobilesam_encoder.onnx build/models/mobilesam_decoder.onnx)
+if [ -f "${SAM_MODELS[0]}" ] && [ -f "${SAM_MODELS[1]}" ]; then
+    mkdir -p "$OUT/models"
+    cp "${SAM_MODELS[@]}" "$OUT/models/"
+else
+    echo "package.sh: warning: no MobileSAM models in build/models; smart outline won't run" >&2
+fi
 # Portable by default: a data folder beside the exe holds the settings and
 # autosaves (src/AppPaths.h).
 mkdir -p "$OUT/data"
@@ -85,7 +93,7 @@ if [ ! -f "$ORTLIC/VERSION" ]; then
 fi
 mkdir -p "$LIC/onnxruntime"
 cp "$ORTLIC/LICENSE" "$LIC/onnxruntime/LICENSE.txt"
-cp "$ORTLIC/ThirdPartyNotices.txt" "$ORTLIC/PP-LCNet_x1_0_doc_ori.txt" "$LIC/onnxruntime/"
+cp "$ORTLIC/ThirdPartyNotices.txt" "$ORTLIC/PP-LCNet_x1_0_doc_ori.txt" "$ORTLIC/MobileSAM.txt" "$LIC/onnxruntime/"
 # wsi-annotations and the code vendored in it (CMake stages them in
 # build/wsiannotations-licenses).
 WALIC=build/wsiannotations-licenses

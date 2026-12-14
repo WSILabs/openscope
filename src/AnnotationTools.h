@@ -17,12 +17,16 @@
 #include <QPointF>
 #include <QPolygonF>
 
+#include <vector>
+
 #include "AreaEdit.h"
 #include "Annotations.h"
+#include "Sam.h"
 #include "SelectEdit.h"
 #include "SlideView.h"
 
 class QPainter;
+class QTimer;
 
 // Paints the visible features intersecting `slideRect` (level-0 px) into a
 // painter whose logical origin is slideRect's top-left at `scale` logical px
@@ -72,6 +76,14 @@ struct ToolOptions {
     double wandTolerance = 15;
     int wandSample = 3;
     bool wandContiguous = true;
+    // Smart outline: what SAM is asked about. Point: the object under the
+    // pointer. Circle: the object containing points spread over a circle of
+    // samSizePx around it (the center and six on the edge), steadier than
+    // one point.
+    enum class SamPrompt { Point, Circle };
+    SamPrompt samPrompt = SamPrompt::Point;
+    double samSizePx = 64;  // screen px, one of kSamSizes
+    static constexpr int kSamSizes[] = {16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512};
 
     static constexpr double kMinBrushPx = 4, kMaxBrushPx = 800, kMinBrushUm = 0.5, kMaxBrushUm = 50000;
 };
@@ -79,8 +91,9 @@ struct ToolOptions {
 class AnnotationTool : public QObject, public ViewTool {
     Q_OBJECT
 public:
-    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge, Wand };
+    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge, Wand, SmartOutline };
     AnnotationTool(SlideView* view, AnnotationModel* model);
+    ~AnnotationTool() override;
 
     Mode mode() const { return m_mode; }
     void setMode(Mode m);
@@ -140,10 +153,28 @@ private:
     // Magic wand: picks the pixels like the one at `p` (level-0 px) in the
     // region on screen, at the level shown, and applies them as an area.
     void runWand(QPointF p, Qt::KeyboardModifiers mods);
+    // Smart outline (Sam.h): the view on screen is encoded once it settles;
+    // the outline under the pointer is previewed, a click applies it as an
+    // area, and clicking again on the same spot steps to the next outline.
+    void samViewChanged();
+    void samUpdateField();
+    void samReset();  // drops the field (the slide is about to change)
+    void samClick(QPointF win, Qt::KeyboardModifiers mods);
+    QRectF samFieldRect() const;  // level-0 px
+    std::vector<QPointF> samCirclePoints(QPointF win) const;  // the circle's points, window px
+    // The prompt's points around a window point (level-0 px); empty when
+    // it's off the field.
+    std::vector<QPointF> samPromptAt(QPointF win) const;
+    void samHover(QPointF win);              // asks for the preview there
+    void samResult(const sam::Engine::Result& r);
+    void samApply(int index);
+    void samClearPreview();
+    QString samStatus() const;  // shown by the pointer while it isn't ready
     QColor previewColor(Qt::KeyboardModifiers mods) const;  // what an area shape would do
     bool isBrush() const { return m_mode == Brush || m_mode == Eraser || m_mode == Nudge; }
     bool erasing(Qt::KeyboardModifiers mods) const { return (m_mode == Eraser) != bool(mods & Qt::AltModifier); }
     void flash(const QString& text);  // a short note by the cursor
+    void drawNote(QPainter& p, QPointF at, const QString& text) const;
     QPointF toWin(QPointF slide) const;
     double scale() const { return m_view->viewport().scale; }
     // A shape tool with a fixed size: the shape a click at `center`
@@ -178,4 +209,34 @@ private:
     QRect m_lastPreview;
     SelectEditor m_edit;
 
+    // Smart outline.
+    sam::Engine* m_sam = nullptr;  // created on first use
+    QTimer* m_samSettle = nullptr;
+    struct SamField {
+        const Slide* slide = nullptr;
+        int level = -1;
+        QRect rect;  // level px
+        bool operator==(const SamField& o) const { return slide == o.slide && level == o.level && rect == o.rect; }
+    };
+    SamField m_samDesc;
+    quint64 m_samField = 0;  // the field asked for (0: none)
+    quint64 m_samKeys = 0;
+    bool m_samReady = false;
+    QString m_samError;
+    int m_samRequests = 0;
+    int m_samClickId = 0;       // the click being decoded (0: none)
+    int m_samHoverShown = 0;
+    QPointF m_samHoverWin{-100, -100};
+    QPointF m_samClickWin;
+    Qt::KeyboardModifiers m_samClickMods;
+    geom::MultiPolygon m_samPreview;  // level-0 px
+    QRectF m_samPreviewBounds;
+    struct SamCycle {
+        quint64 field = 0;
+        QPointF win;
+        std::vector<geom::MultiPolygon> outlines;
+        int index = 0;
+        areaedit::Op op = areaedit::Op::New;
+        int undoIndex = -1;  // the undo stack's index after applying; -1: nothing applied
+    } m_samCycle;
 };

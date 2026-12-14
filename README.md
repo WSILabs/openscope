@@ -260,6 +260,26 @@ level's pixels, smoothed to about a pixel, and specks and pinholes under 3×3
 pixels are dropped. Shift adds to the selected shape, Alt (or the subtract
 version) cuts the picked area away, Ctrl+Shift clips it to the selection, as
 with the drawing tools.
+Smart outline (in the wand's flyout): click an object to outline it, with
+MobileSAM (Segment Anything with a small image encoder; Apache-2.0) run by
+ONNX Runtime on the CPU. Once the view stops moving it reads what's on screen
+(about 1 s on an 8-core laptop, the first time plus 0.7 s to load the model);
+then the outline under the pointer is shown as you move (about 60 ms each),
+and a click applies it. SAM offers up to three outlines for a click; ones
+covering most of the view go last, and clicking again on the same spot
+replaces the outline with the next one. On the tool options bar, Prompt
+chooses what SAM is asked about: Point (the object under the pointer) or
+Circle (the one object containing seven points spread over a circle around
+it, the center and six on its edge: steadier than one point, and a bigger
+circle asks for a bigger object). The circle's size is a menu of presets
+(16-512 screen px); Alt+wheel steps through them. Its detail is the view's
+at 1024 pixels across, so it works best on structures with clear edges at a
+zoom where they're large on screen. Modifiers work as with the wand. The
+models (44 MB) go in a models folder beside the exe; tools/sam_export.py
+makes them from the official weights, and CMake copies them from
+OPENSCOPE_SAM_MODELS (models/sam by default). The original SAM's bigger
+encoders (ViT-B, ViT-H; the script can export them too) were tried in the
+tool and gave no better outlines, at 9 s and 46 s per view.
 Find Tissue (Annotations menu) outlines the tissue on the whole slide, the
 glass around it, or both, as shapes of the classes "Tissue" and "Background"
 (one undo step). It works on a picture of the slide 2,048 px across (4,096 at

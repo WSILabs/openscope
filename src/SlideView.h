@@ -164,6 +164,11 @@ public:
 
 signals:
     void viewChanged();
+    // Before the slide changes or closes (and before the view goes): let go
+    // of the old one.
+    void slideAboutToChange();
+    // Any mouse press, before the view or tool handles it.
+    void pressed();
     void cursorMoved(QPointF slidePos);
     void filesDropped(QStringList paths);  // local files and folders
     // Esc that neither the tool nor the view used (MainWindow leaves full screen).

@@ -179,12 +179,24 @@ ToolOptionsBar::ToolOptionsBar(AnnotationTool* tool, SlideView* view, QWidget* p
     m_wandContiguous->setToolTip(tr("Only pixels connected to the click; off: every matching pixel on screen"));
     m_pages[WandPage] = addWidget(page(this, {new QLabel(tr("Tolerance:")), m_wandTolerance, new QLabel(tr("Sample:")), m_wandSample, m_wandContiguous}));
 
+    // Smart outline.
+    m_samPrompt = new QComboBox;
+    m_samPrompt->addItem(tr("Point"), int(ToolOptions::SamPrompt::Point));
+    m_samPrompt->addItem(tr("Circle"), int(ToolOptions::SamPrompt::Circle));
+    m_samPrompt->setToolTip(tr("What SAM is asked about: the object under the pointer, or the object containing the points of a circle "
+                               "around it (steadier)"));
+    m_samSize = new QComboBox;
+    for (int sz : ToolOptions::kSamSizes) m_samSize->addItem(tr("%1 px").arg(sz), sz);
+    m_samSize->setToolTip(tr("The circle's or square's size on screen (Alt+wheel)"));
+    m_pages[SamPage] = addWidget(page(this, {new QLabel(tr("Prompt:")), m_samPrompt, new QLabel(tr("Size:")), m_samSize}));
+
     // Names for tests and style sheets.
     const std::pair<QObject*, const char*> names[] = {
         {m_brushSize, "brushSize"},   {m_brushFixed, "brushFixed"}, {m_brushEquiv, "brushEquiv"}, {m_marker, "marker"},
         {m_markerSize, "markerSize"}, {m_arrowSize, "arrowSize"},   {m_tolerance, "freehandTolerance"},
         {m_penRedraw, "penRedraw"},   {m_penSnap, "penSnap"},       {m_wandTolerance, "wandTolerance"},
-        {m_wandSample, "wandSample"}, {m_wandContiguous, "wandContiguous"}};
+        {m_wandSample, "wandSample"}, {m_wandContiguous, "wandContiguous"}, {m_samPrompt, "samPrompt"},
+        {m_samSize, "samSize"}};
     for (const auto& [o, n] : names) o->setObjectName(QLatin1String(n));
 
     using DSpin = void (QDoubleSpinBox::*)(double);
@@ -214,6 +226,10 @@ ToolOptionsBar::ToolOptionsBar(AnnotationTool* tool, SlideView* view, QWidget* p
             [this](double v) { apply([&](ToolOptions& o) { o.wandTolerance = v; }); });
     connect(m_wandSample, &QComboBox::activated, this, [this] { apply([&](ToolOptions& o) { o.wandSample = m_wandSample->currentData().toInt(); }); });
     connect(m_wandContiguous, &QCheckBox::toggled, this, [this](bool on) { apply([&](ToolOptions& o) { o.wandContiguous = on; }); });
+    connect(m_samPrompt, &QComboBox::activated, this, [this] {
+        apply([&](ToolOptions& o) { o.samPrompt = ToolOptions::SamPrompt(m_samPrompt->currentData().toInt()); });
+    });
+    connect(m_samSize, &QComboBox::activated, this, [this] { apply([&](ToolOptions& o) { o.samSizePx = m_samSize->currentData().toInt(); }); });
     for (int i = 0; i < 4; ++i) {
         ShapeWidgets& s = m_shapes[i];
         connect(s.fixed, &QCheckBox::toggled, this, [this, i](bool on) { apply([&](ToolOptions& o) { shapeSize(o, i).on = on; }); });
@@ -271,6 +287,7 @@ int ToolOptionsBar::pageFor(AnnotationTool::Mode m) {
     case T::Ellipse: return EllipsePage;
     case T::Circle: return CirclePage;
     case T::Wand: return WandPage;
+    case T::SmartOutline: return SamPage;
     case T::Select:
     case T::BoxSelect:
     case T::LassoSelect:
@@ -299,6 +316,7 @@ void ToolOptionsBar::showPage() {
     case T::Ellipse: title = tr("Ellipse"); break;
     case T::Circle: title = tr("Circle"); break;
     case T::Wand: title = tr("Magic Wand"); break;
+    case T::SmartOutline: title = tr("Smart Outline"); break;
     default: break;
     }
     m_title->setText(title);
@@ -350,6 +368,9 @@ void ToolOptionsBar::refresh() {
     m_wandTolerance->setValue(o.wandTolerance);
     m_wandSample->setCurrentIndex(std::max(0, m_wandSample->findData(o.wandSample)));
     m_wandContiguous->setChecked(o.wandContiguous);
+    m_samPrompt->setCurrentIndex(std::max(0, m_samPrompt->findData(int(o.samPrompt))));
+    m_samSize->setCurrentIndex(std::max(0, m_samSize->findData(int(o.samSizePx))));
+    m_samSize->setEnabled(o.samPrompt == ToolOptions::SamPrompt::Circle);
 
     for (int i = 0; i < 4; ++i) refreshShape(i);
     m_refreshing = false;
@@ -430,6 +451,9 @@ void ToolOptionsBar::save(const ToolOptions& o) {
     st.setValue(g + "wandTolerance", o.wandTolerance);
     st.setValue(g + "wandSample", o.wandSample);
     st.setValue(g + "wandContiguous", o.wandContiguous);
+    static const char* const kPrompts[] = {"point", "circle"};
+    st.setValue(g + "samPrompt", QLatin1String(kPrompts[int(o.samPrompt)]));
+    st.setValue(g + "samSize", o.samSizePx);
     st.setValue(g + "shapeUnit", o.shapeUnit == ToolOptions::Unit::Px ? QStringLiteral("px") : QStringLiteral("um"));
     ToolOptions c = o;
     for (int i = 0; i < 4; ++i) {
@@ -458,6 +482,9 @@ ToolOptions ToolOptionsBar::load() {
     o.wandTolerance = st.value(g + "wandTolerance", o.wandTolerance).toDouble();
     o.wandSample = st.value(g + "wandSample", o.wandSample).toInt();
     o.wandContiguous = st.value(g + "wandContiguous", o.wandContiguous).toBool();
+    const QString prompt = st.value(g + "samPrompt").toString();
+    o.samPrompt = prompt == QLatin1String("circle") ? ToolOptions::SamPrompt::Circle : ToolOptions::SamPrompt::Point;
+    o.samSizePx = st.value(g + "samSize", o.samSizePx).toDouble();
     o.shapeUnit = st.value(g + "shapeUnit").toString() == QLatin1String("px") ? ToolOptions::Unit::Px : ToolOptions::Unit::Um;
     for (int i = 0; i < 4; ++i) {
         ToolOptions::FixedSize& fs = shapeSize(o, i);

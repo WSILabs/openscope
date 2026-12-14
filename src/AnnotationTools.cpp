@@ -6,10 +6,13 @@
 #include <QPainter>
 #include <QGuiApplication>
 #include <QPainterPath>
+#include <QDir>
+#include <QUndoStack>
 #include <QTimer>
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <unordered_set>
 
@@ -236,12 +239,30 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
 // ---- tools ----------------------------------------------------------------
 
 AnnotationTool::AnnotationTool(SlideView* view, AnnotationModel* model)
-    : m_view(view), m_model(model), m_stroke(model), m_edit(view, model, this) {}
+    : m_view(view), m_model(model), m_stroke(model), m_edit(view, model, this) {
+    // Smart outline: encode the view once it has stopped moving.
+    m_samSettle = new QTimer(this);
+    m_samSettle->setSingleShot(true);
+    m_samSettle->setInterval(300);
+    connect(m_samSettle, &QTimer::timeout, this, &AnnotationTool::samUpdateField);
+    connect(view, &SlideView::viewChanged, this, [this] {
+        if (m_mode == SmartOutline) samViewChanged();
+    });
+    connect(view, &SlideView::slideAboutToChange, this, &AnnotationTool::samReset);
+}
+
+AnnotationTool::~AnnotationTool() {
+    delete m_sam;  // joins its worker before the view (and slide) go
+    m_sam = nullptr;
+}
 
 void AnnotationTool::setMode(Mode m) {
     cancel();
     m_edit.cancel();
     m_mode = m;
+    samClearPreview();
+    m_samCycle = {};
+    if (m == SmartOutline) samViewChanged();
     m_edit.setHoverFeedback(m == Select);
     m_view->setCursor(m == Select ? Qt::ArrowCursor : Qt::CrossCursor);
     if (!isBrush()) m_cursorWin = {-1, -1};
@@ -260,11 +281,21 @@ void AnnotationTool::setOptions(const ToolOptions& o) {
     m_opt.penSnap = std::max(1.0, o.penSnap);
     m_opt.wandTolerance = std::clamp(o.wandTolerance, 1.0, 100.0);
     m_opt.wandSample = std::clamp(o.wandSample | 1, 1, 15);  // odd: centered on the click
+    // The nearest preset size.
+    double best = ToolOptions::kSamSizes[0];
+    for (int sz : ToolOptions::kSamSizes)
+        if (std::abs(sz - o.samSizePx) < std::abs(best - o.samSizePx)) best = sz;
+    m_opt.samSizePx = best;
     for (ToolOptions::FixedSize* fs : {&m_opt.rect, &m_opt.square, &m_opt.ellipse, &m_opt.circle}) {
         fs->w = std::max(0.01, fs->w);
         fs->h = std::max(0.01, fs->h);
     }
-    if (!fixedSizeMode() && !isBrush()) m_cursorWin = {-1, -1};
+    if (!fixedSizeMode() && !isBrush() && m_mode != Wand && m_mode != SmartOutline) m_cursorWin = {-1, -1};
+    // Smart outline: a new prompt shape gets a new preview.
+    if (m_mode == SmartOutline) {
+        samClearPreview();
+        m_samHoverWin = {-100, -100};
+    }
     m_view->invalidateOverlay();
 }
 
@@ -418,7 +449,12 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
         return true;
     }
     case Wand:
+        m_cursorWin = e->position();
         runWand(p, e->modifiers());
+        return true;
+    case SmartOutline:
+        m_cursorWin = e->position();
+        samClick(e->position(), e->modifiers());
         return true;
     case Point:
         commit(QStringLiteral("point"), QStringLiteral("Point"), {QPolygonF{p}}, tr("Point"),
@@ -480,6 +516,20 @@ bool AnnotationTool::mouseMove(QMouseEvent* e) {
     }
     if (fixedSizeMode()) {
         m_cursorWin = e->position();
+        m_view->invalidateOverlay();
+        return false;
+    }
+    if (m_mode == Wand || m_mode == SmartOutline) {
+        m_cursorWin = e->position();  // notes follow the pointer
+        // Smart outline: preview the outline under the pointer (the engine
+        // keeps only the latest request), but not right after a click,
+        // which shows what it applied.
+        if (m_mode == SmartOutline && m_samReady && !m_samClickId &&
+            QLineF(e->position(), m_samHoverWin).length() >= 2 &&
+            !(m_samCycle.field && QLineF(e->position(), m_samCycle.win).length() <= 4)) {
+            m_samHoverWin = e->position();
+            samHover(e->position());
+        }
         m_view->invalidateOverlay();
         return false;
     }
@@ -689,6 +739,11 @@ bool AnnotationTool::mouseDoubleClick(QMouseEvent* e) {
         return m_doubleClicked;
     }
     if (isAreaSelect()) return true;
+    if (m_mode == SmartOutline) {
+        // A quick second click on the same spot (stepping to the next outline).
+        if (e->button() == Qt::LeftButton) samClick(e->position(), e->modifiers());
+        return true;
+    }
     if (m_mode != Polygon || !m_drawing || e->button() != Qt::LeftButton) return true;
     finishPolygon();
     return true;
@@ -811,6 +866,219 @@ void AnnotationTool::runWand(QPointF p, Qt::KeyboardModifiers mods) {
         flash(tr("Nothing to subtract from here"));
 }
 
+// ---- smart outline ---------------------------------------------------------
+
+void AnnotationTool::samViewChanged() {
+    m_samSettle->start();
+    samClearPreview();
+    m_samHoverWin = {-100, -100};
+    m_view->invalidateOverlay();
+}
+
+void AnnotationTool::samUpdateField() {
+    m_samSettle->stop();
+    const Slide* s = m_view->slide();
+    if (m_mode != SmartOutline || !s) return;
+    if (!sam::available()) {
+        m_samError = tr("Smart outline needs its model files in %1").arg(QDir::toNativeSeparators(sam::modelDir()));
+        m_view->invalidateOverlay();
+        return;
+    }
+    // What's on screen (of the slide), from the coarsest level that still
+    // has at least SAM's 1024 px across it: finer would only be scaled down.
+    const QRectF vis = QRectF(m_view->toSlide(QPointF(0, 0)), m_view->toSlide(QPointF(m_view->width(), m_view->height()))).normalized()
+                           & QRectF(QPointF(0, 0), s->size());
+    if (vis.isEmpty()) return;
+    int level = 0;
+    for (int l = 0; l < int(s->levels().size()); ++l) {
+        const double ds = s->levels()[l].downsample;
+        if (std::max(vis.width(), vis.height()) / ds >= sam::kSide) level = l;
+    }
+    const LevelInfo& li = s->levels()[level];
+    const QRect rect = QRectF(vis.topLeft() / li.downsample, vis.bottomRight() / li.downsample).toAlignedRect() & QRect(0, 0, li.width, li.height);
+    if (rect.isEmpty()) return;
+    const SamField desc{s, level, rect};
+    if (desc == m_samDesc && m_samField) return;
+    m_samDesc = desc;
+    m_samField = ++m_samKeys;
+    m_samReady = false;
+    m_samError.clear();
+    m_samCycle = {};
+    if (!m_sam) {
+        m_sam = new sam::Engine;
+        connect(m_sam, &sam::Engine::fieldReady, this, [this](quint64 key, double) {
+            if (key != m_samField) return;
+            m_samReady = true;
+            m_samHoverWin = {-100, -100};  // preview where the pointer is now
+            if (m_cursorWin.x() >= 0 && !m_samClickId) samHover(m_cursorWin);
+            m_view->invalidateOverlay();
+        });
+        connect(m_sam, &sam::Engine::fieldFailed, this, [this](quint64 key, const QString& err) {
+            if (key != m_samField) return;
+            m_samError = err;
+            if (m_samClickId) {
+                m_samClickId = 0;
+                flash(tr("Smart outline failed: %1").arg(err));
+            }
+            m_view->invalidateOverlay();
+        });
+        connect(m_sam, &sam::Engine::decoded, this, &AnnotationTool::samResult);
+    }
+    m_sam->setField(m_samField, s, level, rect);
+    m_view->invalidateOverlay();
+}
+
+void AnnotationTool::samReset() {
+    if (m_sam) m_sam->clearField();
+    m_samSettle->stop();
+    m_samDesc = {};
+    m_samField = 0;
+    m_samReady = false;
+    m_samError.clear();
+    m_samClickId = 0;
+    m_samCycle = {};
+    samClearPreview();
+}
+
+void AnnotationTool::samClearPreview() {
+    if (m_samPreview.empty()) return;
+    m_samPreview.clear();
+    m_view->invalidateOverlay();
+}
+
+QString AnnotationTool::samStatus() const {
+    if (m_mode != SmartOutline) return {};
+    if (!m_samError.isEmpty()) return m_samError;
+    if (m_samClickId) return tr("Outlining…");
+    if (m_samField && !m_samReady) return tr("Analyzing the view…");
+    return {};
+}
+
+void AnnotationTool::samClick(QPointF win, Qt::KeyboardModifiers mods) {
+    if (!m_view->slide()) return;
+    if (!sam::available()) {
+        flash(tr("Smart outline needs its model files in %1").arg(QDir::toNativeSeparators(sam::modelDir())));
+        return;
+    }
+    // Again on the same spot, with nothing done since: the next outline.
+    QUndoStack* undo = m_model->undoStack();
+    if (m_samCycle.field && m_samCycle.field == m_samField && QLineF(m_samCycle.win, win).length() <= 4 && m_samCycle.outlines.size() > 1) {
+        if (m_samCycle.undoIndex < 0 || (undo->index() == m_samCycle.undoIndex && undo->canUndo())) {
+            if (m_samCycle.undoIndex >= 0) undo->undo();
+            samApply((m_samCycle.index + 1) % int(m_samCycle.outlines.size()));
+            return;
+        }
+    }
+    m_samCycle = {};
+    // Before the view settled: encode it now (the click waits for it).
+    if (m_samSettle->isActive() || !m_samField) samUpdateField();
+    const std::vector<QPointF> points = samPromptAt(win);
+    if (!m_samField || points.empty()) {
+        flash(tr("Click on the slide"));
+        return;
+    }
+    m_samClickId = ++m_samRequests;
+    m_samClickWin = win;
+    m_samClickMods = mods;
+    samClearPreview();
+    m_sam->decode(m_samField, m_samClickId, points, true, true);
+    m_view->invalidateOverlay();
+}
+
+std::vector<QPointF> AnnotationTool::samCirclePoints(QPointF win) const {
+    std::vector<QPointF> pts{win};
+    const double r = m_opt.samSizePx / 2;
+    for (int i = 0; i < 6; ++i) {
+        const double t = kPi / 2 + i * kPi / 3;  // the first straight up
+        pts.push_back(win + QPointF(r * std::cos(t), -r * std::sin(t)));
+    }
+    return pts;
+}
+
+std::vector<QPointF> AnnotationTool::samPromptAt(QPointF win) const {
+    const QRectF field = samFieldRect();
+    std::vector<QPointF> points;
+    if (!field.contains(m_view->toSlide(win))) return points;
+    if (m_opt.samPrompt == ToolOptions::SamPrompt::Circle) {
+        // Points off the field (the slide's edge, the window's) are left out.
+        for (const QPointF& q : samCirclePoints(win))
+            if (field.contains(m_view->toSlide(q))) points.push_back(m_view->toSlide(q));
+    } else {
+        points.push_back(m_view->toSlide(win));
+    }
+    return points;
+}
+
+void AnnotationTool::samHover(QPointF win) {
+    if (!m_sam || !m_samReady) return;
+    const std::vector<QPointF> points = samPromptAt(win);
+    if (!points.empty()) m_sam->decode(m_samField, ++m_samRequests, points, false, false);
+}
+
+QRectF AnnotationTool::samFieldRect() const {
+    const Slide* s = m_view->slide();
+    if (!s || m_samDesc.level < 0) return {};
+    const double ds = s->levels()[m_samDesc.level].downsample;
+    return QRectF(QPointF(m_samDesc.rect.topLeft()) * ds, QSizeF(m_samDesc.rect.size()) * ds);
+}
+
+void AnnotationTool::samResult(const sam::Engine::Result& r) {
+    if (r.field != m_samField || m_mode != SmartOutline) return;
+    if (r.id == m_samClickId) {
+        m_samClickId = 0;
+        if (!r.ok || r.outlines.empty()) {
+            flash(tr("No outline here"));
+            return;
+        }
+        m_samCycle = {};
+        m_samCycle.field = r.field;
+        m_samCycle.win = m_samClickWin;
+        m_samCycle.outlines = r.outlines;
+        m_samCycle.op = areaOp(m_samClickMods);
+        samApply(0);
+        return;
+    }
+    // A hover preview: only a newer one than shown, and not over a click.
+    if (r.id < m_samHoverShown || m_samClickId || m_cursorWin.x() < 0) return;
+    m_samHoverShown = r.id;
+    if (m_samCycle.field && QLineF(m_cursorWin, m_samCycle.win).length() <= 4) return;
+    m_samPreview = r.ok && !r.outlines.empty() ? r.outlines[0] : geom::MultiPolygon{};
+    m_samPreviewBounds = {};
+    for (const geom::Polygon& poly : m_samPreview)
+        if (!poly.empty()) m_samPreviewBounds = m_samPreviewBounds.united(poly[0].boundingRect());
+    m_view->invalidateOverlay();
+}
+
+void AnnotationTool::samApply(int index) {
+    using Op = areaedit::Op;
+    SamCycle& c = m_samCycle;
+    c.index = index;
+    Feature proto;
+    proto.geomType = QStringLiteral("Polygon");
+    proto.id = newFeatureId(QStringLiteral("sam"));
+    proto.properties[QStringLiteral("name")] = tr("Smart outline");
+    m_model->applyCurrentClass(proto);
+    const QString text = c.op == Op::Subtract ? tr("Subtract smart outline")
+                         : c.op == Op::Union  ? tr("Add smart outline to annotation")
+                         : c.op == Op::Clip   ? tr("Add clipped smart outline")
+                                              : tr("Add smart outline");
+    const bool changed = areaedit::apply(*m_model, c.op, c.outlines[size_t(index)], std::move(proto), text);
+    c.undoIndex = changed ? m_model->undoStack()->index() : -1;
+    samClearPreview();
+    const int n = int(c.outlines.size());
+    if (!changed && c.op == Op::Subtract) flash(tr("Nothing to subtract from here"));
+    else if (n > 1) flash(tr("Outline %1 of %2: click again for the next").arg(index + 1).arg(n));
+}
+
+void AnnotationTool::drawNote(QPainter& p, QPointF at, const QString& text) const {
+    const QRectF box(at, QSizeF(QFontMetricsF(p.font()).horizontalAdvance(text) + 14, 22));
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 160));
+    p.drawRoundedRect(box, 4, 4);
+    p.setPen(Qt::white);
+    p.drawText(box, Qt::AlignCenter, text);
+}
+
 void AnnotationTool::flash(const QString& text) {
     m_note = text;
     m_noteClock.restart();
@@ -824,6 +1092,25 @@ void AnnotationTool::flash(const QString& text) {
 }
 
 bool AnnotationTool::wheel(QWheelEvent* e) {
+    // Smart outline's circle or square: Alt+wheel steps through the sizes.
+    if (m_mode == SmartOutline && m_opt.samPrompt == ToolOptions::SamPrompt::Circle && (e->modifiers() & Qt::AltModifier)) {
+        const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+        if (d) {
+            const int* sizes = ToolOptions::kSamSizes;
+            const int n = int(std::size(ToolOptions::kSamSizes));
+            int i = int(std::find(sizes, sizes + n, int(m_opt.samSizePx)) - sizes);
+            i = std::clamp(i + (d > 0 ? 1 : -1), 0, n - 1);
+            ToolOptions o = m_opt;
+            o.samSizePx = sizes[i];
+            setOptions(o);
+            emit optionsChanged();
+        }
+        m_cursorWin = e->position();
+        flash(tr("Size %1 px").arg(int(m_opt.samSizePx)));
+        m_samHoverWin = {-100, -100};
+        samHover(m_cursorWin);
+        return true;
+    }
     if (!isBrush() || !(e->modifiers() & Qt::AltModifier)) return false;
     // Alt turns the wheel horizontal on some platforms.
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
@@ -851,7 +1138,8 @@ bool AnnotationTool::wheel(QWheelEvent* e) {
 }
 
 void AnnotationTool::leave() {
-    if (!(isBrush() || fixedSizeMode()) || m_stroke.active()) return;
+    if (m_mode == SmartOutline) samClearPreview();
+    if (!(isBrush() || fixedSizeMode() || m_mode == Wand || m_mode == SmartOutline) || m_stroke.active()) return;
     m_cursorWin = {-1, -1};
     m_view->invalidateOverlay();
 }
@@ -921,6 +1209,21 @@ QRect AnnotationTool::previewRect() const {
         if (!m_note.isEmpty()) b = b.united(QRectF(m_cursorWin + QPointF(r - 4, r - 4), QSizeF(260, 30)));
         return b.toAlignedRect();
     }
+    if (m_mode == Wand || m_mode == SmartOutline) {
+        QRectF b;
+        if (!m_samPreview.empty()) {
+            QPolygonF corners;
+            for (const QPointF& q : {m_samPreviewBounds.topLeft(), m_samPreviewBounds.topRight(), m_samPreviewBounds.bottomLeft(), m_samPreviewBounds.bottomRight()})
+                corners.append(toWin(q));
+            b = corners.boundingRect().adjusted(-4, -4, 4, 4);
+        }
+        if (m_mode == SmartOutline && m_opt.samPrompt == ToolOptions::SamPrompt::Circle && m_cursorWin.x() >= 0) {
+            const double h = m_opt.samSizePx / 2 + 6;
+            b = b.united(QRectF(m_cursorWin - QPointF(h, h), m_cursorWin + QPointF(h, h)));
+        }
+        if (m_cursorWin.x() >= 0) b = b.united(QRectF(m_cursorWin + QPointF(10, 10), QSizeF(520, 32)));
+        return b.toAlignedRect();
+    }
     if (fixedSizeMode()) {
         if (m_cursorWin.x() < 0) return {};
         QPolygonF w;
@@ -956,14 +1259,47 @@ void AnnotationTool::paintPreview(QPainter& p) {
         p.drawEllipse(m_cursorWin, r, r);
         p.setPen(QPen(c, 1.5));
         p.drawEllipse(m_cursorWin, r, r);
-        if (!m_note.isEmpty()) {
-            const QRectF box(m_cursorWin + QPointF(r, r), QSizeF(QFontMetricsF(p.font()).horizontalAdvance(m_note) + 14, 22));
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor(0, 0, 0, 160));
-            p.drawRoundedRect(box, 4, 4);
-            p.setPen(Qt::white);
-            p.drawText(box, Qt::AlignCenter, m_note);
+        if (!m_note.isEmpty()) drawNote(p, m_cursorWin + QPointF(r, r), m_note);
+        return;
+    }
+    if (m_mode == Wand || m_mode == SmartOutline) {
+        if (m_mode == SmartOutline && m_opt.samPrompt == ToolOptions::SamPrompt::Circle && m_cursorWin.x() >= 0) {
+            // The circle and its points.
+            const double h = m_opt.samSizePx / 2;
+            const QRectF sq(m_cursorWin - QPointF(h, h), m_cursorWin + QPointF(h, h));
+            const QColor c = previewColor(QGuiApplication::queryKeyboardModifiers());
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(0, 0, 0, 140), 3));
+            p.drawEllipse(sq);
+            p.setPen(QPen(c, 1.5, Qt::DashLine));
+            p.drawEllipse(sq);
+            p.setPen(QPen(QColor(0, 0, 0, 160), 1));
+            p.setBrush(c);
+            for (const QPointF& q : samCirclePoints(m_cursorWin)) p.drawEllipse(q, 2.5, 2.5);
         }
+        if (!m_samPreview.empty()) {
+            QPainterPath path;
+            for (const geom::Polygon& poly : m_samPreview)
+                for (const QPolygonF& ring : poly) {
+                    QPolygonF w;
+                    w.reserve(ring.size());
+                    for (const QPointF& q : ring) w.append(toWin(q));
+                    path.addPolygon(w);
+                    path.closeSubpath();
+                }
+            const QColor c = previewColor(QGuiApplication::queryKeyboardModifiers());
+            QColor fill = c;
+            fill.setAlpha(40);
+            p.fillPath(path, fill);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(0, 0, 0, 140), 3.5));
+            p.drawPath(path);
+            p.setPen(QPen(c, 1.5));
+            p.drawPath(path);
+        }
+        if (m_cursorWin.x() < 0) return;
+        const QString note = !m_note.isEmpty() ? m_note : samStatus();
+        if (!note.isEmpty()) drawNote(p, m_cursorWin + QPointF(14, 14), note);
         return;
     }
     if (fixedSizeMode()) {

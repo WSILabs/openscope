@@ -72,6 +72,15 @@ PaddleOCR, (c) PaddlePaddle Authors, under the Apache License 2.0
 where it comes from). Built into openscope-qt.exe, unmodified.
 
 
+Smart outline model
+-------------------
+MobileSAM (models\mobilesam_encoder.onnx, models\mobilesam_decoder.onnx),
+(c) the MobileSAM authors, under the Apache License 2.0
+(LICENSES\Apache-2.0.txt; LICENSES\onnxruntime\MobileSAM.txt says where it
+comes from). Converted to ONNX from the official weights, with the image
+encoder's channel normalization written as equivalent 1x1 convolutions.
+
+
 libwsireader.dll
 ----------------
 libwsireader is the C library of wsireader, (c) Toby C. Cornish, with the

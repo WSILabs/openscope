@@ -94,6 +94,7 @@ SlideView::SlideView() {
 }
 
 SlideView::~SlideView() {
+    emit slideAboutToChange();  // tools reading it let go
     m_loader.reset();  // join workers before the slide goes away
     m_annPainter.reset();
     releaseRhi();
@@ -102,6 +103,7 @@ SlideView::~SlideView() {
 // ---- slide and view state -------------------------------------------------
 
 void SlideView::setSlide(std::unique_ptr<Slide> slide) {
+    emit slideAboutToChange();
     stopMotion();
     m_atFit = false;
     m_loader.reset();
@@ -1019,6 +1021,7 @@ void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* q
 // ---- input ----------------------------------------------------------------
 
 void SlideView::mousePressEvent(QMouseEvent* e) {
+    emit pressed();
     stopMotion();  // a click catches a fling or zoom where it is
     if (e->button() == Qt::LeftButton && navigatorRect().contains(e->position())) {
         m_navDragging = true;

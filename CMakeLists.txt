@@ -39,6 +39,7 @@ qt_add_library(openscope_core STATIC
     src/Icons.cpp src/Icons.h
     src/LabelOrientation.cpp src/LabelOrientation.h
     src/MainWindow.cpp src/MainWindow.h
+    src/Sam.cpp src/Sam.h
     src/Slide.cpp src/Slide.h
     src/SlideGallery.cpp src/SlideGallery.h
     src/SlideLayerPainter.cpp src/SlideLayerPainter.h
@@ -125,3 +126,25 @@ add_custom_command(TARGET openscope-qt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope-qt>")
+
+# Smart outline's MobileSAM models (src/Sam.h), made by tools/sam_export.py.
+# Not downloaded yet: point OPENSCOPE_SAM_MODELS at a folder holding
+# mobilesam_encoder.onnx and mobilesam_decoder.onnx (default: models/sam in
+# the source tree, which git ignores). They're copied to <build>/models, the
+# "models" folder beside the exe; without them the tool says it can't run.
+set(OPENSCOPE_SAM_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/models/sam" CACHE PATH "Folder with the MobileSAM ONNX models")
+foreach(_f mobilesam_encoder.onnx mobilesam_decoder.onnx)
+    if(EXISTS "${OPENSCOPE_SAM_MODELS}/${_f}")
+        configure_file("${OPENSCOPE_SAM_MODELS}/${_f}" "${CMAKE_BINARY_DIR}/models/${_f}" COPYONLY)
+    else()
+        message(STATUS "Smart outline: no ${_f} in ${OPENSCOPE_SAM_MODELS}; the tool won't run")
+    endif()
+endforeach()
+
+# MobileSAM spike (not shipped): click-to-outline timing and quality.
+option(OPENSCOPE_SAM_SPIKE "Build tools/sam_spike (MobileSAM spike)" OFF)
+if(OPENSCOPE_SAM_SPIKE)
+    qt_add_executable(sam_spike tools/sam_spike.cpp)
+    target_link_libraries(sam_spike PRIVATE openscope_core)
+    add_dependencies(sam_spike test_annotations)
+endif()

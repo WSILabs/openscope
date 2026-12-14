@@ -11,6 +11,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QMainWindow>
+#include <QWindow>
+#include <QAction>
 
 #include <QClipboard>
 #include <QDir>
@@ -29,6 +32,7 @@
 #include "Slide.h"
 #include "SlideGallery.h"
 #include "Tissue.h"
+#include "Sam.h"
 #include "Wand.h"
 #include "LabelOrientation.h"
 #include "SlideView.h"
@@ -107,6 +111,9 @@ private slots:
     void tissueDialog();
     void wandCore();
     void wandTool();
+    void samCore();
+    void samTool();
+    void toolOptionsTyping();
     void manyHoles();
     void displayCache();
     void quPathRoundTrip();
@@ -1775,6 +1782,90 @@ void TestAnnotations::wandTool() {
     QCOMPARE(m.featureCount(), size_t(0));
 }
 
+// Smart outline without the model: masks from the 256 grid, and the order
+// candidates are offered in.
+void TestAnnotations::samCore() {
+    using sam::kLow;
+    sam::Candidates c;
+    c.logits.assign(size_t(4) * kLow * kLow, -5.f);
+    auto fill = [&](int k, QRect cells) {
+        for (int y = cells.top(); y <= cells.bottom(); ++y)
+            for (int x = cells.left(); x <= cells.right(); ++x) c.logits[(size_t(k) * kLow + y) * kLow + x] = 5.f;
+    };
+    // A 1024 x 512 image covers 256 x 128 grid cells. 1: a small object;
+    // 2: nearly the same; 3: almost the whole image, SAM's favorite.
+    fill(1, QRect(100, 50, 40, 40));
+    fill(2, QRect(100, 50, 40, 41));
+    fill(3, QRect(0, 0, 250, 128));
+    c.iou[1] = 0.90f;
+    c.iou[2] = 0.95f;
+    c.iou[3] = 0.99f;
+    QCOMPARE(sam::rank(c, 1024, 512), (std::vector<int>{2, 3}));  // 1 is 2's twin; 3 goes last
+    // Big by area alone (not touching three sides), and an empty candidate.
+    std::fill(c.logits.begin() + size_t(1) * kLow * kLow, c.logits.end(), -5.f);
+    fill(1, QRect(5, 5, 200, 100));
+    fill(2, QRect(60, 60, 10, 10));
+    QCOMPARE(sam::rank(c, 1024, 512), (std::vector<int>{2, 1}));
+    // The mask: cell (x, y) covers image px 4x..4x+3.
+    const std::vector<uint8_t> m = sam::mask(c, 2, 1024, 512);
+    QCOMPARE(m.size(), size_t(1024 * 512));
+    QCOMPARE(int(m[size_t(260) * 1024 + 260]), 1);
+    QCOMPARE(int(m[size_t(100) * 1024 + 100]), 0);
+    size_t n = 0;
+    for (uint8_t v : m) n += v;
+    QVERIFY(qAbs(double(n) - 40 * 40) < 200);
+    QVERIFY(sam::rank(sam::Candidates{}, 1024, 512).empty());
+}
+
+// Smart outline on a real slide (needs the models next to the test).
+void TestAnnotations::samTool() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    if (!sam::available()) QSKIP("no MobileSAM models in build/models");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::SmartOutline);
+    // Clicked before the view settled: it's encoded first, then outlined.
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(400, 300));
+    QTRY_COMPARE_WITH_TIMEOUT(m.featureCount(), size_t(1), 30000);
+    const FeatureId id = m.layers()[0].features[0];
+    const Feature* f = m.feature(id);
+    QCOMPARE(f->name(), QString("Smart outline"));
+    QVERIFY(f->id.startsWith("sam_"));
+    QVERIFY(geom::isArea(*f));
+    QVERIFY(geom::area(geom::fromFeature(*f)) > 0);
+    const double first = geom::area(geom::fromFeature(*f));
+    const int steps = m.undoStack()->count();
+    // Again on the same spot: the next outline replaces it (when there is one).
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(400, 300));
+    QTRY_VERIFY_WITH_TIMEOUT(m.featureCount() == 2 || geom::area(geom::fromFeature(*m.feature(m.layers()[0].features[0]))) != first, 10000);
+    if (m.featureCount() == 1) QCOMPARE(m.undoStack()->count(), steps);
+    while (m.undoStack()->canUndo()) m.undoStack()->undo();
+    QCOMPARE(m.featureCount(), size_t(0));
+    ToolOptions o = tool.options();
+    o.samSizePx = 90;  // the nearest preset: 96
+    tool.setOptions(o);
+    QCOMPARE(tool.options().samSizePx, 96.0);
+    // The circle: one outline for its seven points; Alt+wheel steps the size.
+    o = tool.options();
+    o.samPrompt = ToolOptions::SamPrompt::Circle;
+    tool.setOptions(o);
+    QWheelEvent wheel(QPointF(400, 300), view->mapToGlobal(QPointF(400, 300)), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::AltModifier,
+                      Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(view.get(), &wheel);
+    QCOMPARE(tool.options().samSizePx, 128.0);
+    m.setSelected(0);
+    QTest::mouseClick(view.get(), Qt::LeftButton, {}, QPoint(400, 300));
+    QTRY_COMPARE_WITH_TIMEOUT(m.featureCount(), size_t(1), 10000);
+    QVERIFY(geom::area(geom::fromFeature(*m.feature(m.layers()[0].features[0]))) > 0);
+    m.undoStack()->undo();
+    // Closing the slide while a field is being read or encoded.
+    view->setViewport({12000, 12000, 0.5});
+    QTest::qWait(350);
+    view->setSlide(nullptr);
+}
+
 // Shapes with many holes (the wand makes them): holes go to the right
 // exterior, and it stays fast (Clipper's PolyTree took seconds here).
 void TestAnnotations::manyHoles() {
@@ -3120,6 +3211,47 @@ void TestAnnotations::toolOptionsPages() {
     }
     tool.setMode(T::Polygon);
     QVERIFY(!bar.hasOptions());
+}
+
+// A number typed into the options bar applies with Enter, or when the field
+// loses the focus (MainWindow takes it for the slide on a click), even with
+// the numbered tool keys (1-9) in the window.
+void TestAnnotations::toolOptionsTyping() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    TestSettings settings;
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    QMainWindow win;
+    auto* bar = new ToolOptionsBar(&tool, view.get());
+    win.addToolBar(bar);
+    int fired = 0;
+    for (int k = 1; k <= 9; ++k) {
+        auto* a = new QAction(&win);
+        a->setShortcut(QKeySequence(Qt::Key(Qt::Key_0 + k)));
+        QObject::connect(a, &QAction::triggered, [&] { ++fired; });
+        win.addAction(a);
+    }
+    auto* canvas = new QWidget;
+    canvas->setFocusPolicy(Qt::StrongFocus);
+    win.setCentralWidget(canvas);
+    win.resize(1600, 300);
+    win.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&win));
+    tool.setMode(AnnotationTool::Brush);
+    QCoreApplication::processEvents();
+    auto* square = child<QDoubleSpinBox>(*bar, "brushSize");
+    square->setFocus();
+    square->selectAll();
+    QTest::keyClicks(square, "250");
+    QTest::keyClick(square, Qt::Key_Return);
+    QCOMPARE(fired, 0);
+    QCOMPARE(tool.options().brushPx, 250.0);
+    square->setFocus();
+    square->selectAll();
+    QTest::keyClicks(square, "77");
+    canvas->setFocus();
+    QCOMPARE(tool.options().brushPx, 77.0);
 }
 
 void TestAnnotations::toolOptionsApply() {

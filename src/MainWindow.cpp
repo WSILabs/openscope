@@ -294,6 +294,10 @@ MainWindow::MainWindow() {
                               "Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch. "
                               "Brush (B) paints into the selected shape, the eraser cuts, Nudge Border pushes the border; Alt+wheel sizes the brush. "
                               "Magic wand (W) picks the area around a click whose color is like it, at the level on screen; its tolerance is on the tool options bar. "
+                              "Smart outline (in the wand's flyout) outlines the object under a click with MobileSAM: it reads the view once it stops moving, "
+                              "shows the outline under the pointer, and a click applies it; click again on the same spot for the next outline it found. "
+                              "On the tool options bar, Prompt: Circle asks for the object containing points spread over a circle around the pointer "
+                              "(Alt+wheel sizes it). "
                               "Hold or right-click a tool for its versions; pressing its key again cycles them. "
 
                               "Annotations are saved automatically for each slide; export them to share.<br><br>"
@@ -315,6 +319,13 @@ MainWindow::MainWindow() {
     statusBar()->addPermanentWidget(m_iccLabel);
 
     connect(m_view, &SlideView::viewChanged, this, &MainWindow::updateStatus);
+    // Clicking the slide doesn't take the keyboard focus from a widget by
+    // itself (it's a native window in a container), so a number typed into
+    // the tool options bar without Enter would never be applied. Take it, so
+    // the field applies it first.
+    connect(m_view, &SlideView::pressed, this, [this] {
+        if (!m_canvas->hasFocus()) m_canvas->setFocus();
+    });
     connect(m_view, &SlideView::cursorMoved, this, [this](QPointF p) {
         m_cursor = p;
         updateStatus();
@@ -1069,7 +1080,9 @@ void MainWindow::buildAnnotationUi() {
                            {T::Eraser, false, QT_TR_NOOP("Eraser"), "eraser"},
                            {T::Nudge, false, QT_TR_NOOP("Nudge Border"), "hand"}}},
         {Qt::Key_W, false, {{T::Wand, false, QT_TR_NOOP("Magic Wand"), "wand-magic-sparkles"},
-                            {T::Wand, true, QT_TR_NOOP("Magic Wand (Subtract)"), "wand-magic-sparkles"}}},
+                            {T::Wand, true, QT_TR_NOOP("Magic Wand (Subtract)"), "wand-magic-sparkles"},
+                            {T::SmartOutline, false, QT_TR_NOOP("Smart Outline"), "object-ungroup"},
+                            {T::SmartOutline, true, QT_TR_NOOP("Smart Outline (Subtract)"), "object-ungroup"}}},
     };
     int number = 0;
     for (const ToolSlot& slot : toolSlots) {
