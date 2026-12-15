@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <QLabel>
 #include <QMainWindow>
+#include <QPointer>
 
 #include <atomic>
 #include <functional>
@@ -30,6 +31,7 @@ class ClassesPanel;
 class QMenu;
 class SlideGallery;
 class GalleryDock;
+class QuickReferenceDialog;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -73,6 +75,7 @@ protected:
     void keyPressEvent(QKeyEvent* e) override;
 
 private:
+    QPointer<QuickReferenceDialog> m_quickRef;  // Help > Quick Reference, while open
     // Normal window; full screen with all the chrome (F11); full screen with
     // just the canvas (Shift+F11). Esc returns to Normal from either.
     enum class Screen { Normal, Full, ViewerOnly };

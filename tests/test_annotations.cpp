@@ -11,6 +11,9 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSet>
+#include <QDirIterator>
+#include <QRegularExpression>
 #include <QMainWindow>
 #include <QWindow>
 #include <QAction>
@@ -22,6 +25,7 @@
 #include <QGuiApplication>
 #include <QStandardPaths>
 
+#include "AboutDialog.h"
 #include "AnnotationTools.h"
 #include "Annotations.h"
 #include "AppPaths.h"
@@ -40,6 +44,7 @@
 #include "ToolOptionsBar.h"
 
 #include <QCheckBox>
+#include <QTextBrowser>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QPushButton>
@@ -111,6 +116,7 @@ private slots:
     void tissueDialog();
     void wandCore();
     void wandTool();
+    void aboutDialog();
     void samCore();
     void samTool();
     void toolOptionsTyping();
@@ -3178,6 +3184,77 @@ T* child(QWidget& w, const char* name) {
 }
 
 }  // namespace
+
+// Help > About: the versions and places, and Copy Details; Quick Reference.
+void TestAnnotations::aboutDialog() {
+    AboutDialog d(QStringLiteral("D3D11 / Test GPU"));
+    QStringList names;
+    for (const auto& [name, value] : d.details()) {
+        names << name;
+        QVERIFY2(!value.isEmpty(), qPrintable(name));
+    }
+    for (const char* n : {"Version", "Qt", "libwsireader", "ONNX Runtime", "wsi-annotations", "Graphics", "Settings", "Annotations"})
+        QVERIFY2(names.contains(QLatin1String(n)), n);
+    const QString text = d.detailsText();
+    QVERIFY(text.contains(QStringLiteral("Graphics: D3D11 / Test GPU")));
+    QVERIFY(text.contains(QStringLiteral("Qt: ") + QLatin1String(qVersion())));
+    QVERIFY(text.contains(QStringLiteral("libwsireader: v")));
+    child<QPushButton>(d, "copyDetails")->click();
+    QCOMPARE(QGuiApplication::clipboard()->text(), text);
+    // The notices, filled in by CMake beside the exe (here, the tests').
+    QVERIFY(child<QPushButton>(d, "notices")->isEnabled());
+    QFile nf(AboutDialog::noticesFile());
+    QVERIFY(nf.open(QIODevice::ReadOnly));
+    const QString notices = QString::fromUtf8(nf.readAll());
+    QVERIFY(notices.startsWith(QStringLiteral("OpenScope-qt ")));
+    QVERIFY(notices.contains(QStringLiteral("Qt ") + QLatin1String(qVersion())));
+    QVERIFY(notices.contains(QStringLiteral("Statically linked C libraries:")));
+    QVERIFY2(!QRegularExpression(QStringLiteral("@[A-Z_]+@")).match(notices).hasMatch(), "a placeholder left unfilled");
+    // The LICENSES folder beside it (CMake assembles it, as a release has it):
+    // every file the notices name is there, and every file there is named.
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    QSet<QString> named;
+    for (auto it = QRegularExpression(QStringLiteral(R"re(LICENSES\\[\w.\-\\]*[\w])re")).globalMatch(notices); it.hasNext();) {
+        const QString ref = QDir::fromNativeSeparators(it.next().captured());
+        named.insert(ref);
+        QVERIFY2(QFileInfo::exists(appDir.filePath(ref)), qPrintable(ref));
+    }
+    QDirIterator files(appDir.filePath(QStringLiteral("LICENSES")), QDir::Files, QDirIterator::Subdirectories);
+    int count = 0;
+    while (files.hasNext()) {
+        const QString rel = appDir.relativeFilePath(files.next());
+        QVERIFY2(named.contains(rel), qPrintable(rel + QStringLiteral(" isn't in the notices")));
+        ++count;
+    }
+    QVERIFY(count > 20);
+    // Shown with working links: web addresses always, license files where they are.
+    QTemporaryDir app;
+    QDir(app.path()).mkpath("LICENSES/onnxruntime");
+    QFile lf(app.filePath("LICENSES/onnxruntime/LICENSE.txt"));
+    QVERIFY(lf.open(QIODevice::WriteOnly));
+    lf.close();
+    const QString html = AboutDialog::linkify(QStringLiteral(R"(see (https://fontawesome.com), and LICENSES\onnxruntime\LICENSE.txt; not LICENSES\none.txt. <b>)"),
+                                              app.path());
+    QVERIFY(html.contains(QStringLiteral("(<a href=\"https://fontawesome.com\">https://fontawesome.com</a>)")));
+    QVERIFY(html.contains(QStringLiteral(R"(>LICENSES\onnxruntime\LICENSE.txt</a>;)")));
+    QVERIFY(html.contains(QStringLiteral(R"(not LICENSES\none.txt.)")));  // missing: no link
+    QVERIFY(html.contains(QStringLiteral("&lt;b&gt;")));
+    QVERIFY(AboutDialog::linkify(notices, app.path()).contains(QStringLiteral("<a href=\"https://doc.qt.io/qt-6/licenses-used-in-qt.html\">")));
+    QuickReferenceDialog q;
+    QVERIFY(child<QTextBrowser>(q, "reference")->toPlainText().contains(QStringLiteral("Smart outline")));
+    // OPENSCOPE_SHOT_DIR: save pictures of both, to look at.
+    if (const QString dir = qEnvironmentVariable("OPENSCOPE_SHOT_DIR"); !dir.isEmpty()) {
+        d.show();
+        q.show();
+        QCoreApplication::processEvents();
+        d.grab().save(QDir(dir).filePath("about.png"));
+        q.grab().save(QDir(dir).filePath("reference.png"));
+        AboutDialog::showNotices(&d);
+        QCoreApplication::processEvents();
+        for (QWidget* w : QApplication::topLevelWidgets())
+            if (w->isVisible() && w->windowTitle() == QLatin1String("Third-Party Notices")) w->grab().save(QDir(dir).filePath("notices.png"));
+    }
+}
 
 void TestAnnotations::toolOptionsPages() {
     using T = AnnotationTool;

@@ -37,8 +37,9 @@ wsi-annotations
 Annotation file reading and writing, (c) Toby C. Cornish, the
 maker of OpenScope, commit @WSIANNOTATIONS_VERSION@. Its license is in
 LICENSES\wsi-annotations\LICENSE.txt.
-Statically linked, with yyjson (MIT) and pugixml (MIT), whose license texts
-are in LICENSES\wsi-annotations\.
+Statically linked, with:
+    yyjson (MIT)                LICENSES\wsi-annotations\yyjson-LICENSE.txt
+    pugixml (MIT)               LICENSES\wsi-annotations\pugixml-LICENSE.txt
 
 
 Clipper2
@@ -84,8 +85,9 @@ encoder's channel normalization written as equivalent 1x1 convolutions.
 libwsireader.dll
 ----------------
 libwsireader is the C library of wsireader, (c) Toby C. Cornish, with the
-components below linked in. Its LICENSE and NOTICE are in
-LICENSES\libwsireader\, and each component's license text is in
-LICENSES\libwsireader\licenses\.
+components below linked in. Its license and notice are
+LICENSES\libwsireader\LICENSE and LICENSES\libwsireader\NOTICE (the notice
+says what it derives from opentile and tifffile). Each component's license
+text is listed below.
 
 @LIBWSIREADER_COMPONENTS@

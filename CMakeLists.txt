@@ -21,6 +21,7 @@ include(cmake/onnxruntime.cmake)
 
 # Everything but main() goes in a static library shared with the tests.
 qt_add_library(openscope_core STATIC
+    src/AboutDialog.cpp src/AboutDialog.h
     src/Annotations.cpp src/Annotations.h
     src/AnnotationIO.cpp src/AnnotationIO.h
     src/AnnotationTools.cpp src/AnnotationTools.h
@@ -51,6 +52,14 @@ qt_add_library(openscope_core STATIC
     src/Wand.cpp src/Wand.h
 )
 target_include_directories(openscope_core PUBLIC src)
+# For Help > About: which wsi-annotations this build has.
+if(WSIANNOTATIONS_SOURCE_DIR)
+    set(_wa_about "local checkout")
+else()
+    string(SUBSTRING "${WSIANNOTATIONS_COMMIT}" 0 7 _wa_about)
+    string(APPEND _wa_about " (spec 1.0)")
+endif()
+target_compile_definitions(openscope_core PRIVATE OPENSCOPE_WSIANNOTATIONS_VERSION="${_wa_about}")
 qt_add_shaders(openscope_core "shaders"
     PREFIX "/shaders"
     FILES shaders/tile.vert shaders/tile.frag
@@ -61,6 +70,12 @@ qt_add_resources(openscope_core "icons"
     PREFIX "/icons"
     BASE "resources/icons"
     FILES ${ICON_FILES}
+)
+# The app icon as SVG (About), from the same source as openscope.ico.
+qt_add_resources(openscope_core "appicon"
+    PREFIX "/app"
+    BASE "resources"
+    FILES resources/openscope.svg
 )
 # The label orientation model (cmake/onnxruntime.cmake).
 qt_add_resources(openscope_core "models"
@@ -83,6 +98,89 @@ if(NOT OPENSCOPE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
     message(FATAL_ERROR "OPENSCOPE_VERSION=${OPENSCOPE_VERSION} doesn't start with major.minor.patch")
 endif()
 set(OPENSCOPE_VERSION_NUMERIC "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+
+# THIRD-PARTY-NOTICES.txt beside the exe (Help > About shows it; package.sh
+# ships it): licenses/THIRD-PARTY-NOTICES.txt with this build's versions
+# and libwsireader's components filled in.
+# The license files under libwsireader's licenses/<group>/, as lines of
+# "    name   LICENSES\libwsireader\licenses\<group>\<file>" (a folder per
+# component holding LICENSE, or a .txt per component).
+function(_notice_lines group out)
+    set(_root "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses/${group}")
+    file(GLOB_RECURSE _files RELATIVE "${_root}" "${_root}/*")
+    list(SORT _files)
+    set(_text "")
+    foreach(_f ${_files})
+        get_filename_component(_dir "${_f}" DIRECTORY)
+        if(_dir)
+            set(_name "${_dir}")
+        elseif(_f MATCHES "\\.txt$")
+            string(REGEX REPLACE "\\.txt$" "" _name "${_f}")
+        else()
+            set(_name "${group}")  # licenses/<component>/LICENSE
+        endif()
+        string(REPLACE "/" "\\" _path "LICENSES/libwsireader/licenses/${group}/${_f}")
+        string(LENGTH "${_name}" _len)
+        if(_len LESS 28)
+            math(EXPR _n "28 - ${_len}")
+            string(REPEAT " " ${_n} _pad)
+        else()
+            set(_pad "  ")
+        endif()
+        string(APPEND _text "    ${_name}${_pad}${_path}\n")
+    endforeach()
+    set(${out} "${_text}" PARENT_SCOPE)
+endfunction()
+file(STRINGS "${CMAKE_BINARY_DIR}/libwsireader-licenses/VERSION" _wr_ver LIMIT_COUNT 1)
+file(STRINGS "${CMAKE_BINARY_DIR}/wsiannotations-licenses/VERSION" WSIANNOTATIONS_VERSION LIMIT_COUNT 1)
+set(LIBWSIREADER_COMPONENTS "  libwsireader ${_wr_ver}, from wsireader")
+_notice_lines(vcpkg _lines)
+string(APPEND LIBWSIREADER_COMPONENTS "\n  Statically linked C libraries:\n${_lines}")
+_notice_lines(go _lines)
+string(APPEND LIBWSIREADER_COMPONENTS "\n  Go runtime and modules:\n${_lines}")
+# Any other group: code it derives from (opentile, tifffile; see its NOTICE).
+file(GLOB _wr_groups RELATIVE "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses" "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses/*")
+set(_derived "")
+foreach(_g ${_wr_groups})
+    if(NOT _g STREQUAL "vcpkg" AND NOT _g STREQUAL "go")
+        _notice_lines(${_g} _lines)
+        string(APPEND _derived "${_lines}")
+    endif()
+endforeach()
+if(_derived)
+    string(APPEND LIBWSIREADER_COMPONENTS "\n  Code it derives from:\n${_derived}")
+endif()
+string(REGEX REPLACE "\n+$" "" LIBWSIREADER_COMPONENTS "${LIBWSIREADER_COMPONENTS}")
+set(VERSION "${OPENSCOPE_VERSION}")
+set(QT_VERSION "${Qt6_VERSION}")
+set(QT_MINOR "${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR}")
+set(QT_MAJOR "${Qt6_VERSION_MAJOR}")
+configure_file(licenses/THIRD-PARTY-NOTICES.txt "${CMAKE_BINARY_DIR}/THIRD-PARTY-NOTICES.txt" @ONLY NEWLINE_STYLE CRLF)
+# ... and the LICENSES folder it refers to, as a release has it (package.sh
+# copies this one), so the notices' links work in a dev build too.
+set(_lic "${CMAKE_BINARY_DIR}/LICENSES")
+file(REMOVE_RECURSE "${_lic}")
+foreach(_pair
+        "${CMAKE_CURRENT_SOURCE_DIR}/licenses/Qt-LGPL-3.0.txt|Qt-LGPL-3.0.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/licenses/Qt-GPL-3.0.txt|Qt-GPL-3.0.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/licenses/Apache-2.0.txt|Apache-2.0.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/LICENSE-FontAwesome.txt|FontAwesome-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/onnxruntime-licenses/LICENSE|onnxruntime/LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/onnxruntime-licenses/ThirdPartyNotices.txt|onnxruntime/ThirdPartyNotices.txt"
+        "${CMAKE_BINARY_DIR}/onnxruntime-licenses/PP-LCNet_x1_0_doc_ori.txt|onnxruntime/PP-LCNet_x1_0_doc_ori.txt"
+        "${CMAKE_BINARY_DIR}/onnxruntime-licenses/MobileSAM.txt|onnxruntime/MobileSAM.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/clipper2-LICENSE.txt|Clipper2-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/LICENSE|wsi-annotations/LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/yyjson-LICENSE.txt|wsi-annotations/yyjson-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/pugixml-LICENSE.txt|wsi-annotations/pugixml-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/libwsireader-licenses/LICENSE|libwsireader/LICENSE"
+        "${CMAKE_BINARY_DIR}/libwsireader-licenses/NOTICE|libwsireader/NOTICE")
+    string(REPLACE "|" ";" _p "${_pair}")
+    list(GET _p 0 _from)
+    list(GET _p 1 _to)
+    configure_file("${_from}" "${_lic}/${_to}" COPYONLY)
+endforeach()
+file(COPY "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses" DESTINATION "${_lic}/libwsireader")
 
 qt_add_executable(openscope-qt WIN32 src/main.cpp)
 target_link_libraries(openscope-qt PRIVATE openscope_core)

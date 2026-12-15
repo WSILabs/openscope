@@ -79,51 +79,17 @@ else
 fi
 cp "$CRT"/{msvcp140.dll,msvcp140_1.dll,msvcp140_2.dll,vcruntime140.dll,vcruntime140_1.dll} "$OUT/"
 
-# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt. libwsireader's come from its
-# release archive (CMake stages them in build/libwsireader-licenses).
-LIC="$OUT/LICENSES"
-mkdir -p "$LIC"
-cp licenses/Qt-LGPL-3.0.txt licenses/Qt-GPL-3.0.txt licenses/Apache-2.0.txt "$LIC/"
-# ONNX Runtime and the label orientation model (CMake stages them in
-# build/onnxruntime-licenses).
-ORTLIC=build/onnxruntime-licenses
-if [ ! -f "$ORTLIC/VERSION" ]; then
-    echo "package.sh: no $ORTLIC (configure with CMake first)" >&2
+# Licenses: LICENSES\ and THIRD-PARTY-NOTICES.txt, as CMake assembles them
+# beside the exe (from licenses/ and the archives' license files), so the
+# app's notices and their links are the same in a dev build.
+if [ ! -f build/THIRD-PARTY-NOTICES.txt ] || [ ! -d build/LICENSES ]; then
+    echo "package.sh: no build/THIRD-PARTY-NOTICES.txt or build/LICENSES (configure with CMake first)" >&2
     exit 1
 fi
-mkdir -p "$LIC/onnxruntime"
-cp "$ORTLIC/LICENSE" "$LIC/onnxruntime/LICENSE.txt"
-cp "$ORTLIC/ThirdPartyNotices.txt" "$ORTLIC/PP-LCNet_x1_0_doc_ori.txt" "$ORTLIC/MobileSAM.txt" "$LIC/onnxruntime/"
-# wsi-annotations and the code vendored in it (CMake stages them in
-# build/wsiannotations-licenses).
-WALIC=build/wsiannotations-licenses
-if [ ! -f "$WALIC/VERSION" ]; then
-    echo "package.sh: no $WALIC (configure with CMake first)" >&2
-    exit 1
-fi
-cp "$WALIC/clipper2-LICENSE.txt" "$LIC/Clipper2-LICENSE.txt"
-mkdir -p "$LIC/wsi-annotations"
-cp "$WALIC/LICENSE" "$LIC/wsi-annotations/LICENSE.txt"
-cp "$WALIC/yyjson-LICENSE.txt" "$WALIC/pugixml-LICENSE.txt" "$LIC/wsi-annotations/"
-cp resources/icons/LICENSE-FontAwesome.txt "$LIC/FontAwesome-LICENSE.txt"
-WRLIC=build/libwsireader-licenses
-if [ ! -f "$WRLIC/VERSION" ]; then
-    echo "package.sh: no $WRLIC (configure with CMake first)" >&2
-    exit 1
-fi
-mkdir -p "$LIC/libwsireader"
-cp -r "$WRLIC"/{LICENSE,NOTICE,licenses} "$LIC/libwsireader/"
-names() { for f in "$1"/*.txt; do [ -e "$f" ] && basename "$f" .txt; done | paste -sd, - | sed 's/,/, /g'; }
-components="  libwsireader $(tr -d '\r\n' < "$WRLIC/VERSION"), from wsireader (LICENSE, NOTICE)
-  Statically linked C libraries: $(names "$WRLIC/licenses/vcpkg")
-  Go runtime and modules: $(names "$WRLIC/licenses/go")"
-QT_VERSION="$(basename "$(dirname "$QT_DIR")")"   # .../Qt/6.10.3/msvc2022_64
-COMPONENTS="$components" awk -v ortver="$(tr -d '\r\n' < "$ORTLIC/VERSION")" -v waver="$(tr -d '\r\n' < "$WALIC/VERSION")" -v ver="$VERSION" -v qt="$QT_VERSION" \
-    -v qtminor="${QT_VERSION%.*}" -v qtmajor="${QT_VERSION%%.*}" '
-    /^@LIBWSIREADER_COMPONENTS@$/ { print ENVIRON["COMPONENTS"]; next }
-    { gsub(/@VERSION@/, ver); gsub(/@QT_VERSION@/, qt); gsub(/@QT_MINOR@/, qtminor);
-      gsub(/@QT_MAJOR@/, qtmajor); gsub(/@WSIANNOTATIONS_VERSION@/, waver); gsub(/@ONNXRUNTIME_VERSION@/, ortver); print }' \
-    licenses/THIRD-PARTY-NOTICES.txt | sed 's/$/\r/' > "$OUT/THIRD-PARTY-NOTICES.txt"
+cp -r build/LICENSES "$OUT/"
+# THIRD-PARTY-NOTICES.txt: CMake fills in the template with this build's
+# versions and libwsireader's components (the app shows the same file).
+cp build/THIRD-PARTY-NOTICES.txt "$OUT/"
 
 # Windows' own tar (bsdtar) writes the zip with forward slashes, which every
 # unzip reads; Windows PowerShell 5.1's Compress-Archive writes backslashes.

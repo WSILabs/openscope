@@ -43,6 +43,7 @@
 #include <functional>
 #include <iterator>
 
+#include "AboutDialog.h"
 #include "AnnotationTools.h"
 #include "AppPaths.h"
 #include "Autosave.h"
@@ -277,35 +278,21 @@ MainWindow::MainWindow() {
 
     // Help
     QMenu* help = menuBar()->addMenu(tr("&Help"));
-    help->addAction(tr("&About"), this, [this] {
-        QMessageBox::about(this, tr("About OpenScope"),
-                           tr("<b>OpenScope</b> %1 (Qt prototype)<br>Whole-slide image viewer by WSILabs.<br><br>"
-                              "Drag to pan (flick to coast), wheel to zoom, Home to fit, [ and ] for the 2/4/10/20/40× objectives. "
-                              "F11: full screen; Shift+F11: viewer only; Esc leaves either. Open slides with Ctrl+O or drag and drop; Open Folder (Ctrl+Shift+O) adds a folder's slides to the Gallery; Ctrl+PgDn / Ctrl+PgUp step through the open slides, Ctrl+W closes one and Ctrl+Shift+W all. "
-                              "Preferences (Ctrl+,) has inertia, smooth zoom and wheel direction.<br>"
-                              "Annotations: pick a tool on the left toolbar (V P L A G R C F B, or 1–9; M and O for box and lasso select); the middle button always pans. Polygon: click vertices, "
-                              "double-click, Enter or click the first vertex to finish; Backspace removes the last vertex. "
-                              "Click to select, Ctrl+click to add or remove, Shift+drag for a box, Ctrl+A for all; Delete removes. Esc cancels. "
-                              "Drag a selected shape to move it (arrow keys nudge); drag its vertex handles, Shift+drag or double-click an edge to add a vertex, "
-                              "Alt+click one to remove it. Ctrl+T scales and rotates. Cut, copy, paste and duplicate work as usual. "
-                              "Box select (M) and lasso select (O) pick the shapes inside (Shift adds, Alt takes away); their vertex versions "
-                              "pick vertices, which move, nudge and delete together. "
-                              "Polygon, rectangle, square, ellipse, circle and freehand: Shift adds to the selected shape, Alt subtracts (or use the subtract version), "
-                              "Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch. "
-                              "Brush (B) paints into the selected shape, the eraser cuts, Nudge Border pushes the border; Alt+wheel sizes the brush. "
-                              "Magic wand (W) picks the area around a click whose color is like it, at the level on screen; its tolerance is on the tool options bar. "
-                              "Smart outline (in the wand's flyout) outlines the object under a click with MobileSAM: it reads the view once it stops moving, "
-                              "shows the outline under the pointer, and a click applies it; click again on the same spot for the next outline it found. "
-                              "On the tool options bar, Prompt: Circle asks for the object containing points spread over a circle around the pointer "
-                              "(Alt+wheel sizes it). "
-                              "Hold or right-click a tool for its versions; pressing its key again cycles them. "
-
-                              "Annotations are saved automatically for each slide; export them to share.<br><br>"
-                              "Icons: <a href=\"https://fontawesome.com\">Font Awesome Free</a> by Fonticons, Inc., CC BY 4.0.<br><br>%2")
-                               .arg(QCoreApplication::applicationVersion(),
-                                    apppaths::portable()
-                                        ? tr("Portable: settings and annotations are kept in %1.").arg(QDir::toNativeSeparators(apppaths::dataDir()).toHtmlEscaped())
-                                        : tr("Annotations are kept in %1.").arg(QDir::toNativeSeparators(autosave::folder()).toHtmlEscaped())));
+    QAction* refAct = help->addAction(tr("&Quick Reference"), this, [this] {
+        // Kept open beside the slide while working; one at a time.
+        if (!m_quickRef) {
+            m_quickRef = new QuickReferenceDialog(this);
+            m_quickRef->setAttribute(Qt::WA_DeleteOnClose);
+        }
+        m_quickRef->show();
+        m_quickRef->raise();
+        m_quickRef->activateWindow();
+    });
+    refAct->setShortcut(QKeySequence::HelpContents);  // F1
+    help->addSeparator();
+    help->addAction(tr("&About OpenScope"), this, [this] {
+        AboutDialog d(m_view->adapterInfo(), this);
+        d.exec();
     });
 
     // Status bar

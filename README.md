@@ -180,7 +180,11 @@ can instead detect each label's turn with a small built-in model (PaddleOCR's
 PP-LCNet document orientation classifier, Apache-2.0, run by ONNX Runtime, MIT;
 about 50 ms a label), falling back to the format's rule when it isn't sure. N toggles the navigator (click or drag on it
 to move). F11 is full screen, Shift+F11 full screen with only the slide (no
-menus, toolbars or panels), and Esc leaves either. The window size and the
+menus, toolbars or panels), and Esc leaves either. Help → Quick Reference
+(F1) lists the mouse and keyboard controls; Help → About OpenScope shows the
+version, what it's built on (Qt, libwsireader, ONNX Runtime, wsi-annotations,
+the models), the graphics adapter, and where settings and annotations are
+kept, with Copy Details for bug reports. The window size and the
 arrangement of docks and toolbars (drag a dock onto another to tab them) are
 remembered between runs. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
