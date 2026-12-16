@@ -18,6 +18,7 @@ struct LevelInfo {
     // Stored tiles overlap (BIF frames, bordered DZI/SZI): read display tiles
     // with wr_tile_stitched, which composites/crops them into a clean grid.
     bool stitched = false;
+    uint64_t handle = 0;  // wr_level (owned by the slide, valid until wr_close)
 };
 
 // A DICOM whole-slide series, as libwsireader lists it.
