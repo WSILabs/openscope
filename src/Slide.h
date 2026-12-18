@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QColor>
 #include <QImage>
 #include <QString>
 #include <QVector>
@@ -9,6 +10,8 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 struct LevelInfo {
     int width = 0, height = 0;    // level size in pixels
@@ -20,6 +23,35 @@ struct LevelInfo {
     bool stitched = false;
     uint64_t handle = 0;  // wr_level (owned by the slide, valid until wr_close)
 };
+
+// One fluorescence channel: a gray plane of the slide's (first) pyramid.
+struct ChannelInfo {
+    QString name;        // from the file; "" when it gives none
+    int bits = 8;        // bits per stored sample: 8 or 16
+    int bitsStored = 8;  // significant bits (e.g. 12 of 16)
+    QColor fileColor;    // the display color the file gives; invalid if none
+    // What the file says about it (filters, wavelengths, exposure...), as
+    // wsireader reports it ("leica.excitation_filter", "dicom.illumination_wavelength_nm").
+    std::vector<std::pair<QString, QString>> properties;
+};
+
+// How a channel shows in the composite, as wsireader's wr_channel_display:
+// a sample x maps to v = clamp((x - start) / (end - start), 0, 1) (or, when
+// end <= start, 1 at or above end, else 0), which adds v * color.
+struct ChannelDisplay {
+    int channel = 0;
+    QColor color;
+    bool visible = true;
+    double start = 0, end = 255;  // display window, in stored sample units
+    double min = 0, max = 255;    // data range (what a window slider spans)
+    bool operator==(const ChannelDisplay& o) const {
+        return channel == o.channel && color == o.color && visible == o.visible && start == o.start && end == o.end && min == o.min && max == o.max;
+    }
+};
+
+// How visible channels combine: added per component (saturating; OMERO's
+// sum) or the largest per component ("lighten").
+enum class ChannelCombine { Add, Max };
 
 // A DICOM whole-slide series, as libwsireader lists it.
 struct DicomSeries {
@@ -74,13 +106,48 @@ public:
     const QByteArray& iccProfile() const { return m_icc; }
 
     // Decodes tile (x, y) of `level` to RGBA8 at the level's full tile size.
-    // Thread-safe. Returns a null image and sets `error` on failure.
+    // For a fluorescence slide, the composite of its channels as they're
+    // shown (display()). Thread-safe. Returns a null image and sets `error`
+    // on failure.
     QImage decodeTile(int level, int x, int y, QString* error = nullptr) const;
 
     // The pixels of `rect` (in `level`'s own pixel coordinates; parts
-    // outside the slide are white) in RGBA8, color-managed when that's on.
-    // Thread-safe. Null (and `error` set) on failure.
+    // outside the slide are white, black on a fluorescence slide) in RGBA8,
+    // color-managed when that's on; a fluorescence slide's composite as
+    // shown. Thread-safe. Null (and `error` set) on failure.
     QImage readRegion(int level, const QRect& rect, QString* error = nullptr) const;
+
+    // ---- fluorescence channels ----
+    // A fluorescence slide: its pyramid's planes are gray channels (8- or
+    // 16-bit) rather than one RGB plane. Brightfield slides have none.
+    bool isFluorescence() const { return !m_channels.empty(); }
+    const std::vector<ChannelInfo>& channels() const { return m_channels; }
+    // Tile (x, y) of `level` of one channel, as stored: Grayscale8 or
+    // Grayscale16 (Qt's native-endian uint16, the file's units) at the
+    // level's full tile size, 0 outside the image. Thread-safe.
+    QImage decodeChannelTile(int channel, int level, int x, int y, QString* error = nullptr) const;
+    // The samples of `rect` (in `level`'s pixels; 0 outside the image) of one
+    // channel, as stored (Grayscale8 / Grayscale16). Thread-safe.
+    QImage readChannelRegion(int channel, int level, const QRect& rect, QString* error = nullptr) const;
+    // How the channel's samples spread over [lo, hi] in `bins` equal bins,
+    // from the overview level (overviewLevel()). Empty on failure.
+    std::vector<quint32> channelHistogram(int channel, double lo, double hi, int bins) const;
+    // wsireader's defaults: the file's color (else a fixed palette), the
+    // window from the 0.1st to the 99.9th percentile of the coarsest level,
+    // every channel visible. Add for up to 7 channels, Max beyond (adding
+    // many turns everything white), as wsireader's thumbnail does.
+    const std::vector<ChannelDisplay>& displayDefaults() const { return m_displayDefaults; }
+    ChannelCombine defaultCombine() const { return m_channels.size() <= 7 ? ChannelCombine::Add : ChannelCombine::Max; }
+    // How the channels are shown now (the view and the composite reads).
+    // Thread-safe.
+    std::vector<ChannelDisplay> display() const;
+    ChannelCombine combine() const;
+    void setDisplay(std::vector<ChannelDisplay> display, ChannelCombine combine);
+    // The composite as shown, of the whole slide, fitted into maxSide (RGBA8).
+    QImage compositeImage(int maxSide) const;
+    // ... of the level-0 rect `src`, resampled to `out` (RGBA8), as
+    // wsireader renders it (wr_render_composite). Black outside the image.
+    QImage compositeRegion(const QRectF& src, QSize out, QString* error = nullptr) const;
 
     // Small pictures of the whole slide for the slide gallery, fitted into
     // maxSide x maxSide, in RGBA8. Null when the slide has none.
@@ -114,6 +181,15 @@ public:
 private:
     Slide() = default;
     void readSlideCenterOffset();
+    bool openChannels(QString* error);
+
+    std::vector<ChannelInfo> m_channels;
+    std::vector<std::vector<uint64_t>> m_channelLevels;  // [channel][level]: wr_level
+    int m_z = 0;  // the focal plane shown: the nominal one
+    std::vector<ChannelDisplay> m_displayDefaults;
+    mutable std::mutex m_displayMu;
+    std::vector<ChannelDisplay> m_display;
+    ChannelCombine m_combine = ChannelCombine::Add;
     uint64_t m_handle = 0;  // wr_slide; 0 = none
     QString m_path;
     QVector<LevelInfo> m_levels;

@@ -15,6 +15,7 @@
 #include <QVBoxLayout>
 
 #include "Geometry.h"
+#include "VisibilityEye.h"
 #include "PropertiesPanel.h"
 
 namespace {
@@ -76,6 +77,7 @@ void OrderTree::dropEvent(QDropEvent* e) {
 
 LayersPanel::LayersPanel(AnnotationModel* model, QWidget* parent) : QWidget(parent), m_model(model) {
     m_tree = new OrderTree;
+    useEyeForChecks(m_tree, 0);  // visibility: an eye, not a checkbox
     m_tree->setColumnCount(4);
     m_tree->setHeaderLabels({tr("Layer"), tr("Lock"), tr("Shapes"), tr("Area")});
     m_tree->header()->setStretchLastSection(false);
@@ -149,7 +151,7 @@ LayersPanel::LayersPanel(AnnotationModel* model, QWidget* parent) : QWidget(pare
         if (!m_refreshing) emit selectedLayersChanged();
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) {
-        if (col == 0) m_tree->editItem(it, 0);
+        if (col == 0 && !eyeJustClicked(m_tree)) m_tree->editItem(it, 0);
     });
     connect(m_tree, &OrderTree::reordered, this, [this] {
         std::vector<LayerId> order;  // the tree shows the top layer first
@@ -307,6 +309,7 @@ void LayersPanel::contextMenu(QPoint pos) {
 
 ClassesPanel::ClassesPanel(AnnotationModel* model, QWidget* parent) : QWidget(parent), m_model(model) {
     m_tree = new OrderTree;
+    useEyeForChecks(m_tree, 0);  // visibility: an eye, not a checkbox
     m_tree->setColumnCount(4);
     m_tree->setHeaderLabels({tr("Class"), tr("Key"), tr("Shapes"), tr("Area")});
     m_tree->header()->setStretchLastSection(false);
@@ -359,7 +362,7 @@ ClassesPanel::ClassesPanel(AnnotationModel* model, QWidget* parent) : QWidget(pa
         if (!m_refreshing) m_model->setCurrentClass(m_current->currentData().toString());
     });
     connect(m_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* it, int col) {
-        if (col == 0 && !isUnclassifiedRow(it)) m_tree->editItem(it, 0);
+        if (col == 0 && !isUnclassifiedRow(it) && !eyeJustClicked(m_tree)) m_tree->editItem(it, 0);
     });
     connect(m_tree, &OrderTree::reordered, this, [this] {
         std::vector<PathClass> order;

@@ -35,12 +35,16 @@ qt_add_library(openscope_core STATIC
     src/AreaEdit.cpp src/AreaEdit.h
     src/Operations.cpp src/Operations.h
     src/LayerClassPanels.cpp src/LayerClassPanels.h
+    src/VisibilityEye.cpp src/VisibilityEye.h
     src/Bench.cpp src/Bench.h
     src/CrashHandler.cpp src/CrashHandler.h
     src/Icons.cpp src/Icons.h
     src/LabelOrientation.cpp src/LabelOrientation.h
     src/MainWindow.cpp src/MainWindow.h
     src/Sam.cpp src/Sam.h
+    src/ChannelsPanel.cpp src/ChannelsPanel.h
+    src/ChannelProbe.cpp src/ChannelProbe.h
+    src/GpuMemory.cpp src/GpuMemory.h
     src/Slide.cpp src/Slide.h
     src/SlideGallery.cpp src/SlideGallery.h
     src/SlideLayerPainter.cpp src/SlideLayerPainter.h
@@ -62,7 +66,7 @@ endif()
 target_compile_definitions(openscope_core PRIVATE OPENSCOPE_WSIANNOTATIONS_VERSION="${_wa_about}")
 qt_add_shaders(openscope_core "shaders"
     PREFIX "/shaders"
-    FILES shaders/tile.vert shaders/tile.frag
+    FILES shaders/tile.vert shaders/tile.frag shaders/channel.vert shaders/channel.frag
 )
 # Toolbar icons: Font Awesome Free 7.3.1 SVGs (CC BY 4.0), as in wsi-viewer.
 file(GLOB ICON_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" resources/icons/*.svg)
@@ -88,7 +92,7 @@ target_link_libraries(openscope_core PUBLIC Qt6::Widgets Qt6::Gui Qt6::GuiPrivat
 
 if(MSVC)
     target_compile_options(openscope_core PUBLIC /W4 /permissive- /utf-8 /Zi)
-    target_link_libraries(openscope_core PUBLIC dbghelp)
+    target_link_libraries(openscope_core PUBLIC dbghelp dxgi)
 endif()
 
 # The release version (CI passes the tag's, e.g. 0.1.0 or 0.1.0-rc1): shown in

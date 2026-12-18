@@ -10,6 +10,7 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <cmath>
 
 // Slides are read from their default plane: pyramid 0, channel 0, the
 // nominal focal plane (multi-pyramid formats such as Leica SCN or OME-TIFF
@@ -153,7 +154,206 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     const double w0 = s->m_levels[0].width;
     for (auto& l : s->m_levels) l.downsample = w0 / l.width;
     if (si.format == WR_FORMAT_NDPI) s->readSlideCenterOffset();
+    // A gray default plane: a fluorescence slide, one plane per channel.
+    if (pi.samples == 1 && !s->openChannels(error)) return nullptr;
     return s;
+}
+
+bool Slide::openChannels(QString* error) {
+    auto fail = [&] {
+        if (error) *error = lastReaderError();
+        m_channels.clear();
+        return false;
+    };
+    wr_pyramid_info yi{};
+    yi.struct_size = sizeof yi;
+    if (wr_pyramid_info_get(m_handle, 0, &yi) != WR_OK) return fail();
+    m_z = yi.nominal_focal_plane;
+    for (int32_t c = 0; c < yi.channel_count; ++c) {
+        wr_channel_info ci{};
+        ci.struct_size = sizeof ci;
+        wr_plane plane = 0;
+        wr_plane_info pi{};
+        pi.struct_size = sizeof pi;
+        if (wr_channel_info_get(m_handle, 0, c, &ci) != WR_OK || wr_plane_get(m_handle, 0, c, m_z, &plane) != WR_OK ||
+            wr_plane_info_get(plane, &pi) != WR_OK)
+            return fail();
+        if (pi.samples != 1 || (pi.bits != 8 && pi.bits != 16) || pi.level_count != int32_t(m_levels.size())) {
+            if (error) *error = QStringLiteral("channel %1 isn't an 8- or 16-bit gray plane like the others").arg(c);
+            m_channels.clear();
+            return false;
+        }
+        ChannelInfo info;
+        info.name = QString::fromUtf8(ci.name, qsizetype(qstrnlen(ci.name, sizeof ci.name)));
+        if (ci.has_color) info.fileColor = QColor(ci.color_rgb[0], ci.color_rgb[1], ci.color_rgb[2]);
+        info.bits = pi.bits;
+        info.bitsStored = ci.bits_stored > 0 ? ci.bits_stored : pi.bits;
+        std::vector<uint64_t> levels;
+        for (int32_t i = 0; i < pi.level_count; ++i) {
+            wr_level lv = 0;
+            if (wr_level_get(plane, i, &lv) != WR_OK) return fail();
+            levels.push_back(lv);
+        }
+        m_channels.push_back(info);
+        m_channelLevels.push_back(std::move(levels));
+    }
+    // Each channel's properties and full name, from the metadata JSON.
+    size_t len = 0;
+    if (wr_metadata_json(m_handle, nullptr, 0, &len) == WR_OK && len > 0) {
+        QByteArray buf(qsizetype(len) + 1, '\0');
+        if (wr_metadata_json(m_handle, buf.data(), size_t(buf.size()), &len) == WR_OK) {
+            buf.resize(qsizetype(len));
+            const QJsonArray pyramids = QJsonDocument::fromJson(buf).object().value(QLatin1String("pyramids")).toArray();
+            const QJsonArray chans = pyramids.isEmpty() ? QJsonArray() : pyramids.at(0).toObject().value(QLatin1String("channels")).toArray();
+            for (qsizetype c = 0; c < chans.size() && c < qsizetype(m_channels.size()); ++c) {
+                const QJsonObject o = chans.at(c).toObject();
+                const QString full = o.value(QLatin1String("name")).toString();
+                if (!full.isEmpty()) m_channels[size_t(c)].name = full;  // the C struct cuts at 63 bytes
+                const QJsonObject props = o.value(QLatin1String("properties")).toObject();
+                for (auto it = props.begin(); it != props.end(); ++it)
+                    m_channels[size_t(c)].properties.push_back({it.key(), it.value().toVariant().toString()});
+            }
+        }
+    }
+    int32_t n = 0;
+    if (wr_display_defaults(m_handle, 0, m_z, nullptr, 0, &n) != WR_OK || n != int32_t(m_channels.size())) return fail();
+    std::vector<wr_channel_display> d(static_cast<size_t>(n));
+    for (auto& e : d) e.struct_size = sizeof e;
+    if (wr_display_defaults(m_handle, 0, m_z, d.data(), n, &n) != WR_OK) return fail();
+    for (const wr_channel_display& e : d) {
+        ChannelDisplay cd;
+        cd.channel = e.channel;
+        cd.color = QColor(e.color_rgb[0], e.color_rgb[1], e.color_rgb[2]);
+        cd.visible = e.visible != 0;
+        cd.start = e.start;
+        cd.end = e.end;
+        cd.min = e.min;
+        cd.max = e.max;
+        m_displayDefaults.push_back(cd);
+    }
+    m_display = m_displayDefaults;
+    m_combine = defaultCombine();
+    return true;
+}
+
+std::vector<ChannelDisplay> Slide::display() const {
+    std::lock_guard<std::mutex> lk(m_displayMu);
+    return m_display;
+}
+
+ChannelCombine Slide::combine() const {
+    std::lock_guard<std::mutex> lk(m_displayMu);
+    return m_combine;
+}
+
+void Slide::setDisplay(std::vector<ChannelDisplay> display, ChannelCombine combine) {
+    std::lock_guard<std::mutex> lk(m_displayMu);
+    m_display = std::move(display);
+    m_combine = combine;
+}
+
+QImage Slide::decodeChannelTile(int channel, int level, int x, int y, QString* error) const {
+    if (channel < 0 || channel >= int(m_channels.size()) || level < 0 || level >= m_levels.size()) return {};
+    const LevelInfo& l = m_levels[level];
+    const int bits = m_channels[size_t(channel)].bits;
+    QImage img(l.tileW, l.tileH, bits == 16 ? QImage::Format_Grayscale16 : QImage::Format_Grayscale8);
+    wr_decode_opts opts{};
+    opts.struct_size = sizeof opts;
+    opts.samples = 1;
+    opts.bits = bits;
+    wr_pixels out{};
+    out.struct_size = sizeof out;
+    out.data = img.bits();
+    out.capacity = size_t(img.sizeInBytes());
+    out.stride = int32_t(img.bytesPerLine());
+    const wr_level lv = m_channelLevels[size_t(channel)][size_t(level)];
+    const int st = l.stitched ? wr_tile_stitched(lv, x, y, &opts, &out) : wr_tile_decoded(lv, x, y, &opts, &out);
+    if (st != WR_OK) {
+        if (error) *error = lastReaderError();
+        return {};
+    }
+    if (out.width != l.tileW || out.height != l.tileH) img = img.copy(0, 0, out.width, out.height);
+    return img;
+}
+
+QImage Slide::readChannelRegion(int channel, int level, const QRect& rect, QString* error) const {
+    if (channel < 0 || channel >= int(m_channels.size()) || level < 0 || level >= m_levels.size() || rect.isEmpty()) return {};
+    const int bits = m_channels[size_t(channel)].bits;
+    QImage img(rect.size(), bits == 16 ? QImage::Format_Grayscale16 : QImage::Format_Grayscale8);
+    wr_decode_opts opts{};
+    opts.struct_size = sizeof opts;
+    opts.samples = 1;
+    opts.bits = bits;
+    wr_pixels out{};
+    out.struct_size = sizeof out;
+    out.data = img.bits();
+    out.capacity = size_t(img.sizeInBytes());
+    out.stride = int32_t(img.bytesPerLine());
+    if (wr_read_region(m_channelLevels[size_t(channel)][size_t(level)], rect.x(), rect.y(), rect.width(), rect.height(), &opts, &out) != WR_OK) {
+        if (error) *error = lastReaderError();
+        return {};
+    }
+    return img;
+}
+
+std::vector<quint32> Slide::channelHistogram(int channel, double lo, double hi, int bins) const {
+    const int level = overviewLevel();
+    const LevelInfo& l = m_levels[level];
+    const QImage img = readChannelRegion(channel, level, QRect(0, 0, l.width, l.height));
+    if (img.isNull() || bins < 1 || !(hi > lo)) return {};
+    std::vector<quint32> h(size_t(bins), 0);
+    const double scale = bins / (hi - lo);
+    const bool wide = img.format() == QImage::Format_Grayscale16;
+    for (int y = 0; y < img.height(); ++y) {
+        const uchar* row = img.constScanLine(y);
+        for (int x = 0; x < img.width(); ++x) {
+            const double v = wide ? reinterpret_cast<const quint16*>(row)[x] : row[x];
+            const int b = int((v - lo) * scale);
+            if (b >= 0 && b < bins) ++h[size_t(b)];
+            else if (b >= bins && v <= hi) ++h[size_t(bins - 1)];
+        }
+    }
+    return h;
+}
+
+QImage Slide::compositeRegion(const QRectF& src, QSize out, QString* error) const {
+    if (out.isEmpty() || src.isEmpty()) return {};
+    const std::vector<ChannelDisplay> d = display();
+    std::vector<wr_channel_display> wd(d.size());
+    for (size_t i = 0; i < d.size(); ++i) {
+        wr_channel_display& e = wd[i];
+        e.struct_size = sizeof e;
+        e.channel = d[i].channel;
+        e.color_rgb[0] = uint8_t(d[i].color.red());
+        e.color_rgb[1] = uint8_t(d[i].color.green());
+        e.color_rgb[2] = uint8_t(d[i].color.blue());
+        e.visible = d[i].visible;
+        e.start = d[i].start;
+        e.end = d[i].end;
+        e.min = d[i].min;
+        e.max = d[i].max;
+    }
+    QImage rgb(out, QImage::Format_RGB888);
+    wr_pixels px{};
+    px.struct_size = sizeof px;
+    px.data = rgb.bits();
+    px.capacity = size_t(rgb.sizeInBytes());
+    px.stride = int32_t(rgb.bytesPerLine());
+    const int64_t x0 = int64_t(std::floor(src.left())), y0 = int64_t(std::floor(src.top()));
+    const int64_t w = std::max<int64_t>(1, int64_t(std::ceil(src.right())) - x0), h = std::max<int64_t>(1, int64_t(std::ceil(src.bottom())) - y0);
+    const int32_t mode = combine() == ChannelCombine::Max ? WR_COMBINE_MAX : WR_COMBINE_ADD;
+    if (wr_render_composite(m_handle, 0, m_z, x0, y0, w, h, out.width(), out.height(), wd.data(), int32_t(wd.size()), mode, &px) != WR_OK) {
+        if (error) *error = lastReaderError();
+        return {};
+    }
+    return rgb.convertToFormat(QImage::Format_RGBA8888);
+}
+
+QImage Slide::compositeImage(int maxSide) const {
+    if (!isFluorescence()) return {};
+    const QSizeF s = size();
+    const QSize out = s.scaled(maxSide, maxSide, Qt::KeepAspectRatio).toSize().expandedTo(QSize(1, 1));
+    return compositeRegion(QRectF(QPointF(0, 0), s), out, nullptr);
 }
 
 int Slide::overviewLevel() const {
@@ -168,6 +368,11 @@ Slide::~Slide() {
 
 QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
     const LevelInfo& l = m_levels[level];
+    if (isFluorescence()) {
+        const int w = std::min(l.tileW, l.width - x * l.tileW), h = std::min(l.tileH, l.height - y * l.tileH);
+        const double d = l.downsample;
+        return compositeRegion(QRectF(x * l.tileW * d, y * l.tileH * d, w * d, h * d), QSize(w, h), error);
+    }
     QImage img(l.tileW, l.tileH, QImage::Format_RGBA8888);
     wr_decode_opts opts{};
     opts.struct_size = sizeof opts;
@@ -207,6 +412,10 @@ bool Slide::setColorManagement(bool enable) {
 
 QImage Slide::readRegion(int level, const QRect& rect, QString* error) const {
     if (rect.isEmpty() || level < 0 || level >= m_levels.size()) return {};
+    if (isFluorescence()) {
+        const double d = m_levels[level].downsample;
+        return compositeRegion(QRectF(rect.x() * d, rect.y() * d, rect.width() * d, rect.height() * d), rect.size(), error);
+    }
     QImage img(rect.size(), QImage::Format_RGBA8888);
     wr_decode_opts opts{};
     opts.struct_size = sizeof opts;
@@ -278,6 +487,7 @@ QImage Slide::overviewImage(int maxSide, const std::atomic<bool>* cancel) const 
 }
 
 QImage Slide::storedThumbnail(int maxSide) const {
+    if (isFluorescence()) return {};  // the channels' composite stands for it
     wr_slide_info si{};
     si.struct_size = sizeof si;
     if (wr_slide_info_get(m_handle, &si) != WR_OK) return {};

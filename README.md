@@ -133,7 +133,7 @@ pugixml's).
 ## Running
 
 ```
-openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N]
+openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N] [--channels N]
              [--bench tour|pan] [--out results.json]
 ```
 
@@ -144,6 +144,33 @@ and the folder of data beside it: open the `.mrxs`. A DICOM series is a folder: 
 (Ctrl+Shift+O), drop the folder on the window, or pass it as `slide`. BIF
 frames and bordered DZI/SZI tiles overlap; they're read through
 `wr_tile_stitched`, which composites them into a clean grid.
+
+**Fluorescence**: multichannel fluorescence slides (OME-TIFF, Leica SCN and
+DICOM, 8- or 16-bit channels) open as channels, combined on the GPU: each
+visible channel's tiles are uploaded as one-channel textures and blended
+with its color and display window, so changing those redraws at once,
+without reading the slide again. The math is wsireader's composite
+(`wr_render_composite`), so the view, navigator and thumbnails agree; tools
+that read pixels (wand, Smart Outline, Find Tissue) see the composite as
+shown. The Channels dock (shown when such a slide opens; View → Channels)
+has, per channel, an eye to show or hide it, its color, its name and its
+value under the pointer, and its display window: a slider drawn over the
+channel's histogram (from the overview level), with the start and end to
+type in on either side (double-click the slider for the default). Above
+them: Add or Max to combine them (Max by default past seven channels, where
+adding turns everything white), All / None / Reset; a row's context menu
+has Show Only This Channel. The status bar shows the visible channels'
+values under the pointer (the first four; all of them in its tooltip), read
+from the level on screen. Each visible channel is read and kept separately,
+so the dock warns when more than eight are shown. Settings are remembered
+per slide. Slide Info lists the channels with their bit depth, color and
+what the file says of them (Leica SCN filters and exposure, DICOM optical
+paths). Focal planes (Z-stacks) show the nominal plane.
+
+`tools/make_multiplex.py` writes a large synthetic multiplex OME-TIFF (40
+16-bit channels by default) for performance work, and `--channels N` shows
+only the first N channels of a fluorescence slide, so `--bench tour|pan`
+can be compared across channel counts.
 
 **Slide gallery**: the Gallery lists every open slide, however it was
 opened, as a card with its label image, thumbnail and name, plus how many
@@ -188,7 +215,9 @@ kept, with Copy Details for bug reports. The window size and the
 arrangement of docks and toolbars (drag a dock onto another to tab them) are
 remembered between runs. File → Preferences
 (Ctrl+,) turns inertia and smooth zoom off, inverts the wheel (ImageScope's
-direction) and sets the GPU tile cache. Annotation tools
+direction) and sets the GPU tile cache, which is held under what the GPU
+can use without stalling (on an integrated GPU, its dedicated memory: past
+it the driver pages and frames take seconds). Annotation tools
 are on the left toolbar (V P L A G R C F as in wsi-viewer, B for the
 brushes, or 1–9; M and O for box and lasso select; I to measure; W for the
 magic wand). A tool with a small
@@ -327,6 +356,7 @@ items say why in their tooltip; locked shapes are left alone.
 ```
 set OPENSCOPE_TEST_SLIDE=path\to\any.svs   :: for the tool tests
 set WSIANNOTATIONS_CORPUS=<wsi-annotations checkout>\corpus   :: optional: its fetched slides, for the NDPI offset test
+set OPENSCOPE_TEST_FLUOR=a.ome.tiff;b.ome.tif   :: optional: fluorescence slides (e.g. wsireader's LuCa-7color_crop, XT375_crop)
 build\test_annotations.exe
 ```
 

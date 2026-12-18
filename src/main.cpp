@@ -1,6 +1,6 @@
 // OpenScope (Qt prototype): a native whole-slide-image viewer.
 //
-// usage: openscope-qt [slide] [--view x,y,scale] [--icc]
+// usage: openscope-qt [slide] [--view x,y,scale] [--icc] [--channels N]
 //                     [--bench tour|pan] [--out results.json]
 #include <QApplication>
 #include <QCommandLineParser>
@@ -77,7 +77,8 @@ int main(int argc, char** argv) {
     QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("Initial view: x,y as fractions of the slide, and scale"), QStringLiteral("x,y,scale"));
     QCommandLineOption iccOpt(QStringLiteral("icc"), QStringLiteral("Start with ICC color management on"));
     QCommandLineOption annOpt(QStringLiteral("annotations"), QStringLiteral("Load a GeoJSON/wsi-viewer file, or N synthetic polygons"), QStringLiteral("file|N"));
-    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt, annOpt});
+    QCommandLineOption chanOpt(QStringLiteral("channels"), QStringLiteral("Fluorescence: show only the first N channels (benchmarks)"), QStringLiteral("N"));
+    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt, annOpt, chanOpt});
     cli.process(app);
 
     const QStringList pos = cli.positionalArguments();
@@ -134,6 +135,14 @@ int main(int argc, char** argv) {
 
             else if (!w.annotations()->importFile(cli.value(annOpt), &aerr)) std::fprintf(stderr, "annotations: %s\n", qPrintable(aerr));
           }
+          if (cli.isSet(chanOpt) && w.view()->slide()->isFluorescence()) {
+            const int n = cli.value(chanOpt).toInt();
+            Slide* s = w.view()->slide();
+            std::vector<ChannelDisplay> d = s->display();
+            for (size_t i = 0; i < d.size(); ++i) d[i].visible = int(i) < n;
+            s->setDisplay(d, s->combine());
+            w.view()->channelsChanged();
+          }
           if (cli.isSet(viewOpt)) {
             const QStringList v = cli.value(viewOpt).split(QLatin1Char(','));
             if (v.size() == 3) {
@@ -147,6 +156,7 @@ int main(int argc, char** argv) {
         if (!bench.isEmpty()) {
             runner = std::make_unique<Bench>(w.view(), bench == QLatin1String("tour") ? Bench::Tour : Bench::Pan, cli.value(outOpt));
             runner->extra[QStringLiteral("annotations")] = double(w.annotations()->featureCount());
+            runner->extra[QStringLiteral("channelsShown")] = double(w.view()->shownChannels());
             Bench* b = runner.get();
             w.view()->onFrame = [b] { b->step(); };
         }

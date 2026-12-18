@@ -134,6 +134,8 @@ void Bench::finish() {
     o["engine"] = "native/qt-rhi";
     o["backend"] = "libwsireader (wsireader)";
     o["adapter"] = m_view->adapterInfo();
+    o["gpuCacheMB"] = double(m_view->gpuBudget() >> 20);  // in effect: the preference, capped by the GPU
+    o["gpuCapMB"] = double(m_view->gpuCap() >> 20);
     o["colorManaged"] = m_view->slide()->colorManaged();
     o["viewport"] = QJsonArray{m_view->width(), m_view->height(), m_view->devicePixelRatio()};
     o["valid"] = true;

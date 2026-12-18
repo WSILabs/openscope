@@ -12,6 +12,13 @@
 // Viewport semantics match wsi-viewer so benchmarks are comparable: `scale`
 // is logical pixels per level-0 pixel, and the target level is the finest
 // level whose downsample is <= 1/scale (with a 0.15 deadband).
+//
+// A fluorescence slide is drawn from its channels: each visible channel's
+// tiles are uploaded as one-channel textures (R8, or R16 for 16-bit) and
+// combined on the GPU, up to four per draw, with the slide's display
+// settings (Slide::display), so changing a color or window redraws without
+// reading anything again. A tile position is drawn once every visible
+// channel has its tile there; until then the coarser level shows.
 #pragma once
 
 #include <QCursor>
@@ -22,6 +29,7 @@
 #include <QWindow>
 #include <rhi/qrhi.h>
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <map>
@@ -95,10 +103,20 @@ public:
     bool inertia = true;       // keep panning after a fling
     bool smoothZoom = true;    // animate wheel / keyboard / button zoom
     bool invertWheel = false;  // wheel up zooms out (ImageScope's default)
+    // The tile cache: the preference, held under what the GPU will keep
+    // resident (its memory budget, which moves as other programs use it).
     void setGpuBudget(quint64 bytes);
-    quint64 gpuBudget() const { return m_gpuBudget; }
+    quint64 gpuBudget() const { return m_gpuBudget; }        // in effect
+    quint64 gpuPreference() const { return m_gpuPreference; }
+    // What the GPU allows the cache, if it says (D3D only); 0 otherwise.
+    quint64 gpuCap() const { return m_gpuCap; }
 
     bool setColorManagement(bool on);
+    // The slide's channel display settings changed (Slide::setDisplay):
+    // redraw with them, loading tiles of channels newly shown.
+    void channelsChanged();
+    // Fluorescence channels being drawn (0 for brightfield).
+    int shownChannels() const { return int(m_chanShown.size()); }
     int targetLevel() const { return m_shownTarget; }
     size_t backlog() const;
     quint64 tilesLoaded() const { return m_tilesLoaded; }
@@ -156,6 +174,10 @@ public:
     int navigatorSize = 200;
     int navigatorMargin = 20;
 
+    // Renders a frame now and returns it as shown (device pixels; null if
+    // the view isn't exposed). For tests.
+    QImage grabFrame();
+
     // Called after every rendered frame (benchmarks drive the view from it).
     std::function<void()> onFrame;
     // Keep rendering continuously (benchmarks).
@@ -194,10 +216,14 @@ private:
         quint64 bytes = 0;
         quint64 lastUsed = 0;
     };
+    enum Pipe { PipeTile, PipeChannel, PipeChannelAdd, PipeChannelMax, PipeOverlay };
     struct Draw {
         TileKey key;
         float rect[4];
         float uv[2];
+        QRhiShaderResourceBindings* srb = nullptr;
+        Pipe pipe = PipeTile;
+        int batch = -1;  // channel draws: which four of m_chanShown
     };
 
     // Offsets: slide-aligned (level-0 px, unscaled) to window-aligned, and back.
@@ -222,6 +248,11 @@ private:
     std::vector<TileKey> visibleTiles(int level) const;
     void restartLoader();
     void clearTiles();
+    void eraseTile(const TileKey& k);
+    // Channel draws for tile position k (all visible channels loaded or
+    // failed there); false if it isn't ready.
+    bool appendChannelDraws(const TileKey& k, const float rect[4], const float uv[2], std::vector<Draw>* draws);
+    QRhiShaderResourceBindings* channelBindings(const TileKey& pos, int batch, const std::array<QRhiTexture*, 4>& tex);
 
     std::unique_ptr<Slide> m_slide;
     std::unique_ptr<TileLoader> m_loader;
@@ -240,6 +271,8 @@ private:
     bool m_workPending = false;
     bool m_continuous = false;
     double m_lastRenderMs = 0;
+    bool m_grab = false;
+    QImage m_grabbed;
 
     // RHI
     std::unique_ptr<QOffscreenSurface> m_fallbackSurface;  // OpenGL only
@@ -255,6 +288,27 @@ private:
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;        // tiles (opaque)
     std::unique_ptr<QRhiGraphicsPipeline> m_overlayPipeline; // overlay (blended)
     QString m_adapterInfo;
+
+    // Fluorescence channels: the visible ones, in display order, with their
+    // color and window in the texture's normalized units.
+    struct ChanShown {
+        int channel = 0;
+        float rgb[3] = {0, 0, 0};
+        float start = 0, end = 1;
+    };
+    std::vector<ChanShown> m_chanShown;
+    bool m_chanMax = false;
+    bool m_r8 = false, m_r16 = false;  // texture formats the GPU has
+    std::unique_ptr<QRhiShaderResourceBindings> m_chanLayoutSrb;
+    std::unique_ptr<QRhiGraphicsPipeline> m_chanPipeline;     // first batch (replaces)
+    std::unique_ptr<QRhiGraphicsPipeline> m_chanAddPipeline;  // later batches, added
+    std::unique_ptr<QRhiGraphicsPipeline> m_chanMaxPipeline;  // ... or by maximum
+    struct ChanSrb {
+        std::unique_ptr<QRhiShaderResourceBindings> srb;
+        std::array<QRhiTexture*, 4> tex{};
+        quint64 lastUsed = 0;
+    };
+    std::map<std::pair<TileKey, int>, ChanSrb> m_chanSrbs;  // (position, batch)
 
     // Overlay
     std::unique_ptr<QRhiTexture> m_overlayTex;
@@ -276,7 +330,6 @@ private:
     std::map<TileKey, AnnTile> m_annTiles;
     std::set<TileKey> m_annEmpty;
     std::optional<int> m_annShownStep;
-    size_t m_annDrawStart = 0;  // index in draws where slide-layer tiles begin
 
     // Navigator
     struct Quad {
@@ -295,6 +348,7 @@ private:
         std::unique_ptr<QRhiShaderResourceBindings> srb;
     };
     Solid m_solidBox, m_solidTint, m_solidEdge;  // 1x1 premultiplied colors
+    Solid m_solidBlack;  // a fluorescence slide's backdrop
     bool m_solidsUploaded = false;
     bool m_navDragging = false;
     bool m_navHover = false;
@@ -323,5 +377,10 @@ private:
     QPointF m_zoomAnchorWin;    // logical window px
     QPointF m_zoomAnchorSlide;  // level-0 px kept under m_zoomAnchorWin
     bool m_atFit = false;
-    quint64 m_gpuBudget = 1536ull << 20;
+    quint64 m_gpuPreference = 1536ull << 20;
+    quint64 m_gpuCap = 0;
+    quint64 m_gpuBudget = 1536ull << 20;  // min(preference, cap)
+    std::optional<std::pair<quint32, qint32>> m_adapterLuid;
+    QElapsedTimer m_gpuCapClock;
+    void refreshGpuCap();
 };

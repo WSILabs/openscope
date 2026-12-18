@@ -55,7 +55,8 @@ void TileLoader::run() {
         }
         LoadedTile t;
         t.key = key;
-        t.image = m_slide->decodeTile(key.level, key.x, key.y, &t.error);
+        t.image = key.channel >= 0 ? m_slide->decodeChannelTile(key.channel, key.level, key.x, key.y, &t.error)
+                                   : m_slide->decodeTile(key.level, key.x, key.y, &t.error);
         {
             // Publish the result and clear in-flight together, so the view
             // never sees the tile as neither in flight nor delivered.

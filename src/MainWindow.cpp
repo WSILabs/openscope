@@ -1,5 +1,8 @@
 #include "MainWindow.h"
 
+#include "ChannelProbe.h"
+#include "ChannelsPanel.h"
+
 #include <QAction>
 #include <QActionGroup>
 #include <QCheckBox>
@@ -302,7 +305,8 @@ MainWindow::MainWindow() {
     m_posLabel = new QLabel;
     m_loadLabel = new QLabel;
     m_iccLabel = new QLabel;
-    for (QLabel* l : {m_fileLabel, m_zoomLabel, m_levelLabel, m_posLabel, m_loadLabel}) statusBar()->addWidget(l);
+    m_channelLabel = new QLabel;
+    for (QLabel* l : {m_fileLabel, m_zoomLabel, m_levelLabel, m_posLabel, m_channelLabel, m_loadLabel}) statusBar()->addWidget(l);
     statusBar()->addPermanentWidget(m_iccLabel);
 
     connect(m_view, &SlideView::viewChanged, this, &MainWindow::updateStatus);
@@ -337,6 +341,11 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     stopThumbnail();
+    // The view goes after the probe and the panel (children are deleted in
+    // order) and announces it: let go of the slide now, and stop listening.
+    disconnect(m_view, &SlideView::slideAboutToChange, this, nullptr);
+    if (m_probe) m_probe->setSlide(nullptr);
+    if (m_channelsPanel) m_channelsPanel->setSlide(nullptr);
 }
 
 void MainWindow::setAutosave(bool on) {
@@ -465,6 +474,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
         return true;
     }
     flushAutosave();
+    flushChannels();
     QString err;
     std::unique_ptr<Slide> s = Slide::open(path, &err);
     if (!s) {
@@ -487,7 +497,23 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     m_slideKey = autosave::slideKey(path);
     m_defaultRotation = s->defaultRotation();
     m_view->setRotation(viewrotation::forSlide(m_slideKey, m_defaultRotation));
+    channelsettings::restore(m_slideKey, *s);
+    const bool fluorescence = s->isFluorescence();
     m_view->setSlide(std::move(s));
+    m_channelsPanel->setSlide(m_view->slide());
+    m_probe->setSlide(m_view->slide());
+    m_channelLabel->clear();
+    if (fluorescence && !m_benchLayout && !m_channelsDock->isVisible()) {
+        // Once the window has laid itself out (a slide opened at startup
+        // comes before the saved layout has been applied).
+        QTimer::singleShot(0, this, [this] {
+            if (m_channelsDock->isVisible() || !m_view->slide() || !m_view->slide()->isFluorescence()) return;
+            m_channelsDock->show();
+            m_channelsDock->raise();
+            // Room for its rows: half the window's height, from the docks above.
+            resizeDocks({m_channelsDock}, {height() / 2}, Qt::Vertical);
+        });
+    }
     m_tool->editor()->slideKey = m_slideKey;
     const bool saved = !autosave::savedFile(m_slideKey).isEmpty();
     if (m_autosave) {
@@ -582,6 +608,8 @@ void MainWindow::closeShownSlide(bool showNext) {
         m_gallery->removeSlide(s->path());
     }
     flushAutosave();
+    flushChannels();
+    m_channelsPanel->setSlide(nullptr);
     m_ann->clear();
     m_ann->setSlideGeometry(std::nullopt);
     m_slideKey.clear();
@@ -757,12 +785,25 @@ void MainWindow::showPreferences() {
     for (int mb : {512, 1024, 1536, 2048, 4096})
         cache->addItem(mb < 1024 ? tr("%1 MB").arg(mb) : tr("%1 GB").arg(mb / 1024.0), mb);
     cache->setCurrentIndex(qMax(0, cache->findData(QSettings().value("view/gpuCacheMB", 1536).toInt())));
-    cache->setToolTip(tr("GPU memory for decoded tiles before the least recently used are dropped (default 1.5 GB)."));
-    connect(cache, &QComboBox::currentIndexChanged, this, [this, cache] {
+    cache->setToolTip(tr("GPU memory for decoded tiles before the least recently used are dropped (default 1.5 GB). "
+                         "It's held under what the GPU can use without stalling."));
+    // Said when the GPU's memory holds the cache under the preference.
+    auto* capped = new QLabel;
+    capped->setWordWrap(true);
+    capped->setStyleSheet(QStringLiteral("QLabel { color: palette(placeholder-text); }"));
+    auto showCap = [this, capped] {
+        const quint64 pref = m_view->gpuPreference(), inEffect = m_view->gpuBudget();
+        capped->setVisible(inEffect < pref);
+        capped->setText(tr("Limited to %1 MB now by this GPU's memory.").arg(inEffect >> 20));
+    };
+    showCap();
+    connect(cache, &QComboBox::currentIndexChanged, this, [this, cache, showCap] {
         QSettings().setValue("view/gpuCacheMB", cache->currentData().toInt());
         applySettings();
+        showCap();
     });
     perfLayout->addRow(tr("GPU tile cache:"), cache);
+    perfLayout->addRow(QString(), capped);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -887,13 +928,44 @@ void MainWindow::showInfo(const Slide& slide) {
         table->setItem(i, 3, new QTableWidgetItem(QString::number(l.downsample, 'f', 2)));
     }
     table->resizeColumnsToContents();
+    // A fluorescence slide's channels, with what the file says of each.
+    QTableWidget* channels = nullptr;
+    if (s->isFluorescence()) {
+        const auto& ch = s->channels();
+        channels = new QTableWidget(int(ch.size()), 5);
+        channels->setObjectName("channels");
+        channels->setHorizontalHeaderLabels({tr("Channel"), tr("Name"), tr("Bits"), tr("Color"), tr("Details")});
+        channels->verticalHeader()->hide();
+        channels->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        channels->horizontalHeader()->setStretchLastSection(true);
+        for (int i = 0; i < int(ch.size()); ++i) {
+            const ChannelInfo& c = ch[size_t(i)];
+            channels->setItem(i, 0, new QTableWidgetItem(QString::number(i + 1)));
+            channels->setItem(i, 1, new QTableWidgetItem(c.name));
+            channels->setItem(i, 2, new QTableWidgetItem(c.bitsStored == c.bits ? QString::number(c.bits) : tr("%1 of %2").arg(c.bitsStored).arg(c.bits)));
+            auto* color = new QTableWidgetItem(c.fileColor.isValid() ? c.fileColor.name() : tr("none"));
+            if (c.fileColor.isValid()) {
+                QPixmap pm(12, 12);
+                pm.fill(c.fileColor);
+                color->setIcon(QIcon(pm));
+            }
+            channels->setItem(i, 3, color);
+            QStringList details;
+            for (const auto& [k, v] : c.properties) details << QStringLiteral("%1: %2").arg(k, v);
+            auto* d = new QTableWidgetItem(details.join(QStringLiteral("; ")));
+            d->setToolTip(details.join(QLatin1Char('\n')));
+            channels->setItem(i, 4, d);
+        }
+        channels->resizeColumnsToContents();
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     auto* layout = new QVBoxLayout(&dlg);
     layout->addLayout(form);
     layout->addWidget(table);
+    if (channels) layout->addWidget(channels, 1);
     layout->addWidget(buttons);
-    dlg.resize(560, 420);
+    dlg.resize(channels ? 760 : 560, channels ? 620 : 420);
     dlg.exec();
 }
 
@@ -934,13 +1006,20 @@ void MainWindow::startThumbnail() {
     m_thumbThread = std::thread([self, s, cancel] {
         // The scanner's stored thumbnail when it will do (milliseconds), else
         // the overview level shrunk to ~512 px.
-        QImage thumb = s->storedThumbnail(512);
+        // A fluorescence slide: its channels' composite, as they're shown.
+        QImage thumb = s->isFluorescence() ? s->compositeImage(512) : s->storedThumbnail(512);
         if (thumb.isNull()) thumb = s->overviewImage(512, cancel.get());
         if (*cancel) return;
         QMetaObject::invokeMethod(self, [self, thumb, cancel] {
             if (self && !*cancel) self->m_view->setNavigatorImage(thumb);
         }, Qt::QueuedConnection);
     });
+}
+
+void MainWindow::flushChannels() {
+    if (!m_channelsTimer || !m_channelsTimer->isActive()) return;
+    m_channelsTimer->stop();
+    if (const Slide* s = m_view->slide()) channelsettings::save(m_slideKey, *s);
 }
 
 void MainWindow::stopThumbnail() {
@@ -1263,6 +1342,57 @@ void MainWindow::buildAnnotationUi() {
     m_propsDock->setObjectName("properties");
     m_propsDock->setWidget(m_props);
     addDockWidget(Qt::RightDockWidgetArea, m_propsDock);
+
+    // Channels dock: a fluorescence slide's channels (shown when one opens).
+    m_channelsPanel = new ChannelsPanel;
+    m_channelsDock = new QDockWidget(tr("Channels"), this);
+    m_channelsDock->setObjectName("channels");
+    m_channelsDock->setWidget(m_channelsPanel);
+    addDockWidget(Qt::RightDockWidgetArea, m_channelsDock);
+    m_channelsDock->hide();
+    m_channelsTimer = new QTimer(this);
+    m_channelsTimer->setSingleShot(true);
+    m_channelsTimer->setInterval(400);
+    connect(m_channelsPanel, &ChannelsPanel::displayChanged, this, [this] {
+        m_view->channelsChanged();
+        m_channelsTimer->start();
+    });
+    // Values under the pointer, read on a worker; both readers let go of a
+    // slide before it's replaced or closed.
+    m_probe = new ChannelProbe(this);
+    connect(m_view, &SlideView::slideAboutToChange, this, [this] {
+        m_probe->setSlide(nullptr);
+        m_channelsPanel->setSlide(nullptr);
+    });
+    connect(m_view, &SlideView::cursorMoved, this, [this](QPointF p) {
+        if (m_view->slide() && m_view->slide()->isFluorescence()) m_probe->request(p, m_view->targetLevel());
+    });
+    connect(m_probe, &ChannelProbe::values, this, [this](QPointF, int, const QVector<double>& v) {
+        m_channelsPanel->setPointerValues(v);
+        const Slide* s = m_view->slide();
+        if (!s || !s->isFluorescence() || v.size() != int(s->channels().size())) {
+            m_channelLabel->clear();
+            return;
+        }
+        // The visible channels, in the panel's order: the first four, then a count.
+        QStringList parts, all;
+        for (const ChannelDisplay& d : s->display()) {
+            if (!d.visible || d.channel >= v.size() || std::isnan(v[d.channel])) continue;
+            const QString name = s->channels()[size_t(d.channel)].name.isEmpty() ? tr("Ch %1").arg(d.channel + 1) : s->channels()[size_t(d.channel)].name;
+            const QString item = QStringLiteral("%1 %2").arg(name).arg(v[d.channel], 0, 'f', 0);
+            all << item;
+            if (parts.size() < 4) parts << item;
+        }
+        QString text = parts.join(QStringLiteral(" · "));
+        if (all.size() > parts.size()) text += tr("  +%1").arg(all.size() - parts.size());
+        m_channelLabel->setText(text);
+        m_channelLabel->setToolTip(all.join(QLatin1Char('\n')));
+    });
+    connect(m_channelsTimer, &QTimer::timeout, this, [this] {
+        if (const Slide* s = m_view->slide()) channelsettings::save(m_slideKey, *s);
+        stopThumbnail();
+        startThumbnail();
+    });
     QMenu* viewMenu = menuBar()->actions()[1]->menu();
     // Tool options: beside the main toolbar, shown only for tools with
     // settings. (In a row of its own, the canvas would jump by a toolbar's
@@ -1286,6 +1416,7 @@ void MainWindow::buildAnnotationUi() {
     viewMenu->addAction(m_layerDock->toggleViewAction());
     viewMenu->addAction(m_classesDock->toggleViewAction());
     viewMenu->addAction(m_propsDock->toggleViewAction());
+    viewMenu->addAction(m_channelsDock->toggleViewAction());
     refreshLayers();
 
     // Right-click on the slide: Select / Pan first (to put down a drawing

@@ -1,12 +1,12 @@
 // The Layers and Classes docks.
 //
-// Layers: visibility and lock checkboxes, color, name (double-click to
+// Layers: visibility (an eye), lock checkbox, color, name (double-click to
 // rename), shape count and total area; drag to reorder; add, delete (undoable),
 // opacity, "move selection here". The current row is where new shapes go;
 // the selected rows are what Annotations -> Operations acts on when no
 // shapes are selected.
 //
-// Classes: visibility checkbox, color, name, count and area per class, with
+// Classes: visibility (an eye), color, name, count and area per class, with
 // an "Unclassified" row; drag to reorder (the first nine get Ctrl+1-9).
 // "New shapes" picks the class new shapes get (none to start).
 #pragma once

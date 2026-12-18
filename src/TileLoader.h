@@ -16,12 +16,17 @@
 
 class Slide;
 
+// A tile of a level; `channel` >= 0 for one channel of a fluorescence slide
+// (Slide::decodeChannelTile), -1 for the RGB (or composite) tile.
 struct TileKey {
     int level = 0, x = 0, y = 0;
+    int channel = -1;
     bool operator<(const TileKey& o) const {
-        return level != o.level ? level < o.level : x != o.x ? x < o.x : y < o.y;
+        return level != o.level ? level < o.level : x != o.x ? x < o.x : y != o.y ? y < o.y : channel < o.channel;
     }
-    bool operator==(const TileKey& o) const { return level == o.level && x == o.x && y == o.y; }
+    bool operator==(const TileKey& o) const { return level == o.level && x == o.x && y == o.y && channel == o.channel; }
+    // The tile's place, whatever its channel.
+    TileKey position() const { return {level, x, y}; }
 };
 
 struct LoadedTile {

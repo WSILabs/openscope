@@ -26,6 +26,14 @@
 #include <QStandardPaths>
 
 #include "AboutDialog.h"
+#include "ChannelProbe.h"
+#include "GpuMemory.h"
+#include "ChannelsPanel.h"
+#include "LayerClassPanels.h"
+#include <QTreeWidget>
+#include <numeric>
+#include <QLineEdit>
+#include <QStyleHints>
 #include "AnnotationTools.h"
 #include "Annotations.h"
 #include "AppPaths.h"
@@ -45,6 +53,7 @@
 
 #include <QCheckBox>
 #include <QTextBrowser>
+#include <QToolButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QPushButton>
@@ -106,6 +115,11 @@ private slots:
     void slideFolderScan();
     void slideThumbnail();
     void viewRotation();
+    void fluorescenceSlide();
+    void fluorescenceView();
+    void channelsPanel();
+    void visibilityEyes();
+    void gpuMemoryCap();
     void mrxsThumbnailSeams();
     void labelOrientation();
     void labelOrientationSet();
@@ -3490,6 +3504,342 @@ void TestAnnotations::toolOptionsApply() {
     QVERIFY(saved.square.byArea && saved.circle.byArea);
     QCOMPARE(saved.shapeUnit, ToolOptions::Unit::Px);
     QVERIFY(std::abs(saved.ellipse.h - 100 / um) < 1e-6);  // in px now
+}
+
+// ---- fluorescence channels --------------------------------------------------
+// OPENSCOPE_TEST_FLUOR: fluorescence slides separated by ';' (e.g. wsireader's
+// LuCa-7color_crop.ome.tiff, 8-bit, and XT375_crop.ome.tif, 16-bit).
+static QStringList fluorSlides() {
+    QStringList out;
+    for (const QString& p : qEnvironmentVariable("OPENSCOPE_TEST_FLUOR").split(';', Qt::SkipEmptyParts))
+        if (QFileInfo::exists(p)) out << p;
+    return out;
+}
+
+// A fluorescence slide opens as channels with wsireader's defaults; channel
+// tiles are gray at the channel's depth; tiles and regions for the tools are
+// the composite as shown.
+void TestAnnotations::fluorescenceSlide() {
+    const QStringList paths = fluorSlides();
+    if (paths.isEmpty()) QSKIP("set OPENSCOPE_TEST_FLUOR");
+    for (const QString& path : paths) {
+        QString err;
+        auto s = Slide::open(path, &err);
+        QVERIFY2(s, qPrintable(err));
+        QVERIFY(s->isFluorescence());
+        const auto& ch = s->channels();
+        QVERIFY(ch.size() >= 2);
+        QCOMPARE(s->displayDefaults().size(), ch.size());
+        QCOMPARE(s->display(), s->displayDefaults());
+        QCOMPARE(s->combine(), ch.size() <= 7 ? ChannelCombine::Add : ChannelCombine::Max);
+        const QImage t = s->decodeChannelTile(0, s->overviewLevel(), 0, 0, &err);
+        QVERIFY2(!t.isNull(), qPrintable(err));
+        QCOMPARE(t.format(), ch[0].bits == 16 ? QImage::Format_Grayscale16 : QImage::Format_Grayscale8);
+        // The RGBA tile is the composite: what wsireader renders there.
+        const LevelInfo& l = s->levels()[s->overviewLevel()];
+        const QImage rgba = s->decodeTile(s->overviewLevel(), 0, 0, &err);
+        QVERIFY2(!rgba.isNull(), qPrintable(err));
+        const QImage ref = s->compositeRegion(QRectF(0, 0, rgba.width() * l.downsample, rgba.height() * l.downsample), rgba.size());
+        QCOMPARE(rgba, ref);
+        // All channels hidden: black.
+        std::vector<ChannelDisplay> off = s->display();
+        for (auto& d : off) d.visible = false;
+        s->setDisplay(off, ChannelCombine::Add);
+        const QImage black = s->readRegion(s->overviewLevel(), QRect(0, 0, 64, 64));
+        QCOMPARE(black.pixel(10, 10), qRgb(0, 0, 0));
+        // Values under a point: the stored samples there, from the level asked
+        // for; NaN outside the image.
+        {
+            std::vector<ChannelDisplay> on = s->displayDefaults();
+            s->setDisplay(on, s->defaultCombine());
+            const int lvl = s->overviewLevel();
+            const LevelInfo& L = s->levels()[lvl];
+            const int px = std::min(L.width, L.tileW) / 2, py = std::min(L.height, L.tileH) / 2;
+            const QPointF at((px + 0.5) * L.downsample, (py + 0.5) * L.downsample);
+            ChannelProbe probe;
+            probe.setSlide(s.get());
+            const QVector<double> v = probe.valuesAt(at, lvl);
+            QCOMPARE(v.size(), int(ch.size()));
+            for (int c = 0; c < int(ch.size()); ++c) {
+                const QImage ct = s->decodeChannelTile(c, lvl, 0, 0);
+                const uchar* row = ct.constScanLine(py);
+                const double want = ct.format() == QImage::Format_Grayscale16 ? reinterpret_cast<const quint16*>(row)[px] : row[px];
+                QCOMPARE(v[c], want);
+            }
+            for (double x : probe.valuesAt({-10, -10}, lvl)) QVERIFY(std::isnan(x));
+            QSignalSpy got(&probe, &ChannelProbe::values);
+            probe.request(at, lvl);
+            QTRY_COMPARE(got.count(), 1);
+            QCOMPARE(got.first().at(2).value<QVector<double>>(), v);
+            probe.setSlide(nullptr);
+        }
+        // Histogram of the overview level: every sample in the data range.
+        {
+            const ChannelDisplay& d = s->displayDefaults()[0];
+            const std::vector<quint32> h = s->channelHistogram(d.channel, d.min, d.max + 1, 64);
+            QCOMPARE(int(h.size()), 64);
+            const LevelInfo& L = s->levels()[s->overviewLevel()];
+            const quint64 n = std::accumulate(h.begin(), h.end(), quint64(0));
+            QVERIFY(n > 0 && n <= quint64(L.width) * L.height);
+            if (ch[0].bits == 8) QCOMPARE(n, quint64(L.width) * L.height);  // 0-255 covers everything
+        }
+        // What the file says of each channel (Leica SCN: its filters).
+        for (const ChannelInfo& c : ch) {
+            QStringList props;
+            for (const auto& [k, v] : c.properties) props << k + "=" + v;
+            qInfo("%s: %s, %d of %d bits, color %s; %s", qPrintable(QFileInfo(path).fileName()), qPrintable(c.name), c.bitsStored, c.bits,
+                  c.fileColor.isValid() ? qPrintable(c.fileColor.name()) : "none", qPrintable(props.join(", ")));
+        }
+        if (path.endsWith(".scn", Qt::CaseInsensitive)) QVERIFY(!ch[0].properties.empty());
+        // A brightfield slide has no channels.
+        if (const QString bf = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE"); !bf.isEmpty()) {
+            auto b = Slide::open(bf, &err);
+            QVERIFY(b && !b->isFluorescence() && b->channels().empty());
+        }
+    }
+}
+
+// The view combines the channels on the GPU as wsireader does: its frame
+// matches the library's composite of the same area (up to resampling), for
+// the defaults, for Add with a few channels, and black with none shown.
+void TestAnnotations::fluorescenceView() {
+    const QStringList paths = fluorSlides();
+    if (paths.isEmpty()) QSKIP("set OPENSCOPE_TEST_FLUOR");
+    for (const QString& path : paths) {
+        QString err;
+        auto slide = Slide::open(path, &err);
+        QVERIFY2(slide, qPrintable(err));
+        Slide* s = slide.get();
+        SlideView v;
+        v.resize(640, 480);
+        v.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&v));
+        v.setSlide(std::move(slide));
+        v.fitToWindow();
+        // No closer than 1:1: magnified, the two resample too differently
+        // (the GPU smoothly, the library's Lanczos in blocks) to compare.
+        if (v.viewport().scale > 1) v.setViewport({v.viewport().cx, v.viewport().cy, 1.0});
+        QCOMPARE(v.shownChannels(), int(s->channels().size()));
+
+        // Mean difference per component over the slide's part of the window.
+        // {difference, brightness}; {-1, -1} if it couldn't be measured.
+        auto compare = [&](const char* what) -> std::pair<double, double> {
+            for (int i = 0; i < 600 && !v.settled(); ++i) QTest::qWait(50);
+            const QImage frame = v.grabFrame();
+            if (frame.isNull() || !v.settled()) return {-1, -1};
+            const double dpr = double(frame.width()) / v.width();
+            const QRectF win = QRectF(v.toWindow({0, 0}), v.toWindow({s->size().width(), s->size().height()})).normalized();
+            const QRect px = QRectF(win.topLeft() * dpr, win.bottomRight() * dpr).toAlignedRect().adjusted(3, 3, -3, -3).intersected(frame.rect());
+            if (px.width() < 64 || px.height() < 64) return {-2, -2};  // too small at 1:1
+            const QRectF src(v.toSlide(QPointF(px.left(), px.top()) / dpr), v.toSlide(QPointF(px.right() + 1, px.bottom() + 1) / dpr));
+            const QImage ref = s->compositeRegion(src.normalized(), px.size());
+            if (ref.isNull()) return {-1, -1};
+            if (const QString dir = qEnvironmentVariable("OPENSCOPE_SHOT_DIR"); !dir.isEmpty()) {
+                const QString base = QDir(dir).filePath(QFileInfo(path).completeBaseName() + "_" + QString(what).replace(' ', '_').replace(',', ""));
+                frame.copy(px).save(base + "_gpu.png");
+                ref.save(base + "_lib.png");
+            }
+            // Compared at 1/8 scale: the colors and windows, not how finely
+            // each resamples (the view draws its own level, filtered on the
+            // GPU; the library resamples with Lanczos from the finest).
+            const QSize small = px.size() / 8;
+            const QImage ga = frame.copy(px).scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            const QImage gb = ref.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            double diff = 0, bright = 0;
+            for (int y = 0; y < small.height(); ++y)
+                for (int x = 0; x < small.width(); ++x) {
+                    const QRgb a = ga.pixel(x, y), b = gb.pixel(x, y);
+                    diff += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b));
+                    bright += qRed(b) + qGreen(b) + qBlue(b);
+                }
+            const double n = 3.0 * small.width() * small.height();
+            qInfo("%s, %s: mean difference %.2f of mean %.1f", qPrintable(QFileInfo(path).fileName()), what, diff / n, bright / n);
+            return std::pair<double, double>(diff / n, bright / n);
+        };
+
+        auto [d0, b0] = compare("defaults");
+        if (d0 == -2) {
+            qInfo("%s: under 64 px at 1:1, not compared", qPrintable(QFileInfo(path).fileName()));
+            continue;
+        }
+        QVERIFY(d0 >= 0);
+        QVERIFY(b0 > 5);   // something shows
+        QVERIFY(d0 < 6);   // ... as the library renders it
+
+        // Add, three channels, one recolored.
+        std::vector<ChannelDisplay> d = s->display();
+        for (size_t i = 0; i < d.size(); ++i) d[i].visible = i < 3;
+        d[0].color = QColor(255, 128, 0);
+        s->setDisplay(d, ChannelCombine::Add);
+        v.channelsChanged();
+        QCOMPARE(v.shownChannels(), 3);
+        auto [d1, b1] = compare("three, added");
+        QVERIFY(d1 >= 0 && b1 > 1);
+        QVERIFY(d1 < 6);
+
+        // None: black.
+        for (auto& e : d) e.visible = false;
+        s->setDisplay(d, ChannelCombine::Add);
+        v.channelsChanged();
+        auto [d2, b2] = compare("none");
+        QVERIFY(d2 >= 0);
+        QCOMPARE(b2, 0.0);
+        QVERIFY(d2 < 0.5);
+    }
+}
+
+// The Channels panel: rows per channel, All / None / Reset, the warning past
+// kWarnChannels, and settings remembered per slide when not the defaults.
+void TestAnnotations::channelsPanel() {
+    const QStringList paths = fluorSlides();
+    if (paths.isEmpty()) QSKIP("set OPENSCOPE_TEST_FLUOR");
+    TestSettings settings;
+    QSettings().remove("channels/displays");
+    auto cleanup = qScopeGuard([] { QSettings().remove("channels/displays"); });
+    for (const QString& path : paths) {
+        QString err;
+        auto s = Slide::open(path, &err);
+        QVERIFY2(s, qPrintable(err));
+        const int n = int(s->channels().size());
+        ChannelsPanel panel;
+        QSignalSpy changed(&panel, &ChannelsPanel::displayChanged);
+        panel.setSlide(s.get());
+        panel.show();
+        for (int i = 0; i < n; ++i) QVERIFY(panel.findChild<QWidget*>(QStringLiteral("channel%1").arg(i)));
+        auto* warning = panel.findChild<QLabel*>("warning");
+        QCOMPARE(warning->isVisible(), n > ChannelsPanel::kWarnChannels);
+
+        child<QPushButton>(panel, "allOff")->click();
+        QCOMPARE(changed.count(), 1);
+        for (const auto& d : s->display()) QVERIFY(!d.visible);
+        QVERIFY(!warning->isVisible());
+        // One channel back on, from its own eye.
+        auto* first = panel.findChild<QWidget*>("channel0")->findChild<QToolButton*>("visible");
+        QVERIFY(first);
+        QVERIFY(!first->property("shown").toBool());
+        first->click();
+        QVERIFY(first->property("shown").toBool());
+        QVERIFY(s->display()[0].visible);
+        QVERIFY(!s->display()[1].visible);
+
+        // Remembered for the slide, and restored onto a fresh open.
+        const QString key = QStringLiteral("test-%1").arg(QFileInfo(path).fileName());
+        channelsettings::save(key, *s);
+        auto again = Slide::open(path, &err);
+        QVERIFY(again);
+        channelsettings::restore(key, *again);
+        QCOMPARE(again->display(), s->display());
+
+        child<QPushButton>(panel, "allOn")->click();
+        for (const auto& d : s->display()) QVERIFY(d.visible);
+        child<QPushButton>(panel, "reset")->click();
+        QCOMPARE(s->display(), s->displayDefaults());
+        // The defaults aren't stored.
+        channelsettings::save(key, *s);
+        QVERIFY(!QSettings().value("channels/displays").toMap().contains(key));
+
+        // Histograms arrive for every row; start and end can be typed.
+        QSignalSpy hist(&panel, &ChannelsPanel::histogramsReady);
+        panel.setSlide(s.get());
+        QTRY_COMPARE_WITH_TIMEOUT(hist.count(), 1, 20000);
+        auto* row0 = panel.findChild<QWidget*>("channel0");
+        auto* startBox = row0->findChild<QSpinBox*>("start");
+        auto* endBox = row0->findChild<QSpinBox*>("end");
+        QVERIFY(startBox && endBox);
+        startBox->setValue(3);
+        QCOMPARE(s->display()[0].start, 3.0);
+        endBox->setValue(2);  // below the start: the start follows
+        QCOMPARE(s->display()[0].end, 2.0);
+        QCOMPARE(s->display()[0].start, 2.0);
+        QCOMPARE(startBox->value(), 2);
+        // Values under the pointer, per row.
+        QVector<double> vals(n, std::numeric_limits<double>::quiet_NaN());
+        vals[0] = 1234;
+        panel.setPointerValues(vals);
+        QCOMPARE(row0->findChild<QLabel*>("pointerValue")->text(), QStringLiteral("1234"));
+
+        // A brightfield slide: nothing to show.
+        panel.setSlide(nullptr);
+        QVERIFY(panel.findChild<QLabel*>("noChannels")->isVisible());
+    }
+}
+
+// Visibility is an eye in front of a layer's name: clicking it hides and
+// shows the layer, and a double-click there doesn't start a rename.
+// The memory a GPU works from: an integrated GPU's carve-out, not the
+// shared memory the OS adds to its budget; the budget otherwise.
+void TestAnnotations::gpuMemoryCap() {
+    constexpr quint64 GB = 1ull << 30, MB = 1ull << 20;
+    GpuMemoryInfo ryzen{17 * GB, 0, 3 * GB, true};  // a Ryzen 5700U's: 3 GB carve-out
+    QCOMPARE(ryzen.working(), 3 * GB);
+    GpuMemoryInfo intel{16 * GB, 0, 128 * MB, true};  // no real carve-out
+    QCOMPARE(intel.working(), 16 * GB);
+    GpuMemoryInfo discrete{7 * GB, 0, 8 * GB, false};  // the OS's budget of its VRAM
+    QCOMPARE(discrete.working(), 7 * GB);
+    // The view holds the preference under it (D3D only; 0 elsewhere).
+    SlideView view;
+    view.resize(320, 240);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setGpuBudget(64 * GB);
+    QCOMPARE(view.gpuPreference(), 64 * GB);
+#ifdef Q_OS_WIN
+    if (view.adapterInfo().startsWith(QLatin1String("D3D"))) QVERIFY(view.gpuCap() > 0);
+#endif
+    if (view.gpuCap()) {
+        QVERIFY(view.gpuCap() < 64 * GB);
+        QCOMPARE(view.gpuBudget(), view.gpuCap());
+    }
+    view.setGpuBudget(256 * MB);  // under the cap: as set
+    QCOMPARE(view.gpuBudget(), 256 * MB);
+}
+
+void TestAnnotations::visibilityEyes() {
+    AnnotationModel m;
+    Layer l;
+    l.name = "Tumor";
+    const LayerId uid = m.addLayer(l);
+    LayersPanel panel(&m);
+    panel.resize(300, 200);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto* tree = panel.findChild<QTreeWidget*>();
+    QVERIFY(tree);
+    QTreeWidgetItem* row = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i)
+        if (tree->topLevelItem(i)->text(0) == QLatin1String("Tumor")) row = tree->topLevelItem(i);
+    QVERIFY(row);
+    const QRect cell = tree->visualItemRect(row);
+    // The eye sits where the checkbox was: the cell's first icon.
+    const QPoint eye(cell.left() + 4 + tree->iconSize().height() / 2 + 2, cell.center().y());
+    QVERIFY(m.layer(uid)->visible);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, eye);
+    QTRY_VERIFY(!m.layer(uid)->visible);
+    QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 200);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, eye);
+    QTRY_VERIFY(m.layer(uid)->visible);
+    // A real double-click: press, release, double-click, release.
+    auto doubleClick = [tree](QPoint at) {
+        QTest::mousePress(tree->viewport(), Qt::LeftButton, {}, at);
+        QTest::mouseRelease(tree->viewport(), Qt::LeftButton, {}, at);
+        QTest::mouseDClick(tree->viewport(), Qt::LeftButton, {}, at);
+        QTest::mouseRelease(tree->viewport(), Qt::LeftButton, {}, at);
+    };
+    // A rename would open a line edit over the row.
+    auto editing = [tree] {
+        for (QLineEdit* e : tree->viewport()->findChildren<QLineEdit*>())
+            if (e->isVisible()) return true;
+        return false;
+    };
+    QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 200);
+    doubleClick(eye);  // toggles twice, as a checkbox does
+    QTest::qWait(100);
+    QVERIFY(m.layer(uid)->visible);
+    QVERIFY(!editing());
+    // On the name, a double-click still renames.
+    QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 200);
+    doubleClick(QPoint(cell.left() + 80, cell.center().y()));
+    QTRY_VERIFY(editing());
 }
 
 QTEST_MAIN(TestAnnotations)

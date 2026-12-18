@@ -103,6 +103,8 @@ private:
     void updateStatus();
     void startThumbnail();
     void stopThumbnail();
+    // Saves the shown slide's channel display if an edit is waiting.
+    void flushChannels();
     void buildAnnotationUi();
     void importAnnotations();
     void exportAnnotations(annio::Format format);
@@ -142,6 +144,11 @@ private:
     QMenu* m_classMenu;  // Set Class (Ctrl+0-9)
     PropertiesPanel* m_props;
     QDockWidget* m_propsDock;
+    class ChannelsPanel* m_channelsPanel = nullptr;
+    QDockWidget* m_channelsDock = nullptr;
+    QTimer* m_channelsTimer = nullptr;  // saves and redraws the navigator after edits
+    class ChannelProbe* m_probe = nullptr;  // channel values under the pointer
+    QLabel* m_channelLabel = nullptr;       // ... the visible ones, in the status bar
     QTimer* m_autosaveTimer;
     QString m_slideKey;  // autosave identity of the open slide
     bool m_autosave = true;

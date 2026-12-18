@@ -1,4 +1,5 @@
 #include "SlideView.h"
+#include "GpuMemory.h"
 
 #include <QDropEvent>
 #include <QElapsedTimer>
@@ -45,11 +46,31 @@ constexpr size_t kAnnTileCache = 256;
 
 double annStepScale(int step) { return std::pow(2.0, step / 4.0); }
 
-// Per-instance vertex data for one quad (see shaders/tile.vert).
+// Per-instance vertex data for one quad (see shaders/tile.vert); channel
+// draws also use info, col and end (shaders/channel.vert).
 struct TileInstance {
     float rect[4];
     float uv[4];
+    float info[4];
+    float col[4][4];
+    float end[4];
 };
+
+// A channel tile's texture: R8 / R16 when the GPU has them, else widened
+// (16-bit to 8 keeps the same normalized scale, so windows still apply).
+QImage channelUploadImage(const QImage& img, bool r8, bool r16, QRhiTexture::Format* fmt) {
+    if (img.format() == QImage::Format_Grayscale16 && r16) {
+        *fmt = QRhiTexture::R16;
+        return img;
+    }
+    QImage g = img.format() == QImage::Format_Grayscale8 ? img : img.convertToFormat(QImage::Format_Grayscale8);
+    if (r8) {
+        *fmt = QRhiTexture::R8;
+        return g;
+    }
+    *fmt = QRhiTexture::RGBA8;
+    return g.convertToFormat(QImage::Format_RGBA8888);
+}
 
 enum class Backend { D3D11, D3D12, OpenGL };
 
@@ -124,8 +145,30 @@ void SlideView::setSlide(std::unique_ptr<Slide> slide) {
         restartLoader();
         fitToWindow();
     }
+    channelsChanged();
     invalidateOverlay();
     emit viewChanged();
+}
+
+void SlideView::channelsChanged() {
+    m_chanShown.clear();
+    if (m_slide && m_slide->isFluorescence()) {
+        const auto& info = m_slide->channels();
+        for (const ChannelDisplay& d : m_slide->display()) {
+            if (!d.visible || d.channel < 0 || d.channel >= int(info.size())) continue;
+            const double unit = info[size_t(d.channel)].bits == 16 ? 65535.0 : 255.0;
+            ChanShown c;
+            c.channel = d.channel;
+            c.rgb[0] = float(d.color.redF());
+            c.rgb[1] = float(d.color.greenF());
+            c.rgb[2] = float(d.color.blueF());
+            c.start = float(d.start / unit);
+            c.end = float(d.end / unit);
+            m_chanShown.push_back(c);
+        }
+        m_chanMax = m_slide->combine() == ChannelCombine::Max;
+    }
+    requestUpdate();
 }
 
 void SlideView::restartLoader() {
@@ -137,7 +180,20 @@ void SlideView::restartLoader() {
     });
 }
 
+void SlideView::eraseTile(const TileKey& k) {
+    auto it = m_tiles.find(k);
+    if (it == m_tiles.end()) return;
+    m_gpuBytes -= it->second.bytes;
+    m_tiles.erase(it);
+    // Bindings that sampled it go too (a new texture could reuse its address).
+    if (k.channel >= 0) {
+        const TileKey pos = k.position();
+        for (auto s = m_chanSrbs.lower_bound({pos, 0}); s != m_chanSrbs.end() && s->first.first == pos;) s = m_chanSrbs.erase(s);
+    }
+}
+
 void SlideView::clearTiles() {
+    m_chanSrbs.clear();
     m_tiles.clear();
     m_gpuBytes = 0;
     m_pendingUploads.clear();
@@ -175,8 +231,27 @@ void SlideView::stopMotion() {
 }
 
 void SlideView::setGpuBudget(quint64 bytes) {
-    m_gpuBudget = bytes;
+    m_gpuPreference = bytes;
+    m_gpuBudget = m_gpuCap ? std::min(bytes, m_gpuCap) : bytes;
     requestUpdate();  // evicts on the next frame if now over
+}
+
+// Past the memory the GPU works from (GpuMemoryInfo::working) the driver
+// pages textures and frames stall for seconds: a 4 GB cache on a Ryzen
+// 5700U, whose carve-out is 3 GB, stalled from about 2.9 GB of process
+// usage, with up to 6 s frames. The cache gets three quarters of it, less
+// everything else of ours (swapchain, buffers, the driver's padding of
+// tiles), rechecked every couple of seconds as usage moves.
+void SlideView::refreshGpuCap() {
+    if (!m_adapterLuid) return;
+    m_gpuCapClock.start();
+    const std::optional<GpuMemoryInfo> mem = queryGpuMemory(m_adapterLuid->first, m_adapterLuid->second);
+    if (!mem) return;
+    const quint64 limit = mem->working() / 4 * 3;
+    const quint64 others = mem->usage > m_gpuBytes ? mem->usage - m_gpuBytes : 0;
+    constexpr quint64 kFloor = 256ull << 20;
+    m_gpuCap = std::max(kFloor, limit > others ? limit - others : 0);
+    m_gpuBudget = std::min(m_gpuPreference, m_gpuCap);
 }
 
 static double fitScale(QSizeF slide, double w, double h, int rot = 0) {
@@ -330,6 +405,15 @@ void SlideView::invalidateSlideLayer(const QRectF& area) {
     requestUpdate();
 }
 
+QImage SlideView::grabFrame() {
+    m_grabbed = QImage();
+    if (!isExposed() || !m_rhi) return {};
+    m_grab = true;
+    renderFrame();
+    m_grab = false;
+    return m_grabbed;
+}
+
 void SlideView::setContinuous(bool on) {
     m_continuous = on;
     requestUpdate();
@@ -419,9 +503,20 @@ void SlideView::initRhi() {
     }
     if (!m_rhi) qFatal("couldn't create the GPU device (QRhi)");
     m_adapterInfo = QString::fromLatin1(m_rhi->backendName()) + QStringLiteral(" / ") + QString::fromUtf8(m_rhi->driverInfo().deviceName);
+#ifdef Q_OS_WIN
+    if (m_rhi->backend() == QRhi::D3D11) {
+        const auto* h = static_cast<const QRhiD3D11NativeHandles*>(m_rhi->nativeHandles());
+        if (h) m_adapterLuid = {h->adapterLuidLow, h->adapterLuidHigh};
+    } else if (m_rhi->backend() == QRhi::D3D12) {
+        const auto* h = static_cast<const QRhiD3D12NativeHandles*>(m_rhi->nativeHandles());
+        if (h) m_adapterLuid = {h->adapterLuidLow, h->adapterLuidHigh};
+    }
+#endif
+    refreshGpuCap();
 
     m_sc.reset(m_rhi->newSwapChain());
     m_sc->setWindow(this);
+    m_sc->setFlags(QRhiSwapChain::UsedAsTransferSource);  // grabFrame
     m_rp.reset(m_sc->newCompatibleRenderPassDescriptor());
     m_sc->setRenderPassDescriptor(m_rp.get());
 
@@ -474,7 +569,55 @@ void SlideView::initRhi() {
     m_pipeline = makePipeline(false);
     m_overlayPipeline = makePipeline(true);
 
-    for (Solid* sol : {&m_solidBox, &m_solidTint, &m_solidEdge}) {
+    // Fluorescence channels: four textures per draw, blended across batches.
+    m_r8 = m_rhi->isTextureFormatSupported(QRhiTexture::R8);
+    m_r16 = m_rhi->isTextureFormatSupported(QRhiTexture::R16);
+    m_chanLayoutSrb.reset(m_rhi->newShaderResourceBindings());
+    m_chanLayoutSrb->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, m_dummyTex.get(), m_sampler.get()),
+        QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage, m_dummyTex.get(), m_sampler.get()),
+        QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage, m_dummyTex.get(), m_sampler.get()),
+        QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage, m_dummyTex.get(), m_sampler.get()),
+    });
+    mustCreate(m_chanLayoutSrb.get(), "channel bindings");
+    {
+        QRhiVertexInputLayout chanInput;
+        chanInput.setBindings({QRhiVertexInputBinding(sizeof(TileInstance), QRhiVertexInputBinding::PerInstance)});
+        chanInput.setAttributes({
+            QRhiVertexInputAttribute(0, 0, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, rect)),
+            QRhiVertexInputAttribute(0, 1, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, uv)),
+            QRhiVertexInputAttribute(0, 2, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, info)),
+            QRhiVertexInputAttribute(0, 3, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, col)),
+            QRhiVertexInputAttribute(0, 4, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, col) + 4 * sizeof(float)),
+            QRhiVertexInputAttribute(0, 5, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, col) + 8 * sizeof(float)),
+            QRhiVertexInputAttribute(0, 6, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, col) + 12 * sizeof(float)),
+            QRhiVertexInputAttribute(0, 7, QRhiVertexInputAttribute::Float4, offsetof(TileInstance, end)),
+        });
+        const QShader cvs = loadShader(QStringLiteral(":/shaders/shaders/channel.vert.qsb"));
+        const QShader cfs = loadShader(QStringLiteral(":/shaders/shaders/channel.frag.qsb"));
+        auto makeChan = [&](int blend) {  // 0 replace, 1 add, 2 max
+            std::unique_ptr<QRhiGraphicsPipeline> p(m_rhi->newGraphicsPipeline());
+            p->setShaderStages({{QRhiShaderStage::Vertex, cvs}, {QRhiShaderStage::Fragment, cfs}});
+            p->setVertexInputLayout(chanInput);
+            p->setShaderResourceBindings(m_chanLayoutSrb.get());
+            p->setRenderPassDescriptor(m_rp.get());
+            if (blend) {
+                QRhiGraphicsPipeline::TargetBlend b;
+                b.enable = true;
+                b.srcColor = b.dstColor = b.srcAlpha = b.dstAlpha = QRhiGraphicsPipeline::One;
+                b.opColor = b.opAlpha = blend == 2 ? QRhiGraphicsPipeline::Max : QRhiGraphicsPipeline::Add;
+                p->setTargetBlends({b});
+            }
+            mustCreate(p.get(), "channel pipeline");
+            return p;
+        };
+        m_chanPipeline = makeChan(0);
+        m_chanAddPipeline = makeChan(1);
+        m_chanMaxPipeline = makeChan(2);
+    }
+
+    for (Solid* sol : {&m_solidBox, &m_solidTint, &m_solidEdge, &m_solidBlack}) {
         sol->tex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
         mustCreate(sol->tex.get(), "texture");
         sol->srb.reset(m_rhi->newShaderResourceBindings());
@@ -489,15 +632,20 @@ void SlideView::initRhi() {
 
 void SlideView::releaseRhi() {
     // Resources must go before the QRhi that created them.
+    m_chanSrbs.clear();
     m_tiles.clear();
     m_annTiles.clear();
     m_gpuBytes = 0;
+    m_chanPipeline.reset();
+    m_chanAddPipeline.reset();
+    m_chanMaxPipeline.reset();
+    m_chanLayoutSrb.reset();
     m_overlaySrb.reset();
     m_overlayTex.reset();
     m_navSrb.reset();
     m_navTex.reset();
     m_navImgDirty = !m_navImg.isNull();
-    for (Solid* sol : {&m_solidBox, &m_solidTint, &m_solidEdge}) {
+    for (Solid* sol : {&m_solidBox, &m_solidTint, &m_solidEdge, &m_solidBlack}) {
         sol->srb.reset();
         sol->tex.reset();
     }
@@ -588,7 +736,19 @@ void SlideView::renderFrame() {
     QRhiResourceUpdateBatch* u = m_rhi->nextResourceUpdateBatch();
     record(m_sc->currentFrameCommandBuffer(), u);
     m_lastRenderMs = double(cpu.nsecsElapsed()) / 1e6;
+    QRhiReadbackResult grab;
+    if (m_grab) {
+        QRhiResourceUpdateBatch* rb = m_rhi->nextResourceUpdateBatch();
+        rb->readBackTexture(QRhiReadbackDescription(), &grab);  // the back buffer
+        m_sc->currentFrameCommandBuffer()->resourceUpdate(rb);
+    }
     m_rhi->endFrame(m_sc.get());  // presents; blocks on vsync when the queue is full
+    if (m_grab) {
+        if (grab.data.isEmpty()) m_rhi->finish();
+        const QImage::Format f = grab.format == QRhiTexture::BGRA8 ? QImage::Format_ARGB32 : QImage::Format_RGBA8888;
+        const QImage img(reinterpret_cast<const uchar*>(grab.data.constData()), grab.pixelSize.width(), grab.pixelSize.height(), f);
+        m_grabbed = (m_rhi->isYUpInFramebuffer() ? img.flipped() : img.copy()).convertToFormat(QImage::Format_RGB32);
+    }
 
     if (onFrame) onFrame();
     if (m_continuous || m_workPending || m_settledFrames < 3 || m_flinging || m_zooming) requestUpdate();
@@ -674,9 +834,23 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
             // the end of the frame, so destroying it here is a use-after-free).
             if (m_tiles.count(t.key)) continue;
             GpuTile g;
-            g.tex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, t.image.size(), 1, QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
-            mustCreate(g.tex.get(), "tile texture");
-            u->uploadTexture(g.tex.get(), t.image);
+            const QRhiTexture::Flags texFlags = QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
+            if (t.key.channel >= 0) {
+                // One channel: its raw samples, windowed in the shader.
+                QRhiTexture::Format fmt;
+                const QImage img = channelUploadImage(t.image, m_r8, m_r16, &fmt);
+                g.tex.reset(m_rhi->newTexture(fmt, img.size(), 1, texFlags));
+                mustCreate(g.tex.get(), "channel texture");
+                QRhiTextureSubresourceUploadDescription sd(QByteArray(reinterpret_cast<const char*>(img.constBits()), img.sizeInBytes()));
+                sd.setDataStride(quint32(img.bytesPerLine()));
+                sd.setSourceSize(img.size());
+                u->uploadTexture(g.tex.get(), QRhiTextureUploadDescription({0, 0, sd}));
+                t.image = img;
+            } else {
+                g.tex.reset(m_rhi->newTexture(QRhiTexture::RGBA8, t.image.size(), 1, texFlags));
+                mustCreate(g.tex.get(), "tile texture");
+                u->uploadTexture(g.tex.get(), t.image);
+            }
             u->generateMips(g.tex.get());
             g.srb.reset(m_rhi->newShaderResourceBindings());
             g.srb->setBindings({
@@ -699,8 +873,14 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         auto have = [&](const TileKey& k) { return m_tiles.count(k) || m_pendingKeys.count(k) || m_failed.count(k); };
         std::vector<TileKey> wanted;
         std::set<TileKey> seen;
-        auto want = [&](const TileKey& k) {
-            if (!have(k) && seen.insert(k).second) wanted.push_back(k);
+        const bool fluor = m_slide->isFluorescence();
+        auto want = [&](const TileKey& pos) {
+            auto one = [&](const TileKey& k) {
+                if (!have(k) && seen.insert(k).second) wanted.push_back(k);
+            };
+            if (!fluor) one(pos);
+            else
+                for (const ChanShown& c : m_chanShown) one({pos.level, pos.x, pos.y, c.channel});
         };
         for (const auto& k : m_overview) want(k);
         for (const auto& k : visibleTiles(target)) want(k);
@@ -711,13 +891,19 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         auto [q, f] = m_loader->backlog();
         m_workPending = q + f + m_pendingUploads.size() > 0;
 
+        // A fluorescence slide sits on black (no signal), shown before its
+        // tiles arrive and with every channel off.
+        if (fluor) {
+            Draw d{{}, {}, {1, 1}, m_solidBlack.srb.get(), PipeTile};
+            clipRect(QRectF(QPointF(0, 0), m_slide->size()), d.rect);
+            draws.push_back(d);
+        }
         // Draw coarse to fine so finer tiles cover their fallback.
         for (int level = max; level >= target && int(draws.size()) < kMaxDraws; --level) {
             const LevelInfo& l = m_slide->levels()[level];
             for (const auto& k : visibleTiles(level)) {
-                auto it = m_tiles.find(k);
-                if (it == m_tiles.end()) continue;
-                it->second.lastUsed = m_frame;
+                auto it = fluor ? m_tiles.end() : m_tiles.find(k);
+                if (!fluor && it == m_tiles.end()) continue;
                 const double tw = l.tileW * l.downsample, th = l.tileH * l.downsample;
                 const int contentW = std::min(l.tileW, l.width - k.x * l.tileW);
                 const int contentH = std::min(l.tileH, l.height - k.y * l.tileH);
@@ -725,27 +911,37 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
                 const double x1 = x0 + contentW * l.downsample, y1 = y0 + contentH * l.downsample;
                 Draw d{k, {}, {float(contentW) / l.tileW, float(contentH) / l.tileH}};
                 clipRect(QRectF(QPointF(x0, y0), QPointF(x1, y1)), d.rect);
-                draws.push_back(d);
-                if (int(draws.size()) == kMaxDraws) break;
+                if (fluor) {
+                    appendChannelDraws(k, d.rect, d.uv, &draws);
+                } else {
+                    it->second.lastUsed = m_frame;
+                    d.srb = it->second.srb.get();
+                    draws.push_back(d);
+                }
+                if (int(draws.size()) >= kMaxDraws) break;
             }
         }
 
         // Evict least recently used tiles (never the overview) over budget.
+        if (!m_gpuCapClock.isValid() || m_gpuCapClock.elapsed() > 2000) refreshGpuCap();
         if (m_gpuBytes > m_gpuBudget) {
             const std::set<TileKey> pinned(m_overview.begin(), m_overview.end());
             std::vector<std::pair<quint64, TileKey>> lru;
             for (const auto& [k, t] : m_tiles)
-                if (!pinned.count(k) && t.lastUsed < m_frame) lru.push_back({t.lastUsed, k});
+                if (!pinned.count(k.position()) && t.lastUsed < m_frame) lru.push_back({t.lastUsed, k});
             std::sort(lru.begin(), lru.end());
             for (const auto& [_, k] : lru) {
                 if (m_gpuBytes <= m_gpuBudget * 9 / 10) break;
-                m_gpuBytes -= m_tiles[k].bytes;
-                m_tiles.erase(k);
+                eraseTile(k);
             }
+        }
+        // Bindings for positions not drawn lately.
+        if (m_chanSrbs.size() > 4096) {
+            for (auto it = m_chanSrbs.begin(); it != m_chanSrbs.end();)
+                it = it->second.lastUsed + 60 < m_frame ? m_chanSrbs.erase(it) : std::next(it);
         }
     }
 
-    m_annDrawStart = draws.size();
     if (m_slide) updateSlideLayer(u, &draws);
 
     // Blended quads over everything: navigator, then the HUD.
@@ -765,26 +961,53 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
         inst[i].uv[0] = draws[i].uv[0];
         inst[i].uv[1] = draws[i].uv[1];
         inst[i].uv[2] = float(m_rot / 90);  // slide-aligned: turned with the view
+        if (draws[i].batch >= 0) {
+            const size_t first = size_t(draws[i].batch) * 4;
+            const size_t n = std::min<size_t>(4, m_chanShown.size() - first);
+            inst[i].info[0] = float(n);
+            inst[i].info[1] = m_chanMax ? 1.0f : 0.0f;
+            for (size_t j = 0; j < n; ++j) {
+                const ChanShown& c = m_chanShown[first + j];
+                inst[i].col[j][0] = c.rgb[0];
+                inst[i].col[j][1] = c.rgb[1];
+                inst[i].col[j][2] = c.rgb[2];
+                inst[i].col[j][3] = c.start;
+                inst[i].end[j] = c.end;
+            }
+        }
     }
     {
         const double cw = width(), ch = height();
         for (size_t i = 0; i < quads.size(); ++i) {
             const QRectF r = quads[i].rect;
-            inst[draws.size() + i] = {{float(r.left() / cw * 2 - 1), float(1 - r.top() / ch * 2), float(r.right() / cw * 2 - 1), float(1 - r.bottom() / ch * 2)}, {1, 1, 0, 0}};
+            TileInstance& q = inst[draws.size() + i];
+            q.rect[0] = float(r.left() / cw * 2 - 1);
+            q.rect[1] = float(1 - r.top() / ch * 2);
+            q.rect[2] = float(r.right() / cw * 2 - 1);
+            q.rect[3] = float(1 - r.bottom() / ch * 2);
+            q.uv[0] = q.uv[1] = 1;
         }
     }
     u->updateDynamicBuffer(m_instBuf.get(), 0, quint32(inst.size() * sizeof(TileInstance)), inst.data());
 
     cb->beginPass(m_sc->currentFrameRenderTarget(), QColor(28, 28, 28), {1.0f, 0}, u);
     cb->setViewport({0, 0, float(px.width()), float(px.height())});
-    if (!draws.empty()) {
-        cb->setGraphicsPipeline(m_pipeline.get());
+    {
+        QRhiGraphicsPipeline* current = nullptr;
         for (size_t i = 0; i < draws.size(); ++i) {
-            if (i == m_annDrawStart) cb->setGraphicsPipeline(m_overlayPipeline.get());
+            QRhiGraphicsPipeline* p = draws[i].pipe == PipeChannel      ? m_chanPipeline.get()
+                                      : draws[i].pipe == PipeChannelAdd ? m_chanAddPipeline.get()
+                                      : draws[i].pipe == PipeChannelMax ? m_chanMaxPipeline.get()
+                                      : draws[i].pipe == PipeOverlay    ? m_overlayPipeline.get()
+                                                                        : m_pipeline.get();
+            if (p != current) {
+                cb->setGraphicsPipeline(p);
+                current = p;
+            }
             // Point the instance stream at this quad's entry; one instance.
             const QRhiCommandBuffer::VertexInput vi(m_instBuf.get(), quint32(i * sizeof(TileInstance)));
             cb->setVertexInput(0, 1, &vi);
-            cb->setShaderResources(i < m_annDrawStart ? m_tiles[draws[i].key].srb.get() : m_annTiles[draws[i].key].srb.get());
+            cb->setShaderResources(draws[i].srb);
             cb->draw(6);
         }
     }
@@ -799,6 +1022,58 @@ void SlideView::record(QRhiCommandBuffer* cb, QRhiResourceUpdateBatch* u) {
 
     const bool settledNow = !m_workPending && wantedEmpty;
     m_settledFrames = settledNow ? m_settledFrames + 1 : 0;
+}
+
+bool SlideView::appendChannelDraws(const TileKey& k, const float rect[4], const float uv[2], std::vector<Draw>* draws) {
+    if (m_chanShown.empty()) return false;
+    // Ready when every visible channel has its tile here (or failed to).
+    // The tiles that are here count as used even when it isn't ready yet:
+    // left unmarked, they'd be evicted first, and with many channels a
+    // position would never complete (reloaded and evicted again, in turn).
+    std::vector<GpuTile*> tiles(m_chanShown.size(), nullptr);
+    bool any = false, ready = true;
+    for (size_t i = 0; i < m_chanShown.size(); ++i) {
+        const TileKey ck{k.level, k.x, k.y, m_chanShown[i].channel};
+        auto it = m_tiles.find(ck);
+        if (it != m_tiles.end()) {
+            tiles[i] = &it->second;
+            it->second.lastUsed = m_frame;
+            any = true;
+        } else if (!m_failed.count(ck)) {
+            ready = false;
+        }
+    }
+    if (!ready || !any) return false;
+    const int batches = int((m_chanShown.size() + 3) / 4);
+    for (int b = 0; b < batches; ++b) {
+        std::array<QRhiTexture*, 4> tex{};
+        for (size_t j = 0; j < 4; ++j) {
+            const size_t i = size_t(b) * 4 + j;
+            tex[j] = i < tiles.size() && tiles[i] ? tiles[i]->tex.get() : m_dummyTex.get();
+        }
+        Draw d{k, {}, {uv[0], uv[1]}, channelBindings(k, b, tex),
+               b == 0 ? PipeChannel : m_chanMax ? PipeChannelMax : PipeChannelAdd, b};
+        std::copy(rect, rect + 4, d.rect);
+        draws->push_back(d);
+    }
+    return true;
+}
+
+QRhiShaderResourceBindings* SlideView::channelBindings(const TileKey& pos, int batch, const std::array<QRhiTexture*, 4>& tex) {
+    ChanSrb& s = m_chanSrbs[{pos, batch}];
+    s.lastUsed = m_frame;
+    if (s.srb && s.tex == tex) return s.srb.get();
+    s.tex = tex;
+    s.srb.reset(m_rhi->newShaderResourceBindings());
+    s.srb->setBindings({
+        QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_ubuf.get()),
+        QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, tex[0], m_sampler.get()),
+        QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage, tex[1], m_sampler.get()),
+        QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage, tex[2], m_sampler.get()),
+        QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage, tex[3], m_sampler.get()),
+    });
+    mustCreate(s.srb.get(), "channel bindings");
+    return s.srb.get();
 }
 
 void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* draws) {
@@ -890,7 +1165,7 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
         auto it = m_annTiles.find(k);
         if (it == m_annTiles.end() || int(draws->size()) >= kMaxDraws + 1000) continue;
         it->second.lastUsed = m_frame;
-        Draw d{k, {}, {1, 1}};
+        Draw d{k, {}, {1, 1}, it->second.srb.get(), PipeOverlay};
         clipRect(QRectF(k.x * TT, k.y * TT, TT, TT), d.rect);
         draws->push_back(d);
     }
@@ -953,6 +1228,7 @@ void SlideView::appendNavigator(QRhiResourceUpdateBatch* u, std::vector<Quad>* q
             {&m_solidBox, QColor(40, 200, 90)},       // view outline (wsi-viewer's green)
             {&m_solidTint, QColor(40, 200, 90, 20)},  // view fill, ~8%
             {&m_solidEdge, QColor(0, 0, 0, 110)},     // hairline around the thumbnail
+            {&m_solidBlack, QColor(0, 0, 0)},
         };
         for (const auto& [sol, c] : colors) {
             QImage px(1, 1, QImage::Format_RGBA8888_Premultiplied);
