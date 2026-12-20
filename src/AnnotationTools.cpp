@@ -152,7 +152,8 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
         pen.setCapStyle(Qt::RoundCap);
         p.setPen(pen);
         QColor fill = c;
-        fill.setAlphaF(float(layer ? layer->fillOpacity : 0.3));
+        fill.setAlphaF(float(f.fillOpacity(layer ? layer->fillOpacity : 0.3)));
+        const QBrush brush = fill.alpha() ? QBrush(fill) : QBrush(Qt::NoBrush);  // 0: an outline only
 
         // Tiny on screen: a dot is all that would be visible anyway.
         const QRectF sb(map(f.bounds.topLeft()), map(f.bounds.bottomRight()));
@@ -169,19 +170,21 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
             const auto blocks = m.displayCache().blocks(id, f, scale, need);
             // Fills first, then borders, so no block's fill tints a
             // neighbor's border where the stroke crosses the block edge.
-            QPainterPath path;
-            path.setFillRule(Qt::OddEvenFill);
-            for (const auto& b : blocks)
-                for (const QPolygonF& ring : b->fill) {
-                    QPolygonF r;
-                    r.reserve(ring.size());
-                    for (const QPointF& q : ring) r.append(map(q));
-                    path.addPolygon(r);
-                    path.closeSubpath();
-                }
-            p.setPen(Qt::NoPen);
-            p.setBrush(fill);
-            p.drawPath(path);
+            if (fill.alpha()) {
+                QPainterPath path;
+                path.setFillRule(Qt::OddEvenFill);
+                for (const auto& b : blocks)
+                    for (const QPolygonF& ring : b->fill) {
+                        QPolygonF r;
+                        r.reserve(ring.size());
+                        for (const QPointF& q : ring) r.append(map(q));
+                        path.addPolygon(r);
+                        path.closeSubpath();
+                    }
+                p.setPen(Qt::NoPen);
+                p.setBrush(fill);
+                p.drawPath(path);
+            }
             p.setPen(cut);
             p.setBrush(Qt::NoBrush);
             for (const auto& b : blocks)
@@ -203,7 +206,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
         for (const auto& part : f.parts) {
             switch (f.kind()) {
             case Feature::Kind::Point:
-                p.setBrush(fill);
+                p.setBrush(brush);
                 drawMarker(p, map(part[0][0]), f.markerShape(), f.markerSize());
                 break;
             case Feature::Kind::Line: {
@@ -226,7 +229,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
                     path.addPolygon(r);
                     path.closeSubpath();
                 }
-                p.setBrush(fill);
+                p.setBrush(brush);
                 p.drawPath(path);
                 break;
             }

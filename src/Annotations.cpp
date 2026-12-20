@@ -48,6 +48,11 @@ double Feature::markerSize() const {
     return std::clamp(properties.value(QLatin1String("markerSize")).toDouble(kDefaultMarkerSize), kMinMarkerSize, kMaxMarkerSize);
 }
 
+double Feature::fillOpacity(double layerFill) const {
+    const QJsonValue v = properties.value(QLatin1String("fillOpacity"));
+    return v.isDouble() ? std::clamp(v.toDouble(), 0.0, 1.0) : layerFill;
+}
+
 double Feature::arrowSize() const {
     return std::clamp(properties.value(QLatin1String("arrowSize")).toDouble(kDefaultArrowSize), kMinArrowSize, kMaxArrowSize);
 }

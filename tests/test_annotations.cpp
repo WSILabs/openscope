@@ -36,6 +36,7 @@
 #include <QStyleHints>
 #include "AnnotationTools.h"
 #include "Annotations.h"
+#include "PropertiesPanel.h"
 #include "AppPaths.h"
 #include "DisplayCache.h"
 #include "Autosave.h"
@@ -195,6 +196,7 @@ private slots:
     void escapeToSelect();
     void measurePaint();
     void pointAndArrowStyle();
+    void shapeFill();
     void toolOptionsPages();
     void toolOptionsApply();
 
@@ -3145,6 +3147,70 @@ void TestAnnotations::measurePaint() {
         paintAnnotations(p, m, QRectF(0, 0, 500, 100), 1);
     }
     QCOMPARE(qAlpha(img.pixel(50, 84)), 0);
+}
+
+// A shape's own fill (properties.fillOpacity, the spec's per-feature
+// override): 0 draws an outline only; Properties turns it off and on.
+void TestAnnotations::shapeFill() {
+    Feature sq;
+    sq.geomType = "Polygon";
+    sq.parts = {{QPolygonF{QPointF(20, 20), QPointF(80, 20), QPointF(80, 80), QPointF(20, 80), QPointF(20, 20)}}};
+    QCOMPARE(sq.fillOpacity(0.3), 0.3);  // the layer's
+    sq.properties["fillOpacity"] = 2;
+    QCOMPARE(sq.fillOpacity(0.3), 1.0);  // clamped
+    sq.properties["fillOpacity"] = "x";
+    QCOMPARE(sq.fillOpacity(0.3), 0.3);  // not a number: the layer's
+    sq.properties.remove("fillOpacity");
+
+    AnnotationModel m;
+    const FeatureId id = m.add(sq, "add");
+    auto paint = [&] {
+        QImage img(100, 100, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        paintAnnotations(p, m, QRectF(0, 0, 100, 100), 1);
+        p.end();
+        return img;
+    };
+    QVERIFY(qAlpha(paint().pixel(50, 50)) > 0);  // filled, as its layer says
+    PropertiesPanel panel(&m);
+    m.setSelection({id});
+    auto* fill = panel.findChild<QCheckBox*>("fill");
+    QVERIFY(fill && !fill->isHidden());
+    QCOMPARE(fill->checkState(), Qt::Checked);
+    fill->click();  // off
+    QCOMPARE(m.feature(id)->properties.value("fillOpacity").toDouble(-1), 0.0);
+    const QImage outline = paint();
+    QCOMPARE(qAlpha(outline.pixel(50, 50)), 0);  // inside: nothing
+    QVERIFY(qAlpha(outline.pixel(20, 50)) > 0);  // the border is still drawn
+    QCOMPARE(m.hitTest({50, 50}, 2), id);         // still picked from inside
+    fill->click();  // on: back to the layer's fill, no override left
+    QVERIFY(!m.feature(id)->properties.contains("fillOpacity"));
+    QVERIFY(qAlpha(paint().pixel(50, 50)) > 0);
+    m.undoStack()->undo();
+    QCOMPARE(m.feature(id)->properties.value("fillOpacity").toDouble(-1), 0.0);
+
+    // A layer without fill (a vendor file's): turning it on gives the usual 0.3.
+    Layer bare;
+    bare.name = "Imported";
+    bare.fillOpacity = 0;
+    const LayerId bareId = m.addLayer(bare);
+    Feature other = sq;
+    other.layer = bareId;
+    const FeatureId oid = m.add(other, "add");
+    m.setSelection({oid});
+    QCOMPARE(fill->checkState(), Qt::Unchecked);
+    fill->click();
+    QCOMPARE(m.feature(oid)->properties.value("fillOpacity").toDouble(-1), 0.3);
+    // Mixed (the first is an outline again after the undo): both ways.
+    m.setSelection({id, oid});
+    QCOMPARE(fill->checkState(), Qt::PartiallyChecked);
+    // Not shown for lines or points.
+    Feature ln;
+    ln.geomType = "LineString";
+    ln.parts = {{QPolygonF{QPointF(0, 0), QPointF(10, 10)}}};
+    m.setSelection({m.add(ln, "add")});
+    QVERIFY(fill->isHidden());
 }
 
 // ---- tool options (issue #10) ----------------------------------------------

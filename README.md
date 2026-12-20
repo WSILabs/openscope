@@ -28,7 +28,8 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   polygon, rectangle, circle, freehand, plus select/delete; and square,
   ellipse and measure. Multi-select,
   locking (QuPath's `isLocked`, plus per-layer locks), and a Properties panel
-  (name, class, layer, color, lock; area, perimeter and length in µm).
+  (name, class, layer, color, lock, an area's fill on or off — the spec's
+  per-shape `fillOpacity`, 0 for an outline; area, perimeter and length in µm).
   Geometry operations use [Clipper2](https://github.com/PolyClipping/Clipper2) 3.0.0
   (Boost license; wsi-annotations' copy), holes included.
 - **Autosave**: each slide's annotations are saved a moment after every

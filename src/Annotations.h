@@ -74,6 +74,9 @@ struct Feature {
     Marker markerShape() const;
     double markerSize() const;
     double arrowSize() const;
+    // Fill opacity, 0-1: the shape's own (properties.fillOpacity, the spec's
+    // per-feature override; 0 is an outline only), else its layer's.
+    double fillOpacity(double layerFill) const;
     static QString markerName(Marker m);  // as stored: "circle", "square", ...
     static Marker markerFromName(const QString& s);
 };

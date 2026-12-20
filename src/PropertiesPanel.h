@@ -46,6 +46,7 @@ private:
     QPushButton* m_color;
     QPushButton* m_colorReset;
     QCheckBox* m_locked;
+    QCheckBox* m_fill;  // areas: filled, or an outline only
     QFormLayout* m_form;
     QComboBox* m_marker;
     QSpinBox *m_markerSize, *m_arrowSize;

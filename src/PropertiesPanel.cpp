@@ -93,6 +93,9 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     };
     m_markerSize = pxSpin(Feature::kMinMarkerSize, Feature::kMaxMarkerSize, tr("Marker diameter on screen"));
     m_arrowSize = pxSpin(Feature::kMinArrowSize, Feature::kMaxArrowSize, tr("Arrowhead length on screen"));
+    m_fill = new QCheckBox(tr("Filled"));
+    m_fill->setObjectName("fill");
+    m_fill->setToolTip(tr("Fill the shape with its color (off: an outline only)"));
 
     auto* form = new QFormLayout;
     m_form = form;
@@ -103,6 +106,7 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     form->addRow(tr("Marker:"), m_marker);
     form->addRow(tr("Marker size:"), m_markerSize);
     form->addRow(tr("Arrowhead:"), m_arrowSize);
+    form->addRow(tr("Fill:"), m_fill);
     form->addRow(QString(), m_locked);
 
     m_measure = new QFormLayout;
@@ -171,6 +175,18 @@ PropertiesPanel::PropertiesPanel(AnnotationModel* model, QWidget* parent) : QWid
     });
     connect(m_arrowSize, &QSpinBox::valueChanged, this, [this](int v) {
         if (!m_refreshing) editSelected(tr("Set arrowhead size"), [&](Feature& f) { f.properties[QStringLiteral("arrowSize")] = v; });
+    });
+    // Off: properties.fillOpacity 0. On: the layer's fill again, or the
+    // usual 0.3 when the layer has none (vendor files' layers are outlines).
+    connect(m_fill, &QCheckBox::clicked, this, [this](bool on) {
+        m_fill->setTristate(false);
+        editSelected(on ? tr("Fill") : tr("Remove fill"), [&](Feature& f) {
+            if (f.kind() != Feature::Kind::Area) return;
+            const Layer* l = m_model->layer(f.layer);
+            if (!on) f.properties[QStringLiteral("fillOpacity")] = 0;
+            else if (l && l->fillOpacity > 0) f.properties.remove(QStringLiteral("fillOpacity"));
+            else f.properties[QStringLiteral("fillOpacity")] = 0.3;
+        });
     });
     connect(m_locked, &QCheckBox::clicked, this, [this](bool on) {
         // Applies to locked features too (that's how they get unlocked).
@@ -270,6 +286,17 @@ void PropertiesPanel::refresh() {
     m_form->setRowVisible(m_markerSize, allPoints);
     m_form->setRowVisible(m_arrowSize, allArrows);
     for (QWidget* w : std::initializer_list<QWidget*>{m_marker, m_markerSize, m_arrowSize}) w->setEnabled(anyEditable);
+    // Fill: when everything selected is an area.
+    const bool allAreas = !items.empty() && std::all_of(items.begin(), items.end(), [](const Feature* f) { return f->kind() == Feature::Kind::Area; });
+    m_form->setRowVisible(m_fill, allAreas);
+    m_fill->setEnabled(anyEditable);
+    const auto filled = common<bool>(items, [this](const Feature& f) {
+        const Layer* l = m_model->layer(f.layer);
+        return f.fillOpacity(l ? l->fillOpacity : 0.3) > 0;
+    });
+    m_fill->setTristate(!filled.has_value());
+    m_fill->setCheckState(!filled ? Qt::PartiallyChecked : *filled ? Qt::Checked : Qt::Unchecked);
+    if (filled) m_fill->setTristate(false);
     const auto marker = common<int>(items, [](const Feature& f) { return int(f.markerShape()); });
     m_marker->setCurrentIndex(marker ? m_marker->findData(*marker) : -1);
     const auto markerSize = common<int>(items, [](const Feature& f) { return int(std::lround(f.markerSize())); });
