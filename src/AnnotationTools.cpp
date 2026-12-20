@@ -611,6 +611,9 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     case Ellipse:
         if (dragPx >= 3) finishShape(dragShape(a, b), 0, mods);
         break;
+    case Extract:
+        if (dragPx >= 3) emit extractRegionDrawn(QRectF(a, b).normalized());
+        break;
     case Circle: {
         const double radius = QLineF(a, b).length();
         if (radius * scale() >= 1) finishShape(dragShape(a, b), radius, mods);
@@ -1204,7 +1207,47 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
     }
 }
 
+void AnnotationTool::setExtractRegion(const QRectF& requested, const QRectF& written) {
+    m_extractAsked = requested;
+    m_extractWritten = written;
+    m_view->invalidateOverlay();
+}
+
+QPolygonF AnnotationTool::extractOutline(const QRectF& r) const {
+    QPolygonF w;
+    for (const QPointF& q : {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()}) w.append(toWin(q));
+    return w;
+}
+
 QRect AnnotationTool::previewRect() const {
+    QRect r = toolPreviewRect();
+    for (const QRectF& e : {m_extractAsked, m_extractWritten})
+        if (!e.isEmpty()) r = r.united(extractOutline(e).boundingRect().toAlignedRect().adjusted(-3, -3, 3, 3));
+    return r;
+}
+
+void AnnotationTool::paintPreview(QPainter& p) {
+    if (!m_extractAsked.isEmpty()) {
+        // As ImageScope marks its extract region: a dashed outline, here
+        // over a dark one so it shows on any stain; the snapped rectangle
+        // (what a lossless crop writes) solid.
+        p.setBrush(Qt::NoBrush);
+        if (!m_extractWritten.isEmpty() && m_extractWritten != m_extractAsked) {
+            p.setPen(QPen(QColor(0, 0, 0, 150), 3));
+            p.drawPolyline(extractOutline(m_extractWritten));
+            p.setPen(QPen(QColor(0x30, 0xC0, 0xFF), 1.5));
+            p.drawPolyline(extractOutline(m_extractWritten));
+        }
+        const QPolygonF w = extractOutline(m_extractAsked);
+        p.setPen(QPen(QColor(0, 0, 0, 150), 3));
+        p.drawPolyline(w);
+        p.setPen(QPen(Qt::white, 1.5, Qt::DashLine));
+        p.drawPolyline(w);
+    }
+    paintToolPreview(p);
+}
+
+QRect AnnotationTool::toolPreviewRect() const {
     if (isBrush()) {
         if (m_cursorWin.x() < 0) return {};
         const double r = brushPx() / 2 + 4;
@@ -1249,7 +1292,7 @@ QRect AnnotationTool::previewRect() const {
     return r.toAlignedRect().adjusted(-24, -24, 24, 24);
 }
 
-void AnnotationTool::paintPreview(QPainter& p) {
+void AnnotationTool::paintToolPreview(QPainter& p) {
     if (isBrush()) {
         if (m_cursorWin.x() < 0) return;
         const double r = brushPx() / 2;
@@ -1360,6 +1403,14 @@ void AnnotationTool::paintPreview(QPainter& p) {
         QPolygonF w;
         for (const QPointF& q : dragShape(m_pts[0], m_hover)) w.append(toWin(q));
         p.drawPolygon(w);
+        break;
+    }
+    case Extract: {
+        const QPolygonF w = extractOutline(QRectF(m_pts[0], m_hover).normalized());
+        p.setPen(QPen(QColor(0, 0, 0, 150), 3));
+        p.drawPolyline(w);
+        p.setPen(QPen(Qt::white, 1.5, Qt::DashLine));
+        p.drawPolyline(w);
         break;
     }
     case Polygon:

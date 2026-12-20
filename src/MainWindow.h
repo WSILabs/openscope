@@ -32,6 +32,7 @@ class QMenu;
 class SlideGallery;
 class GalleryDock;
 class QuickReferenceDialog;
+class ExtractDialog;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -90,6 +91,11 @@ private:
     void openDialog();
     void openFolderDialog();
     void stepSlide(int step);
+    // File > Extract Region (and the toolbar's tool): the dialog for
+    // `region` (level 0 px); empty: the selected shapes' bounds, else the
+    // view.
+    void extractRegion(QRect region);
+    QPointer<ExtractDialog> m_extract;
     void findTissue();  // Annotations > Find Tissue  // next (+1) / previous (-1) slide in the gallery
     void closeSlide();      // the shown slide: off the screen and out of the gallery
     void closeAllSlides();

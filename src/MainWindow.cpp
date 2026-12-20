@@ -50,6 +50,7 @@
 #include "AnnotationTools.h"
 #include "AppPaths.h"
 #include "Autosave.h"
+#include "ExtractDialog.h"
 #include "Icons.h"
 #include "Annotations.h"
 #include "LayerClassPanels.h"
@@ -130,6 +131,11 @@ MainWindow::MainWindow() {
     m_closeAct = file->addAction(tr("&Close"), this, &MainWindow::closeSlide);
     m_closeAct->setShortcut(QKeySequence::Close);
     file->addAction(tr("Close A&ll"), this, &MainWindow::closeAllSlides)->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
+    file->addSeparator();
+    QAction* extractAct = file->addAction(faIcon(QStringLiteral("crop-simple")), tr("&Extract Region…"), this, [this] { extractRegion(QRect()); });
+    extractAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
+    extractAct->setStatusTip(tr("Crop, scale or convert the slide (the selected shapes' bounds, or the view) into a new slide file"));
+    m_annActs << extractAct;
     file->addSeparator();
     m_nextSlideAct = file->addAction(tr("&Next Slide"), this, [this] { stepSlide(+1); });
     m_nextSlideAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
@@ -648,6 +654,47 @@ void MainWindow::findTissue() {
     if (!found) statusBar()->showMessage(tr("No tissue found"), 4000);
 }
 
+void MainWindow::extractRegion(QRect region) {
+    const Slide* s = m_view->slide();
+    if (!s) return;
+    if (region.isEmpty()) {
+        QRectF b;
+        for (FeatureId id : m_ann->selection())
+            if (const Feature* f = m_ann->feature(id)) b = b.united(f->bounds);
+        if (b.isEmpty()) {
+            QPolygonF corners;
+            for (const QPointF& w : {QPointF(0, 0), QPointF(m_view->width(), 0), QPointF(m_view->width(), m_view->height()), QPointF(0, m_view->height())})
+                corners << m_view->toSlide(w);
+            b = corners.boundingRect();
+        }
+        region = b.toAlignedRect();
+    }
+    if (m_extract) {
+        if (m_extract->slidePath() == s->path()) {
+            m_extract->setRegion(region);
+            m_extract->raise();
+            m_extract->activateWindow();
+            return;
+        }
+        if (m_extract->running()) {
+            QMessageBox::information(this, tr("Extract Region"), tr("A region of another slide is still being extracted."));
+            m_extract->raise();
+            return;
+        }
+        m_extract->close();
+    }
+    auto* d = new ExtractDialog(ExtractDialog::sourceOf(*s, m_view->rotation()), region, m_ann, this);
+    m_extract = d;
+    connect(d, &ExtractDialog::regionChanged, this, [this, d](QRect asked, QRect written) {
+        const bool here = m_view->slide() && m_view->slide()->path() == d->slidePath();
+        m_tool->setExtractRegion(here ? QRectF(asked) : QRectF(), here ? QRectF(written) : QRectF());
+    });
+    connect(d, &ExtractDialog::extracted, this, [this](const QString& p) { m_gallery->addSlides({p}); });
+    connect(d, &ExtractDialog::openRequested, this, [this](const QString& p) { openSlide(p); });
+    d->show();
+    d->setRegion(region);  // shows the outline, now that it's connected
+}
+
 void MainWindow::rotateView(int by) {
     if (!m_view->slide()) return;
     const int r = ((m_view->rotation() + by) % 360 + 360) % 360;
@@ -1156,6 +1203,7 @@ void MainWindow::buildAnnotationUi() {
                             {T::Wand, true, QT_TR_NOOP("Magic Wand (Subtract)"), "wand-magic-sparkles"},
                             {T::SmartOutline, false, QT_TR_NOOP("Smart Outline"), "object-ungroup"},
                             {T::SmartOutline, true, QT_TR_NOOP("Smart Outline (Subtract)"), "object-ungroup"}}},
+        {Qt::Key_X, false, {{T::Extract, false, QT_TR_NOOP("Extract Region"), "crop-simple"}}},
     };
     int number = 0;
     for (const ToolSlot& slot : toolSlots) {
@@ -1415,6 +1463,15 @@ void MainWindow::buildAnnotationUi() {
         updateToolOptions();
     });
     connect(m_tool, &AnnotationTool::modeChanged, this, &MainWindow::updateToolOptions);
+    connect(m_tool, &AnnotationTool::extractRegionDrawn, this, [this](const QRectF& r) { extractRegion(r.toAlignedRect()); });
+    // Another slide: a waiting Extract Region dialog goes; a running one
+    // finishes, but no longer reads this model's annotations.
+    connect(m_view, &SlideView::slideAboutToChange, this, [this] {
+        m_tool->setExtractRegion({}, {});
+        if (!m_extract) return;
+        if (m_extract->running()) m_extract->forgetAnnotations();
+        else m_extract->close();
+    });
     // Esc in a drawing tool drops back to Select: show it on the toolbar.
     connect(m_tool, &AnnotationTool::modeChanged, this, [this](AnnotationTool::Mode mode) {
         if (mode == AnnotationTool::Select && m_selectAct) m_selectAct->setChecked(true);

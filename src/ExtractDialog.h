@@ -1,0 +1,104 @@
+// File > Extract Region (issue #9): the dialog, laid out like Aperio
+// ImageScope's Extract Image Region. It stays open (modeless) while the
+// slide's rectangle is shown on the view, and runs the job itself, with
+// progress and Cancel. The work is wsitools' (Extract.h).
+#pragma once
+
+#include <QDialog>
+#include <QRect>
+
+#include <memory>
+
+#include "Extract.h"
+
+class AnnotationModel;
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QProgressBar;
+class QPushButton;
+class QSpinBox;
+class Slide;
+
+class ExtractDialog : public QDialog {
+    Q_OBJECT
+public:
+    // What the dialog needs of the slide, copied: the slide on screen may
+    // change while a job runs.
+    struct Source {
+        QString path;
+        QSize size;         // level 0 px
+        QSize tile;         // level 0's tile size
+        double mag = 0;     // objective magnification; 0 if unknown
+        double mpp = 0;     // µm per level 0 px; 0 if unknown
+        bool fluorescence = false;
+        int storedTurn = 0;  // Slide::defaultRotation: stored turned (MIRAX)
+        int viewRotation = 0;  // how it's shown now
+    };
+    static Source sourceOf(const Slide& s, int viewRotation);
+
+    // `annotations`: the slide's, read when Extract is pressed.
+    ExtractDialog(const Source& src, QRect region, const AnnotationModel* annotations, QWidget* parent = nullptr);
+    ~ExtractDialog() override;
+
+    const QString& slidePath() const { return m_src.path; }
+    bool running() const;
+    // A new rectangle from the view (the tool, or the menu with a selection).
+    void setRegion(QRect r);
+    // The view moved on to another slide: its annotations aren't this one's.
+    void forgetAnnotations() {
+        m_annotations = nullptr;
+        updateState();
+    }
+
+signals:
+    // The rectangle as asked for, and as it will be written (a lossless crop
+    // snaps to the tile grid), in level 0 px; empty when the dialog closes.
+    void regionChanged(QRect requested, QRect written);
+    // A slide was written (add it to the Gallery).
+    void extracted(const QString& path);
+    void openRequested(const QString& path);
+
+protected:
+    void closeEvent(QCloseEvent* e) override;
+    void reject() override;
+
+private:
+    void queryWsitools();  // capabilities and the slide's info, off the UI thread
+    void ready();          // both arrived: fill the choices
+    void fillCodecs();
+    void updateState();    // enabled controls, the size labels, the notes
+    QRect requested() const;
+    QRect written() const;
+    int factor() const;
+    bool losslessPossible() const;
+    void browse();
+    void start();
+    void finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code);
+    void setRunning(bool on);
+
+    Source m_src;
+    const AnnotationModel* m_annotations;
+    extract::Capabilities m_caps;
+    extract::SourceInfo m_info;
+    QString m_queryError;
+    int m_queriesLeft = 2;
+    bool m_outputEdited = false;  // the user chose the name; don't rename it
+    extract::Runner* m_runner;
+    std::unique_ptr<AnnotationModel> m_carried;  // for the slide being written
+    extract::CarryCount m_carryCount;
+    QString m_lastOutput;
+
+    QLineEdit* m_output;
+    QSpinBox *m_x, *m_y, *m_w, *m_h;
+    QComboBox* m_scale;
+    QLabel *m_outSize, *m_rawSize;
+    QComboBox *m_format, *m_codec, *m_tile;
+    QSpinBox* m_quality;
+    QCheckBox *m_lossless, *m_associated, *m_withAnnotations;
+    QLabel* m_note;
+    QProgressBar* m_progress;
+    QLabel* m_status;
+    QPushButton *m_extract, *m_cancel, *m_open, *m_show, *m_close;
+};

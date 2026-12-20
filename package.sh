@@ -40,7 +40,7 @@ fi
 
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
-cp build/openscope.exe build/libwsireader.dll build/onnxruntime.dll "$OUT/"
+cp build/openscope.exe build/libwsireader.dll build/onnxruntime.dll build/wsitools.exe "$OUT/"
 # Smart outline's models (CMake copies them into build/models when it has them).
 SAM_MODELS=(build/models/mobilesam_encoder.onnx build/models/mobilesam_decoder.onnx)
 if [ -f "${SAM_MODELS[0]}" ] && [ -f "${SAM_MODELS[1]}" ]; then
