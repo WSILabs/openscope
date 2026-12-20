@@ -100,7 +100,7 @@ void setTip(QAction* a, const QString& keys = {}) {
 }  // namespace
 
 MainWindow::MainWindow() {
-    setWindowTitle(tr("OpenScope (Qt prototype)"));
+    setWindowTitle(tr("OpenScope"));
     setAcceptDrops(true);
 
     m_view = new SlideView;
@@ -526,10 +526,10 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     }
     // Nothing saved for it yet: the annotations a vendor's app left beside it.
     if (!saved && !m_benchLayout && m_sidecarAct->isChecked()) loadSidecars(path);
-    setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(QFileInfo(path).fileName()));
+    setWindowTitle(tr("OpenScope — %1").arg(QFileInfo(path).fileName()));
     if (!m_benchLayout) m_gallery->addSlides({path});
     m_gallery->setCurrent(path);
-    setWindowTitle(tr("OpenScope (Qt prototype) — %1").arg(m_gallery->displayName(path)));
+    setWindowTitle(tr("OpenScope — %1").arg(m_gallery->displayName(path)));
     if (!m_benchLayout) addRecentSlide(path);
     startThumbnail();
     updateStatus();
@@ -618,7 +618,7 @@ void MainWindow::closeShownSlide(bool showNext) {
     m_view->setSlide(nullptr);
     m_view->setNavigatorImage({});
     m_gallery->setCurrent({});
-    setWindowTitle(tr("OpenScope (Qt prototype)"));
+    setWindowTitle(tr("OpenScope"));
     updateStatus();
     if (!next.isEmpty()) openSlide(next);
 }

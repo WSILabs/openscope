@@ -1,6 +1,6 @@
-// OpenScope (Qt prototype): a native whole-slide-image viewer.
+// OpenScope: a native whole-slide-image viewer.
 //
-// usage: openscope-qt [slide] [--view x,y,scale] [--icc] [--channels N]
+// usage: openscope [slide] [--view x,y,scale] [--icc] [--channels N]
 //                     [--bench tour|pan] [--out results.json]
 #include <QApplication>
 #include <QCommandLineParser>
@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     if (apppaths::portable()) setCrashLogDir(apppaths::dataDir().toStdWString());
 
     QCommandLineParser cli;
-    cli.setApplicationDescription(QStringLiteral("OpenScope whole-slide image viewer (Qt prototype)"));
+    cli.setApplicationDescription(QStringLiteral("OpenScope whole-slide image viewer"));
     cli.addHelpOption();
     cli.addVersionOption();
     cli.addPositionalArgument(QStringLiteral("slide"), QStringLiteral("Slide to open"));

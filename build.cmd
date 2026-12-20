@@ -1,5 +1,5 @@
 @echo off
-rem Configure and build openscope-qt with MSVC + Ninja (CMakePresets.json).
+rem Configure and build openscope with MSVC + Ninja (CMakePresets.json).
 rem   build.cmd           Release build in build\
 rem   build.cmd debug     Debug build in build-debug\
 rem QT_DIR: the Qt msvc2022_64 kit (required; set it once as a user environment

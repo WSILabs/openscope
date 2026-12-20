@@ -1,7 +1,7 @@
-# Windows build and release of openscope-qt.
+# Windows build and release of openscope.
 #
 #   push a tag v*          → build, test, package, and publish a GitHub release
-#                            with OpenScope-qt-<version>.zip (tags with a '-',
+#                            with OpenScope-<version>.zip (tags with a '-',
 #                            e.g. v0.1.0-rc1, become prereleases)
 #   Actions > Run workflow → the same build; the zip is a workflow artifact only
 #
@@ -76,10 +76,10 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenScope-qt-${{ steps.version.outputs.version }}
+          name: OpenScope-${{ steps.version.outputs.version }}
           path: |
-            build/OpenScope-qt-${{ steps.version.outputs.version }}.zip
-            build/openscope-qt.pdb
+            build/OpenScope-${{ steps.version.outputs.version }}.zip
+            build/openscope.pdb
           if-no-files-found: error
           retention-days: 7
 
@@ -90,15 +90,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          zip="build/OpenScope-qt-$VERSION.zip"
+          zip="build/OpenScope-$VERSION.zip"
           sha="$(sha256sum "$zip" | cut -d' ' -f1)"
           pre=""; [[ "$VERSION" == *-* ]] && pre="--prerelease"
-          notes="Portable Windows x64 build: unzip and run openscope-qt.exe (no installer, not code-signed, so SmartScreen may warn).
+          notes="Portable Windows x64 build: unzip and run openscope.exe (no installer, not code-signed, so SmartScreen may warn).
 
           libwsireader $(tr -d '\r\n' < build/libwsireader-licenses/VERSION) (wsireader release), Qt $QT_VERSION.
 
           SHA-256 of the zip: \`$sha\`
 
-          openscope-qt.pdb is the matching debug symbols, for crash stacks."
-          gh release create "$GITHUB_REF_NAME" "$zip" build/openscope-qt.pdb \
-            --title "OpenScope-qt $VERSION" --notes "$notes" --verify-tag $pre
+          openscope.pdb is the matching debug symbols, for crash stacks."
+          gh release create "$GITHUB_REF_NAME" "$zip" build/openscope.pdb \
+            --title "OpenScope $VERSION" --notes "$notes" --verify-tag $pre

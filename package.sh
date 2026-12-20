@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a portable folder + zip: openscope-qt.exe, libwsireader.dll, the Qt
+# Build a portable folder + zip: openscope.exe, libwsireader.dll, the Qt
 # DLLs/plugins it actually loads (signed by The Qt Company) and the MSVC
 # runtime (signed by Microsoft). Run after build.cmd.
 #
@@ -25,7 +25,7 @@ VSWHERE="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
 if [ -z "${VS:-}" ] && [ -x "$VSWHERE" ]; then
     VS="$(cygpath -u "$("$VSWHERE" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | tr -d '\r')")"
 fi
-OUT="build/OpenScope-qt-$VERSION"
+OUT="build/OpenScope-$VERSION"
 
 # windeployqt copies the DirectX shader compiler (dxcompiler.dll, dxil.dll)
 # from the Windows SDK named by a developer shell's WindowsSdkDir; outside one,
@@ -40,7 +40,7 @@ fi
 
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
-cp build/openscope-qt.exe build/libwsireader.dll build/onnxruntime.dll "$OUT/"
+cp build/openscope.exe build/libwsireader.dll build/onnxruntime.dll "$OUT/"
 # Smart outline's models (CMake copies them into build/models when it has them).
 SAM_MODELS=(build/models/mobilesam_encoder.onnx build/models/mobilesam_decoder.onnx)
 if [ -f "${SAM_MODELS[0]}" ] && [ -f "${SAM_MODELS[1]}" ]; then
@@ -64,7 +64,7 @@ registry (HKEY_CURRENT_USER\Software\WSILabs\OpenScope) and
 %LOCALAPPDATA%\WSILabs\OpenScope.
 EOF
 "$QT_DIR/bin/windeployqt" --release --no-translations --no-system-d3d-compiler \
-    --no-opengl-sw --no-compiler-runtime "$OUT/openscope-qt.exe" >/dev/null
+    --no-opengl-sw --no-compiler-runtime "$OUT/openscope.exe" >/dev/null
 # windeployqt adds network/TLS/icon-engine/image plugins we never load, and a
 # copy of Windows' own icuuc.dll (present since Windows 10 1903). Qt6Svg.dll
 # stays: the toolbar icons are SVGs rendered by our own icon engine.
@@ -93,6 +93,6 @@ cp build/THIRD-PARTY-NOTICES.txt "$OUT/"
 
 # Windows' own tar (bsdtar) writes the zip with forward slashes, which every
 # unzip reads; Windows PowerShell 5.1's Compress-Archive writes backslashes.
-(cd build && "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -a -c -f "OpenScope-qt-$VERSION.zip" "OpenScope-qt-$VERSION")
+(cd build && "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -a -c -f "OpenScope-$VERSION.zip" "OpenScope-$VERSION")
 echo "files:"; (cd "$OUT" && find . -type f | sort)
 sha256sum "$OUT.zip"

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(openscope_qt VERSION 0.0.1 LANGUAGES CXX)
+project(openscope VERSION 0.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -186,9 +186,9 @@ foreach(_pair
 endforeach()
 file(COPY "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses" DESTINATION "${_lic}/libwsireader")
 
-qt_add_executable(openscope-qt WIN32 src/main.cpp)
-target_link_libraries(openscope-qt PRIVATE openscope_core)
-target_compile_definitions(openscope-qt PRIVATE OPENSCOPE_VERSION="${OPENSCOPE_VERSION}")
+qt_add_executable(openscope WIN32 src/main.cpp)
+target_link_libraries(openscope PRIVATE openscope_core)
+target_compile_definitions(openscope PRIVATE OPENSCOPE_VERSION="${OPENSCOPE_VERSION}")
 if(WIN32)
     # Version resource (Properties > Details) and the icon (made from
     # resources/openscope.svg; see README). IDI_ICON1 is also the name Qt
@@ -196,13 +196,13 @@ if(WIN32)
     set(_ico "${CMAKE_CURRENT_SOURCE_DIR}/resources/openscope.ico")
     set(OPENSCOPE_RC_ICON "IDI_ICON1 ICON \"${_ico}\"")
     configure_file(src/openscope.rc.in "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc" @ONLY)
-    target_sources(openscope-qt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc")
+    target_sources(openscope PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/openscope.rc")
     # The resource compiler's input isn't scanned for files it includes.
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/openscope.rc" PROPERTIES OBJECT_DEPENDS "${_ico}")
 endif()
 if(MSVC)
     # Keep a PDB for Release builds so crash traces have names and lines.
-    target_link_options(openscope-qt PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    target_link_options(openscope PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
 
 # Tests (ctest). The tool tests need a slide: set OPENSCOPE_TEST_SLIDE.
@@ -217,17 +217,17 @@ add_test(NAME annotations COMMAND test_annotations)
 find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
 # Both targets deploy into the same folder; build them one after the other so
 # the two windeployqt runs don't copy the same DLLs at once.
-add_dependencies(test_annotations openscope-qt)
+add_dependencies(test_annotations openscope)
 add_custom_command(TARGET test_annotations POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
-add_custom_command(TARGET openscope-qt POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:openscope-qt>"
+add_custom_command(TARGET openscope POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:openscope>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:openscope>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
-            --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope-qt>")
+            --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope>")
 
 # Smart outline's MobileSAM models (src/Sam.h), made by tools/sam_export.py.
 # Not downloaded yet: point OPENSCOPE_SAM_MODELS at a folder holding

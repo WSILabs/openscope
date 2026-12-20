@@ -83,7 +83,7 @@ AboutDialog::AboutDialog(const QString& graphics, QWidget* parent) : QDialog(par
                                       : QStringLiteral("HKEY_CURRENT_USER\\Software\\%1\\%2").arg(QCoreApplication::organizationName(),
                                                                                                     QCoreApplication::applicationName());
     m_details = {
-        {tr("Version"), QCoreApplication::applicationVersion() + tr(" (Qt prototype)")},
+        {tr("Version"), QCoreApplication::applicationVersion().isEmpty() ? tr("(not set)") : QCoreApplication::applicationVersion()},
         {tr("Qt"), QString::fromLatin1(qVersion())},
         {tr("libwsireader"), wsireaderVersion()},
         {tr("ONNX Runtime"), QString::fromLatin1(OrtGetApiBase()->GetVersionString())},

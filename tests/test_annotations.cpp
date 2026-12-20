@@ -3287,7 +3287,7 @@ void TestAnnotations::aboutDialog() {
     QFile nf(AboutDialog::noticesFile());
     QVERIFY(nf.open(QIODevice::ReadOnly));
     const QString notices = QString::fromUtf8(nf.readAll());
-    QVERIFY(notices.startsWith(QStringLiteral("OpenScope-qt ")));
+    QVERIFY(notices.startsWith(QStringLiteral("OpenScope ")));
     QVERIFY(notices.contains(QStringLiteral("Qt ") + QLatin1String(qVersion())));
     QVERIFY(notices.contains(QStringLiteral("Statically linked C libraries:")));
     QVERIFY2(!QRegularExpression(QStringLiteral("@[A-Z_]+@")).match(notices).hasMatch(), "a placeholder left unfilled");

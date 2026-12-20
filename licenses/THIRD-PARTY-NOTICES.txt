@@ -1,7 +1,7 @@
-OpenScope-qt @VERSION@ - third-party notices
+OpenScope @VERSION@ - third-party notices
 =============================================
 
-OpenScope-qt is built with the components below. Their license texts are in
+OpenScope is built with the components below. Their license texts are in
 the LICENSES folder next to this file.
 
 
@@ -70,7 +70,7 @@ Label orientation model
 PP-LCNet_x1_0_doc_ori, the document image orientation classifier from
 PaddleOCR, (c) PaddlePaddle Authors, under the Apache License 2.0
 (LICENSES\Apache-2.0.txt; LICENSES\onnxruntime\PP-LCNet_x1_0_doc_ori.txt says
-where it comes from). Built into openscope-qt.exe, unmodified.
+where it comes from). Built into openscope.exe, unmodified.
 
 
 Smart outline model

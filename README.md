@@ -1,6 +1,6 @@
-# openscope-qt
+# OpenScope
 
-A native whole-slide image viewer prototype in C++ with Qt 6, by WSILabs.
+A native whole-slide image viewer in C++ with Qt 6, by WSILabs.
 It reads slides through **libwsireader**, wsireader's C API: a self-contained
 DLL (wsireader plus codecs) released from
 [wsireader](https://github.com/WSILabs/wsireader/releases) (formerly opentile-go).
@@ -112,7 +112,7 @@ release's `SHA256SUMS` file).
 
 ## Releases
 
-`.github/workflows/release.yml` builds openscope-qt on a Windows runner with
+`.github/workflows/release.yml` builds openscope on a Windows runner with
 MSVC and the pinned libwsireader release. Pushing a `v*` tag
 (`git tag v0.1.0 && git push origin v0.1.0`) publishes a GitHub release with
 the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
@@ -134,7 +134,7 @@ pugixml's).
 ## Running
 
 ```
-openscope-qt [slide] [--view x,y,scale] [--icc] [--annotations file|N] [--channels N]
+openscope [slide] [--view x,y,scale] [--icc] [--annotations file|N] [--channels N]
              [--bench tour|pan] [--out results.json]
 ```
 
@@ -364,9 +364,9 @@ build\test_annotations.exe
 
 ## License
 
-Copyright 2026 Toby C. Cornish. All rights reserved. Proprietary: see
-[LICENSE](LICENSE) and [WSILabs licensing](https://github.com/WSILabs/.github/blob/main/LICENSING.md).
-Third-party code keeps its own license.
-
-The official OpenScope app will be free to install and run, including at work in a
-commercial laboratory; its terms ship with the first public release.
+Copyright 2026 Toby C. Cornish. The source is under the
+[PolyForm Noncommercial License 1.0.0](LICENSE): free for any noncommercial
+use; commercial use needs a license (see
+[WSILabs licensing](https://github.com/WSILabs/.github/blob/main/LICENSING.md)).
+Third-party code keeps its own license (`licenses/`). Official builds are
+under the same terms as the source.

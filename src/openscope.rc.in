@@ -19,8 +19,8 @@ BEGIN
             VALUE "CompanyName", "WSILabs"
             VALUE "FileDescription", "OpenScope whole-slide image viewer"
             VALUE "FileVersion", "@OPENSCOPE_VERSION@"
-            VALUE "InternalName", "openscope-qt"
-            VALUE "OriginalFilename", "openscope-qt.exe"
+            VALUE "InternalName", "openscope"
+            VALUE "OriginalFilename", "openscope.exe"
             VALUE "ProductName", "OpenScope"
             VALUE "ProductVersion", "@OPENSCOPE_VERSION@"
         END
