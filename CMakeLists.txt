@@ -31,6 +31,8 @@ qt_add_library(openscope_core STATIC
     src/AppPaths.cpp src/AppPaths.h
     src/Extract.cpp src/Extract.h
     src/ExtractDialog.cpp src/ExtractDialog.h
+    src/Snapshot.cpp src/Snapshot.h
+    src/SnapshotDialog.cpp src/SnapshotDialog.h
     src/Autosave.cpp src/Autosave.h
     src/ViewRotation.h
     src/DisplayCache.cpp src/DisplayCache.h

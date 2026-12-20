@@ -1,0 +1,66 @@
+// Snapshot: the view, or the whole slide, as a flat image (PNG, JPEG, BMP),
+// with or without the annotations and a scale bar. Rendered on the CPU from
+// the slide's levels (as the view shows them: color management, fluorescence
+// channels, rotation), so it can be larger than the screen.
+#pragma once
+
+#include <QImage>
+#include <QRectF>
+#include <QSize>
+#include <QString>
+
+#include <atomic>
+#include <functional>
+#include <vector>
+
+class Slide;
+class AnnotationModel;
+class QPainter;
+
+namespace snapshot {
+
+struct Request {
+    QRectF slideRect;      // level-0 px, the slide's own axes
+    QSize size;            // output px of slideRect before turning
+    int rotation = 0;      // the view's, degrees clockwise (0, 90, 180, 270)
+    bool annotations = true;
+    bool scaleBar = false;
+    // Output px per screen px (the display's device pixel ratio for the
+    // view), so strokes, labels and the scale bar look as they do on screen.
+    double uiScale = 1;
+};
+
+// The output's size once turned.
+QSize turnedSize(const Request& r);
+
+// The view's request: what a window of `logical` px shows, centered on
+// (cx, cy) at `scale` logical px per level-0 px, turned `rotation`, at
+// device pixel ratio `dpr`.
+Request forView(QPointF center, double scale, QSizeF logical, int rotation, double dpr);
+
+// The whole slide at 1/`downsample` of level 0.
+Request forWholeSlide(QSizeF slideSize, double downsample, int rotation, double dpr);
+
+// Whole-slide sizes to offer: 1/2^k of level 0 from the largest that fits
+// kMaxPixels (and kMaxSide) down to about 512 px on the long side.
+constexpr qint64 kMaxPixels = 200'000'000;
+constexpr int kMaxSide = 32'000;
+std::vector<double> wholeSlideDownsamples(QSizeF slideSize);
+
+// Renders it. `progress(done, total)` runs on the calling thread between
+// strips; `cancel` stops it (null image, no error). Thread-safe for the
+// slide and the model (it takes the model's read lock while painting).
+QImage render(const Slide& slide, const AnnotationModel* annotations, const Request& r, QString* error = nullptr,
+              const std::atomic<bool>* cancel = nullptr, const std::function<void(int, int)>& progress = {});
+
+// The view's scale bar: a "nice" length (1, 2 or 5 x 10^k um) up to ~160 px,
+// in a dark box in the bottom-left of `area` (painter px, `umPerPx` each).
+void paintScaleBar(QPainter& g, double umPerPx, QSizeF area);
+
+// Writes it; the format comes from the suffix (png, jpg/jpeg, bmp).
+bool save(const QImage& image, const QString& path, int jpegQuality, QString* error);
+
+// "<folder>/<slide stem>_snapshot_NNN.<suffix>", the first that doesn't exist.
+QString defaultPath(const QString& folder, const QString& slidePath, const QString& suffix);
+
+}  // namespace snapshot

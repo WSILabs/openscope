@@ -42,6 +42,9 @@
 #include "Autosave.h"
 #include "Extract.h"
 #include "ExtractDialog.h"
+#include "Snapshot.h"
+#include "SnapshotDialog.h"
+#include <QRadioButton>
 #include "Geometry.h"
 #include "Operations.h"
 #include "Slide.h"
@@ -120,6 +123,9 @@ private slots:
     void extractAnnotations();
     void extractRun();
     void extractDialog();
+    void snapshotGeometry();
+    void snapshotRender();
+    void snapshotDialog();
     void slideFolderScan();
     void slideThumbnail();
     void viewRotation();
@@ -4237,5 +4243,153 @@ void TestAnnotations::extractDialog() {
     QSettings().remove("extract");
 }
 
+void TestAnnotations::snapshotGeometry() {
+    // The view: 800 x 600 logical px at 0.5 px per slide px, dpr 1.5.
+    snapshot::Request r = snapshot::forView(QPointF(5000, 4000), 0.5, QSizeF(800, 600), 0, 1.5);
+    QCOMPARE(r.slideRect, QRectF(4200, 3400, 1600, 1200));
+    QCOMPARE(r.size, QSize(1200, 900));
+    QCOMPARE(snapshot::turnedSize(r), QSize(1200, 900));
+    // Turned a quarter: the window's width runs along the slide's height.
+    r = snapshot::forView(QPointF(5000, 4000), 0.5, QSizeF(800, 600), 90, 1);
+    QCOMPARE(r.slideRect, QRectF(4400, 3200, 1200, 1600));
+    QCOMPARE(r.size, QSize(600, 800));
+    QCOMPARE(snapshot::turnedSize(r), QSize(800, 600));
+    // Whole slide: powers of 2 under the caps, down to about 512 px.
+    const QSizeF big(100000, 80000);
+    const std::vector<double> ds = snapshot::wholeSlideDownsamples(big);
+    QVERIFY(!ds.empty());
+    for (double d : ds) QVERIFY(big.width() / d * (big.height() / d) <= double(snapshot::kMaxPixels));
+    QCOMPARE(ds.front(), 8.0);  // 12,500 x 10,000 = 125 MP; 1/4 would be 500 MP
+    QVERIFY(big.width() / ds.back() >= 512 && big.width() / ds.back() / 2 < 512);  // 781 px
+    const snapshot::Request w = snapshot::forWholeSlide(big, 8, 270, 1);
+    QCOMPARE(w.size, QSize(12500, 10000));
+    QCOMPARE(snapshot::turnedSize(w), QSize(10000, 12500));
+    QCOMPARE(w.uiScale, 5.0);  // strokes as on a 2,500 px screen
+    QCOMPARE(snapshot::wholeSlideDownsamples(QSizeF(300, 200)), std::vector<double>{1.0});
+    // Names: the next free number.
+    QTemporaryDir dir;
+    const QString first = snapshot::defaultPath(dir.path(), "C:/x/CMU-2.svs", "png");
+    QCOMPARE(QFileInfo(first).fileName(), QString("CMU-2_snapshot_001.png"));
+    QFile(first).open(QIODevice::WriteOnly);
+    QCOMPARE(QFileInfo(snapshot::defaultPath(dir.path(), "C:/x/CMU-2.svs", "png")).fileName(), QString("CMU-2_snapshot_002.png"));
+}
+
+void TestAnnotations::snapshotRender() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    const QSizeF size = s->size();
+    // A filled square near the top-left of a region in the slide's middle.
+    const QPointF c(size.width() / 2, size.height() / 2);
+    AnnotationModel m;
+    {
+        Feature f;
+        f.geomType = "Polygon";
+        f.parts = {{geom::rectRing(QRectF(c.x() - 900, c.y() - 900, 400, 400))}};
+        f.properties["color"] = QJsonArray{0, 0, 255};
+        f.properties["fillOpacity"] = 1.0;
+        m.add(f, "add");
+    }
+    // 2,000 x 2,000 slide px at 1/4: 500 x 500 out; the square at (25..125).
+    snapshot::Request r = snapshot::forView(c, 0.25, QSizeF(500, 500), 0, 1);
+    r.annotations = false;
+    const QImage plain = snapshot::render(*s, &m, r, &err);
+    QVERIFY2(!plain.isNull(), qPrintable(err));
+    QCOMPARE(plain.size(), QSize(500, 500));
+    // The same pixels as the slide's level read directly (smoothing aside).
+    const QImage direct = s->readRegion(0, QRect(int(c.x()) - 1000, int(c.y()) - 1000, 2000, 2000)).scaled(500, 500, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    double diff = 0;
+    for (int y = 0; y < 500; y += 10)
+        for (int x = 0; x < 500; x += 10) {
+            const QColor a = plain.pixelColor(x, y), b = direct.pixelColor(x, y);
+            diff += std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+        }
+    QVERIFY2(diff / (50 * 50 * 3) < 12, qPrintable(QString::number(diff / (50 * 50 * 3))));
+    r.annotations = true;
+    const QImage drawn = snapshot::render(*s, &m, r, &err);
+    QCOMPARE(drawn.pixelColor(75, 75), QColor(0, 0, 255));
+    QCOMPARE(drawn.pixelColor(400, 400), plain.pixelColor(400, 400));
+    // Turned 90 clockwise: the square goes to the top-right.
+    r.rotation = 90;
+    const QImage turned = snapshot::render(*s, &m, r, &err);
+    QCOMPARE(turned.size(), QSize(500, 500));
+    QCOMPARE(turned.pixelColor(500 - 75, 75), QColor(0, 0, 255));
+    QVERIFY(turned.pixelColor(75, 75) != QColor(0, 0, 255));
+    // A scale bar: its dark box in the bottom-left.
+    if (s->mppX() > 0) {
+        r.rotation = 0;
+        r.annotations = false;
+        r.scaleBar = true;
+        const QImage bar = snapshot::render(*s, &m, r, &err);
+        QVERIFY(qGray(bar.pixel(16, 500 - 16)) < qGray(plain.pixel(16, 500 - 16)));
+    }
+    // Saved: PNG exactly, JPEG through Qt's plugin.
+    QTemporaryDir dir;
+    QVERIFY2(snapshot::save(drawn, dir.filePath("a.png"), 90, &err), qPrintable(err));
+    QCOMPARE(QImage(dir.filePath("a.png")).convertToFormat(QImage::Format_RGB32), drawn);
+    QVERIFY2(snapshot::save(drawn, dir.filePath("a.jpg"), 90, &err), qPrintable(err));
+    QCOMPARE(QImage(dir.filePath("a.jpg")).size(), drawn.size());
+    // A canceled render: nothing, and no error.
+    std::atomic<bool> cancel{true};
+    err.clear();
+    QVERIFY(snapshot::render(*s, &m, r, &err, &cancel).isNull());
+    QVERIFY(err.isEmpty());
+}
+
+void TestAnnotations::snapshotDialog() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QCoreApplication::setOrganizationName("WSILabsTest");
+    QSettings().remove("snapshot");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    AnnotationModel m;
+    QTemporaryDir dir;
+    QSettings().setValue("snapshot/dir", dir.path());
+    SnapshotDialog::View v;
+    v.center = QPointF(s->size().width() / 2, s->size().height() / 2);
+    v.scale = 0.1;
+    v.logical = QSizeF(640, 480);
+    QPointer<SnapshotDialog> d = new SnapshotDialog(*s, &m, v);
+    QSignalSpy saved(d.data(), &SnapshotDialog::saved);
+    d->show();
+    // The picture's size is always shown: the view's, then the slide's.
+    QLabel* picture = nullptr;
+    for (QLabel* l : d->findChildren<QLabel*>())
+        if (l->text().startsWith("640 × 480 px")) picture = l;
+    QVERIFY(picture);
+    QRadioButton* whole = nullptr;
+    for (QRadioButton* b : d->findChildren<QRadioButton*>())
+        if (b->text().contains("whole slide")) whole = b;
+    QVERIFY(whole);
+    whole->setChecked(true);
+    const QSize ws = snapshot::turnedSize(d->request());
+    QVERIFY(picture->text().startsWith(QLocale().toString(ws.width())));
+    whole->setChecked(false);
+    for (QRadioButton* b : d->findChildren<QRadioButton*>())
+        if (b->text().contains("view")) b->setChecked(true);
+    // Save: the next free name in the folder, then ready for another.
+    QPushButton* save = nullptr;
+    for (QPushButton* b : d->findChildren<QPushButton*>())
+        if (b->text() == "Save") save = b;
+    QVERIFY(save && save->isEnabled());
+    save->click();
+    QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, 30000);
+    const QString out = saved.first().first().toString();
+    QCOMPARE(QFileInfo(out).fileName(), QFileInfo(path).completeBaseName() + "_snapshot_001.png");
+    QCOMPARE(QImage(out).size(), QSize(640, 480));
+    QLineEdit* file = d->findChild<QLineEdit*>();
+    QVERIFY(file->text().endsWith("_snapshot_002.png"));
+    // A name the format can't come from: no Save.
+    file->setText(dir.filePath("x.tif"));
+    emit file->textEdited(file->text());
+    QVERIFY(!save->isEnabled());
+    d->close();
+    QTRY_VERIFY(d.isNull());
+    QSettings().remove("snapshot");
+}
 QTEST_MAIN(TestAnnotations)
 #include "test_annotations.moc"

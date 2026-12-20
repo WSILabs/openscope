@@ -65,10 +65,12 @@ registry (HKEY_CURRENT_USER\Software\WSILabs\OpenScope) and
 EOF
 "$QT_DIR/bin/windeployqt" --release --no-translations --no-system-d3d-compiler \
     --no-opengl-sw --no-compiler-runtime "$OUT/openscope.exe" >/dev/null
-# windeployqt adds network/TLS/icon-engine/image plugins we never load, and a
+# windeployqt adds network/TLS/icon-engine plugins we never load, and a
 # copy of Windows' own icuuc.dll (present since Windows 10 1903). Qt6Svg.dll
 # stays: the toolbar icons are SVGs rendered by our own icon engine.
-rm -rf "$OUT"/{Qt6Network.dll,icuuc.dll,generic,iconengines,imageformats,networkinformation,tls}
+rm -rf "$OUT"/{Qt6Network.dll,icuuc.dll,generic,iconengines,networkinformation,tls}
+# Of the image plugins, Snapshot writes JPEG (PNG and BMP are built into Qt).
+find "$OUT/imageformats" -type f ! -name qjpeg.dll -delete
 # VCToolsRedistDir is set by vcvars (and in CI by msvc-dev-cmd); otherwise
 # look in the VS install. The CRT folder is VC143 for VS 2022, VC145 later.
 if [ -n "${VCToolsRedistDir:-}" ]; then

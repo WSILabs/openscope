@@ -8,7 +8,7 @@ the LICENSES folder next to this file.
 Qt @QT_VERSION@
 ---------
 Qt6Core.dll, Qt6Gui.dll, Qt6Widgets.dll, Qt6Svg.dll and the plugins in
-platforms\ and styles\ are the Qt framework, (c) The Qt Company Ltd and other
+platforms\, styles\ and imageformats\ are the Qt framework, (c) The Qt Company Ltd and other
 contributors, used under the GNU Lesser General Public License version 3
 (LICENSES\Qt-LGPL-3.0.txt, which builds on LICENSES\Qt-GPL-3.0.txt). They are
 unmodified and dynamically linked: you may replace them with your own build of
@@ -20,6 +20,8 @@ and WSILabs will provide a copy on request.
 
 Qt contains third-party code under its own licenses; see
   https://doc.qt.io/qt-@QT_MAJOR@/licenses-used-in-qt.html
+imageformats\qjpeg.dll (JPEG snapshots) is based in part on the work of the
+Independent JPEG Group, through libjpeg-turbo.
 
 
 Microsoft runtime files

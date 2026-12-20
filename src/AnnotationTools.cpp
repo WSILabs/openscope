@@ -125,7 +125,7 @@ static QString measureLabel(const Feature& f, double umPerPx) {
     return PropertiesPanel::formatLength(len, umPerPx);
 }
 
-void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale, int rotation) {
+void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale, int rotation, bool showSelection) {
     // Look a little beyond the rect so strokes and markers that cross into it
     // from outside are drawn too.
     QReadLocker lock(&m.lock());
@@ -145,7 +145,7 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
             p.setOpacity(layer ? layer->opacity : 1.0);
         }
         const QColor c = m.colorOf(f);
-        const bool sel = m.isSelected(id);
+        const bool sel = showSelection && m.isSelected(id);
         const double w = (layer ? layer->strokeWidth : 2) * (sel ? 1.5 : 1);
         QPen pen(sel ? kSelected : c, w);
         pen.setJoinStyle(Qt::RoundJoin);
