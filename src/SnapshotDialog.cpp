@@ -96,26 +96,47 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
     // talks: the plain lines leave room for one's own label over them.
     m_barStyle = new QComboBox;
     m_barStyle->addItem(tr("As shown in OpenScope"), int(snapshot::BarStyle::AsShown));
-    m_barStyle->addItem(tr("White box, black bar"), int(snapshot::BarStyle::WhiteBox));
-    m_barStyle->addItem(tr("Black box, white bar"), int(snapshot::BarStyle::BlackBox));
+    m_barStyle->addItem(tr("Black line and length"), int(snapshot::BarStyle::BlackText));
+    m_barStyle->addItem(tr("White line and length"), int(snapshot::BarStyle::WhiteText));
+    m_barStyle->addItem(tr("Black on a white box"), int(snapshot::BarStyle::WhiteBox));
+    m_barStyle->addItem(tr("White on a black box"), int(snapshot::BarStyle::BlackBox));
     m_barStyle->addItem(tr("Black line only (no length)"), int(snapshot::BarStyle::BlackLine));
     m_barStyle->addItem(tr("White line only (no length)"), int(snapshot::BarStyle::WhiteLine));
     m_barStyle->setCurrentIndex(std::max(0, m_barStyle->findData(st.value("snapshot/barStyle", 0).toInt())));
     m_barStyle->setToolTip(tr("The lines alone are exactly the bar's length, with square ends, to put your own label or style over"));
+    m_barAuto = new QCheckBox(tr("Automatic"));
+    m_barAuto->setChecked(st.value("snapshot/barAuto", true).toBool());
+    m_barAuto->setToolTip(tr("1, 2 or 5 × 10ⁿ µm, up to about 160 screen px"));
     m_barLength = new QDoubleSpinBox;
-    m_barLength->setRange(0, 100000);
+    m_barLength->setRange(0.1, 100000);
     m_barLength->setDecimals(1);
     m_barLength->setSuffix(tr(" µm"));
-    m_barLength->setSpecialValueText(tr("Automatic"));  // 0
-    m_barLength->setValue(st.value("snapshot/barLength", 0).toDouble());
-    m_barLength->setToolTip(tr("Automatic picks 1, 2 or 5 × 10ⁿ µm, up to about 160 screen px"));
+    m_barLength->setValue(st.value("snapshot/barLength", 100).toDouble());
+    // Turning Automatic off starts from the length it had.
+    connect(m_barAuto, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on) {
+            const snapshot::Request r = request();
+            if (const double um = snapshot::umPerPx(m_slide, r) * r.uiScale; um > 0) m_barLength->setValue(snapshot::autoLength(um));
+        }
+        updateState();
+    });
+    auto* lengthRow = new QHBoxLayout;
+    lengthRow->addWidget(m_barAuto);
+    lengthRow->addWidget(m_barLength, 1);
+    m_barCorner = new QComboBox;
+    m_barCorner->addItem(tr("Bottom left"), int(snapshot::Corner::BottomLeft));
+    m_barCorner->addItem(tr("Bottom right"), int(snapshot::Corner::BottomRight));
+    m_barCorner->addItem(tr("Top left"), int(snapshot::Corner::TopLeft));
+    m_barCorner->addItem(tr("Top right"), int(snapshot::Corner::TopRight));
+    m_barCorner->setCurrentIndex(std::max(0, m_barCorner->findData(st.value("snapshot/barCorner", 0).toInt())));
     m_barNote = new QLabel;
     auto* withBox = new QGroupBox(tr("Include"));
     auto* wl = new QFormLayout(withBox);
     wl->addRow(m_withAnnotations);
     wl->addRow(m_scaleBar);
     wl->addRow(tr("Style:"), m_barStyle);
-    wl->addRow(tr("Length:"), m_barLength);
+    wl->addRow(tr("Length:"), lengthRow);
+    wl->addRow(tr("Corner:"), m_barCorner);
     wl->addRow(QString(), m_barNote);
 
     // File.
@@ -210,6 +231,7 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
     connect(m_scaleBar, &QCheckBox::toggled, this, &SnapshotDialog::updateState);
     connect(m_barStyle, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
     connect(m_barLength, &QDoubleSpinBox::valueChanged, this, &SnapshotDialog::updateState);
+    connect(m_barCorner, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
     updateState();
 }
 
@@ -226,7 +248,8 @@ snapshot::Request SnapshotDialog::request() const {
     r.annotations = m_withAnnotations->isChecked() && m_withAnnotations->isEnabled();
     r.scaleBar = m_scaleBar->isChecked() && m_slide.mppX() > 0;
     r.bar.style = snapshot::BarStyle(m_barStyle->currentData().toInt());
-    r.bar.lengthUm = m_barLength->value();
+    r.bar.lengthUm = m_barAuto->isChecked() ? 0 : m_barLength->value();
+    r.bar.corner = snapshot::Corner(m_barCorner->currentData().toInt());
     return r;
 }
 
@@ -250,7 +273,9 @@ void SnapshotDialog::updateState() {
     m_scaleBar->setEnabled(m_slide.mppX() > 0 && !m_running);
     const bool bar = r.scaleBar;
     m_barStyle->setEnabled(bar && !m_running);
-    m_barLength->setEnabled(bar && !m_running);
+    m_barAuto->setEnabled(bar && !m_running);
+    m_barLength->setEnabled(bar && !m_barAuto->isChecked() && !m_running);
+    m_barCorner->setEnabled(bar && !m_running);
     // The length it will have (the lines alone don't say it), or why it can't.
     bool barOk = true;
     if (bar) {
@@ -312,7 +337,9 @@ void SnapshotDialog::start(Target t) {
     if (m_scaleBar->isEnabled()) {
         st.setValue("snapshot/scaleBar", m_scaleBar->isChecked());
         st.setValue("snapshot/barStyle", m_barStyle->currentData().toInt());
-        st.setValue("snapshot/barLength", m_barLength->value());
+        st.setValue("snapshot/barAuto", m_barAuto->isChecked());
+        if (!m_barAuto->isChecked()) st.setValue("snapshot/barLength", m_barLength->value());
+        st.setValue("snapshot/barCorner", m_barCorner->currentData().toInt());
     }
     if (m_areaSlide->isChecked()) {
         const QSize s = snapshot::turnedSize(request());

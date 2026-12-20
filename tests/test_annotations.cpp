@@ -4325,15 +4325,31 @@ void TestAnnotations::snapshotRender() {
         const QImage bar = snapshot::render(*s, &m, r, &err);
         QVERIFY(qGray(bar.pixel(16, 500 - 16)) < qGray(plain.pixel(16, 500 - 16)));
         // A custom length, as a black line alone: exactly that many px,
-        // from x = 20 on the line 20 px up, and no box.
+        // from x = 20, 4 px thick ending 20 px up, and no box.
         const double um = snapshot::umPerPx(*s, r);
         r.bar = {snapshot::BarStyle::BlackLine, std::round(200 * um)};
         const QImage line = snapshot::render(*s, &m, r, &err);
         const int px = int(std::lround(r.bar.lengthUm / um));
-        QCOMPARE(line.pixelColor(25, 480), QColor(Qt::black));
-        QCOMPARE(line.pixelColor(20 + px - 2, 480), QColor(Qt::black));
-        QVERIFY(qGray(line.pixel(20 + px + 3, 480)) > 100);
+        QCOMPARE(line.pixelColor(25, 478), QColor(Qt::black));
+        QCOMPARE(line.pixelColor(20 + px - 2, 478), QColor(Qt::black));
+        QVERIFY(qGray(line.pixel(20 + px + 3, 478)) > 100);
         QCOMPARE(line.pixel(14, 470), plain.pixel(14, 470));  // where the box would be
+        // The same in the top-right corner.
+        r.bar.corner = snapshot::Corner::TopRight;
+        const QImage topRight = snapshot::render(*s, &m, r, &err);
+        QCOMPARE(topRight.pixelColor(500 - 20 - 2, 22), QColor(Qt::black));
+        QCOMPARE(topRight.pixelColor(500 - 20 - px + 2, 22), QColor(Qt::black));
+        QCOMPARE(topRight.pixel(25, 478), plain.pixel(25, 478));
+        // Line and length, no box: the bar, dark text above it, and the
+        // slide (not a box) around them.
+        r.bar = {snapshot::BarStyle::BlackText, r.bar.lengthUm, snapshot::Corner::BottomLeft};
+        const QImage text = snapshot::render(*s, &m, r, &err);
+        QCOMPARE(text.pixelColor(25, 478), QColor(Qt::black));
+        int dark = 0;
+        for (int y = 450; y < 470; ++y)
+            for (int x = 20; x < 20 + px; ++x) dark += qGray(text.pixel(x, y)) < 80;
+        QVERIFY(dark > 10);
+        QCOMPARE(text.pixel(14, 476), plain.pixel(14, 476));
         // White box: opaque.
         r.bar = {snapshot::BarStyle::WhiteBox, 0};
         QCOMPARE(snapshot::render(*s, &m, r, &err).pixelColor(16, 500 - 16), QColor(Qt::white));
@@ -4413,6 +4429,19 @@ void TestAnnotations::snapshotDialog() {
     file->setText(dir.filePath("y.bmp"));
     emit file->textEdited(file->text());
     QCOMPARE(format->currentData().toString(), QString("bmp"));
+    // The bar's length: Automatic, or typed once that's off.
+    QCheckBox* autoLen = nullptr;
+    for (QCheckBox* c : d->findChildren<QCheckBox*>())
+        if (c->text() == "Automatic") autoLen = c;
+    QDoubleSpinBox* len = d->findChild<QDoubleSpinBox*>();
+    QVERIFY(autoLen && len);
+    QVERIFY(autoLen->isChecked() && !len->isEnabled());
+    QCOMPARE(d->request().bar.lengthUm, 0.0);
+    autoLen->setChecked(false);
+    QVERIFY(len->isEnabled());
+    QVERIFY(d->request().bar.lengthUm > 0);  // starts from the automatic length
+    len->setValue(250);
+    QCOMPARE(d->request().bar.lengthUm, 250.0);
     // A name the format can't come from: no Save.
     file->setText(dir.filePath("x.tif"));
     emit file->textEdited(file->text());

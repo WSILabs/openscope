@@ -156,32 +156,47 @@ bool paintScaleBar(QPainter& g, double umPerPx, QSizeF area, const ScaleBar& bar
     const double len = bar.lengthUm > 0 ? bar.lengthUm : autoLength(umPerPx);
     if (!barFits(len, umPerPx, area.width())) return false;
     const double px = len / umPerPx;
+    const BarStyle st = bar.style;
+    const bool asShown = st == BarStyle::AsShown;
+    const bool hasBox = asShown || st == BarStyle::WhiteBox || st == BarStyle::BlackBox;
+    const bool hasText = st != BarStyle::BlackLine && st != BarStyle::WhiteLine;
+    QColor fore(Qt::white), back(0, 0, 0, 140);
+    if (st == BarStyle::BlackText || st == BarStyle::BlackLine || st == BarStyle::WhiteBox) fore = Qt::black;
+    if (st == BarStyle::WhiteBox) back = Qt::white;
+    else if (st == BarStyle::BlackBox) back = Qt::black;
+
+    // Text above the bar; a box (if any) around both.
+    const QString label = hasText ? lengthText(len) : QString();
+    const double lineW = asShown ? 3 : 4;
+    const double textW = hasText ? g.fontMetrics().horizontalAdvance(label) : 0;
+    const double textH = hasText ? 18 : 0, gap = hasText ? 6 : 0;
+    const double pad = hasBox ? 8 : 0, margin = hasBox ? 12 : 20;
+    const QSizeF content(std::max(px, textW), textH + gap + lineW);
+    const QSizeF outer(content.width() + 2 * pad, content.height() + 2 * pad);
+    const bool right = bar.corner == Corner::BottomRight || bar.corner == Corner::TopRight;
+    const bool top = bar.corner == Corner::TopLeft || bar.corner == Corner::TopRight;
+    const QPointF at(right ? area.width() - margin - outer.width() : margin, top ? margin : area.height() - margin - outer.height());
+    const QRectF in(at + QPointF(pad, pad), content);
+
     g.save();
     g.setRenderHint(QPainter::Antialiasing);
-    if (bar.style == BarStyle::BlackLine || bar.style == BarStyle::WhiteLine) {
-        // Square ends, exactly the length: one's own label goes over it.
-        QPen pen(bar.style == BarStyle::BlackLine ? Qt::black : Qt::white, 4);
-        pen.setCapStyle(Qt::FlatCap);
-        g.setPen(pen);
-        const double y = area.height() - 20;
-        g.drawLine(QPointF(20, y), QPointF(20 + px, y));
-        g.restore();
-        return true;
+    if (hasBox) {
+        g.setBrush(back);
+        g.setPen(Qt::NoPen);
+        g.drawRoundedRect(QRectF(at, outer), 4, 4);
     }
-    const QString label = lengthText(len);
-    const QRectF box(12, area.height() - 52, std::max(px, double(g.fontMetrics().horizontalAdvance(label))) + 16, 40);
-    QColor back(0, 0, 0, 140), fore(Qt::white);
-    if (bar.style == BarStyle::WhiteBox) back = Qt::white, fore = Qt::black;
-    else if (bar.style == BarStyle::BlackBox) back = Qt::black;
-    g.setBrush(back);
-    g.setPen(Qt::NoPen);
-    g.drawRoundedRect(box, 4, 4);
-    QPen pen(fore, 3);
-    pen.setCapStyle(Qt::FlatCap);
+    // The app's keeps bar and length at the left; the others center them,
+    // as figures do (a bar that's the wider one fills the width anyway).
+    const double barX = asShown ? in.left() : in.left() + (in.width() - px) / 2;
+    QPen pen(fore, lineW);
+    pen.setCapStyle(Qt::FlatCap);  // exactly the length
     g.setPen(pen);
-    g.drawLine(QPointF(box.left() + 8, box.bottom() - 9), QPointF(box.left() + 8 + px, box.bottom() - 9));
-    g.setPen(fore);
-    g.drawText(QRectF(box.left() + 8, box.top() + 2, box.width() - 8, 18), Qt::AlignLeft | Qt::AlignVCenter, label);
+    const double y = in.bottom() - lineW / 2;
+    g.drawLine(QPointF(barX, y), QPointF(barX + px, y));
+    if (hasText) {
+        g.setPen(fore);
+        g.drawText(QRectF(in.left(), in.top(), in.width(), textH), (asShown ? Qt::AlignLeft : Qt::AlignHCenter) | Qt::AlignVCenter, label);
+    }
     g.restore();
     return true;
 }

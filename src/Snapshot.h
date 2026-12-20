@@ -23,15 +23,19 @@ namespace snapshot {
 // needs a style of its own: the plain lines leave room to put one's own
 // label (or styling) over it.
 enum class BarStyle {
-    AsShown,     // the app's: translucent dark box, white bar and length
-    WhiteBox,    // opaque white box, black bar and length
-    BlackBox,    // opaque black box, white bar and length
-    BlackLine,   // a black bar alone, no box or length
-    WhiteLine,   // a white bar alone
+    AsShown,        // the app's: translucent dark box, white bar and length
+    BlackText,      // black bar with its length above, no box (as in most papers)
+    WhiteText,      // white bar with its length above, no box
+    WhiteBox,       // opaque white box, black bar and length
+    BlackBox,       // opaque black box, white bar and length
+    BlackLine,      // a black bar alone, no box or length
+    WhiteLine,      // a white bar alone
 };
+enum class Corner { BottomLeft, BottomRight, TopLeft, TopRight };
 struct ScaleBar {
     BarStyle style = BarStyle::AsShown;
     double lengthUm = 0;  // 0: a "nice" length (autoLength)
+    Corner corner = Corner::BottomLeft;
 };
 
 // A "nice" length (1, 2 or 5 x 10^k um) up to ~160 px at umPerPx.
@@ -77,7 +81,7 @@ QImage render(const Slide& slide, const AnnotationModel* annotations, const Requ
 // The output's µm per px (0 when the slide doesn't say).
 double umPerPx(const Slide& slide, const Request& r);
 
-// A scale bar in the bottom-left of `area` (painter px, `umPerPx` each).
+// A scale bar in a corner of `area` (painter px, `umPerPx` each).
 // False (and nothing drawn) when it wouldn't fit.
 bool paintScaleBar(QPainter& g, double umPerPx, QSizeF area, const ScaleBar& bar = {});
 // Whether a bar of `lengthUm` fits a picture `widthPx` wide at umPerPx

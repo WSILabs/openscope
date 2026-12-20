@@ -68,7 +68,9 @@ private:
     QCheckBox* m_withAnnotations;
     QCheckBox* m_scaleBar;
     QComboBox* m_barStyle;
+    QCheckBox* m_barAuto;
     QDoubleSpinBox* m_barLength;
+    QComboBox* m_barCorner;
     QLabel* m_barNote;
     QComboBox* m_format;
     QLineEdit* m_output;
