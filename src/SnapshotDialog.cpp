@@ -6,6 +6,7 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -91,10 +92,31 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
         m_scaleBar->setEnabled(false);
         m_scaleBar->setToolTip(tr("The slide doesn't say its pixel size"));
     }
+    // The scale bar's look and length, for pictures going into papers and
+    // talks: the plain lines leave room for one's own label over them.
+    m_barStyle = new QComboBox;
+    m_barStyle->addItem(tr("As shown in OpenScope"), int(snapshot::BarStyle::AsShown));
+    m_barStyle->addItem(tr("White box, black bar"), int(snapshot::BarStyle::WhiteBox));
+    m_barStyle->addItem(tr("Black box, white bar"), int(snapshot::BarStyle::BlackBox));
+    m_barStyle->addItem(tr("Black line only (no length)"), int(snapshot::BarStyle::BlackLine));
+    m_barStyle->addItem(tr("White line only (no length)"), int(snapshot::BarStyle::WhiteLine));
+    m_barStyle->setCurrentIndex(std::max(0, m_barStyle->findData(st.value("snapshot/barStyle", 0).toInt())));
+    m_barStyle->setToolTip(tr("The lines alone are exactly the bar's length, with square ends, to put your own label or style over"));
+    m_barLength = new QDoubleSpinBox;
+    m_barLength->setRange(0, 100000);
+    m_barLength->setDecimals(1);
+    m_barLength->setSuffix(tr(" µm"));
+    m_barLength->setSpecialValueText(tr("Automatic"));  // 0
+    m_barLength->setValue(st.value("snapshot/barLength", 0).toDouble());
+    m_barLength->setToolTip(tr("Automatic picks 1, 2 or 5 × 10ⁿ µm, up to about 160 screen px"));
+    m_barNote = new QLabel;
     auto* withBox = new QGroupBox(tr("Include"));
-    auto* wl = new QVBoxLayout(withBox);
-    wl->addWidget(m_withAnnotations);
-    wl->addWidget(m_scaleBar);
+    auto* wl = new QFormLayout(withBox);
+    wl->addRow(m_withAnnotations);
+    wl->addRow(m_scaleBar);
+    wl->addRow(tr("Style:"), m_barStyle);
+    wl->addRow(tr("Length:"), m_barLength);
+    wl->addRow(QString(), m_barNote);
 
     // File.
     m_output = new QLineEdit;
@@ -117,10 +139,30 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
     auto* outRow = new QHBoxLayout;
     outRow->addWidget(browseBtn);
     outRow->addWidget(m_output, 1);
+    // The format: the dropdown sets the file's extension, and typing one
+    // sets the dropdown.
+    m_format = new QComboBox;
+    m_format->addItem(tr("PNG"), QStringLiteral("png"));
+    m_format->addItem(tr("JPEG"), QStringLiteral("jpg"));
+    m_format->addItem(tr("BMP"), QStringLiteral("bmp"));
+    m_format->setCurrentIndex(std::max(0, m_format->findData(suffix == QLatin1String("jpeg") ? QStringLiteral("jpg") : suffix)));
+    connect(m_format, &QComboBox::activated, this, [this] {
+        const QString want = m_format->currentData().toString();
+        QString p = m_output->text().trimmed();
+        const QFileInfo fi(p);
+        const QString cur = fi.suffix().toLower();
+        if (cur == want || (want == QLatin1String("jpg") && cur == QLatin1String("jpeg"))) return;
+        if (kSuffixes.contains(cur)) p.chop(cur.size() + 1);
+        if (!p.isEmpty()) m_output->setText(p + QLatin1Char('.') + want);
+        updateState();
+    });
     auto* qRow = new QHBoxLayout;
-    qRow->addWidget(new QLabel(tr("The format follows the file's extension: .png, .jpg or .bmp.")), 1);
+    qRow->addWidget(new QLabel(tr("Format:")));
+    qRow->addWidget(m_format);
+    qRow->addSpacing(16);
     qRow->addWidget(m_qualityLabel);
     qRow->addWidget(m_quality);
+    qRow->addStretch();
 
     m_progress = new QProgressBar;
     m_progress->setVisible(false);
@@ -165,6 +207,9 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
 
     connect(m_areaView, &QRadioButton::toggled, this, &SnapshotDialog::updateState);
     connect(m_size, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
+    connect(m_scaleBar, &QCheckBox::toggled, this, &SnapshotDialog::updateState);
+    connect(m_barStyle, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
+    connect(m_barLength, &QDoubleSpinBox::valueChanged, this, &SnapshotDialog::updateState);
     updateState();
 }
 
@@ -179,7 +224,9 @@ snapshot::Request SnapshotDialog::request() const {
             ? snapshot::forWholeSlide(m_slide.size(), m_size->currentData().toDouble(), m_view.rotation, m_view.dpr)
             : snapshot::forView(m_view.center, m_view.scale, m_view.logical, m_view.rotation, m_view.dpr);
     r.annotations = m_withAnnotations->isChecked() && m_withAnnotations->isEnabled();
-    r.scaleBar = m_scaleBar->isChecked() && m_scaleBar->isEnabled();
+    r.scaleBar = m_scaleBar->isChecked() && m_slide.mppX() > 0;
+    r.bar.style = snapshot::BarStyle(m_barStyle->currentData().toInt());
+    r.bar.lengthUm = m_barLength->value();
     return r;
 }
 
@@ -201,15 +248,32 @@ void SnapshotDialog::updateState() {
     m_withAnnotations->setText(shapes ? tr("Annotations (%n shown)", nullptr, shapes) : tr("Annotations (none shown)"));
     m_withAnnotations->setEnabled(shapes > 0 && !m_running);
     m_scaleBar->setEnabled(m_slide.mppX() > 0 && !m_running);
+    const bool bar = r.scaleBar;
+    m_barStyle->setEnabled(bar && !m_running);
+    m_barLength->setEnabled(bar && !m_running);
+    // The length it will have (the lines alone don't say it), or why it can't.
+    bool barOk = true;
+    if (bar) {
+        const double um = snapshot::umPerPx(m_slide, r) * r.uiScale;  // per painter px, as drawn
+        const double len = r.bar.lengthUm > 0 ? r.bar.lengthUm : snapshot::autoLength(um);
+        barOk = snapshot::barFits(len, um, s.width() / r.uiScale);
+        m_barNote->setText(barOk ? tr("%1, %2 px").arg(snapshot::lengthText(len)).arg(qRound(len / um * r.uiScale))
+                                 : tr("%1 is too long for this picture").arg(snapshot::lengthText(len)));
+    } else {
+        m_barNote->clear();
+    }
 
     const QString path = m_output->text().trimmed();
+    const QString suffix = QFileInfo(path).suffix().toLower();
     const bool jpeg = isJpeg(path);
     m_quality->setEnabled(jpeg && !m_running);
     m_qualityLabel->setEnabled(jpeg && !m_running);
-    const bool known = kSuffixes.contains(QFileInfo(path).suffix().toLower());
-    m_save->setEnabled(!m_running && !path.isEmpty() && known);
-    m_save->setToolTip(known ? QString() : tr("End the file name with .png, .jpg or .bmp"));
-    m_copy->setEnabled(!m_running);
+    const bool known = kSuffixes.contains(suffix);
+    if (known) m_format->setCurrentIndex(m_format->findData(jpeg ? QStringLiteral("jpg") : suffix));
+    m_format->setEnabled(!m_running);
+    m_save->setEnabled(!m_running && !path.isEmpty() && known && barOk);
+    m_save->setToolTip(known ? QString() : tr("End the file name with .png, .jpg or .bmp, or pick a format"));
+    m_copy->setEnabled(!m_running && barOk);
 }
 
 void SnapshotDialog::browse() {
@@ -245,7 +309,11 @@ void SnapshotDialog::start(Target t) {
     QSettings st;
     st.setValue("snapshot/area", m_areaSlide->isChecked() ? "slide" : "view");
     st.setValue("snapshot/annotations", m_withAnnotations->isChecked());
-    if (m_scaleBar->isEnabled()) st.setValue("snapshot/scaleBar", m_scaleBar->isChecked());
+    if (m_scaleBar->isEnabled()) {
+        st.setValue("snapshot/scaleBar", m_scaleBar->isChecked());
+        st.setValue("snapshot/barStyle", m_barStyle->currentData().toInt());
+        st.setValue("snapshot/barLength", m_barLength->value());
+    }
     if (m_areaSlide->isChecked()) {
         const QSize s = snapshot::turnedSize(request());
         st.setValue("snapshot/side", std::max(s.width(), s.height()));

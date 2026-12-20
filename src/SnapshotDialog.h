@@ -17,6 +17,7 @@ class Slide;
 class AnnotationModel;
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
@@ -66,6 +67,10 @@ private:
     QLabel* m_outSize;
     QCheckBox* m_withAnnotations;
     QCheckBox* m_scaleBar;
+    QComboBox* m_barStyle;
+    QDoubleSpinBox* m_barLength;
+    QLabel* m_barNote;
+    QComboBox* m_format;
     QLineEdit* m_output;
     QSpinBox* m_quality;
     QLabel* m_qualityLabel;

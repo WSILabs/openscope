@@ -123,35 +123,67 @@ QImage render(const Slide& slide, const AnnotationModel* annotations, const Requ
     if (r.rotation) img = img.transformed(QTransform().rotate(r.rotation));
     if (r.scaleBar && slide.mppX() > 0) {
         QPainter p(&img);
-        p.setRenderHint(QPainter::Antialiasing);
         p.scale(r.uiScale, r.uiScale);
-        paintScaleBar(p, slide.mppX() / scale * r.uiScale, QSizeF(img.size()) / r.uiScale);
+        paintScaleBar(p, slide.mppX() / scale * r.uiScale, QSizeF(img.size()) / r.uiScale, r.bar);
     }
     return img;
 }
 
-void paintScaleBar(QPainter& g, double umPerPx, QSizeF area) {
-    if (umPerPx <= 0) return;
+double autoLength(double umPerPx) {
+    if (umPerPx <= 0) return 0;
     const double maxUm = 160 * umPerPx;
     const double p = std::pow(10.0, std::floor(std::log10(maxUm)));
-    double len = p;
     for (double m : {5.0, 2.0, 1.0})
-        if (m * p <= maxUm) {
-            len = m * p;
-            break;
-        }
+        if (m * p <= maxUm) return m * p;
+    return p;
+}
+
+QString lengthText(double um) {
+    return um >= 1000 ? QStringLiteral("%1 mm").arg(um / 1000) : QStringLiteral("%1 µm").arg(um);
+}
+
+double umPerPx(const Slide& slide, const Request& r) {
+    if (slide.mppX() <= 0 || r.size.isEmpty()) return 0;
+    return slide.mppX() * r.slideRect.width() / r.size.width();
+}
+
+bool barFits(double lengthUm, double umPerPx, double widthPx) {
+    return umPerPx > 0 && lengthUm > 0 && lengthUm / umPerPx + 2 * 20 <= widthPx;
+}
+
+bool paintScaleBar(QPainter& g, double umPerPx, QSizeF area, const ScaleBar& bar) {
+    if (umPerPx <= 0) return false;
+    const double len = bar.lengthUm > 0 ? bar.lengthUm : autoLength(umPerPx);
+    if (!barFits(len, umPerPx, area.width())) return false;
     const double px = len / umPerPx;
-    const QString label = len >= 1000 ? QStringLiteral("%1 mm").arg(len / 1000) : QStringLiteral("%1 µm").arg(len);
-    const QRectF box(12, area.height() - 52, px + 16, 40);
     g.save();
-    g.setBrush(QColor(0, 0, 0, 140));
+    g.setRenderHint(QPainter::Antialiasing);
+    if (bar.style == BarStyle::BlackLine || bar.style == BarStyle::WhiteLine) {
+        // Square ends, exactly the length: one's own label goes over it.
+        QPen pen(bar.style == BarStyle::BlackLine ? Qt::black : Qt::white, 4);
+        pen.setCapStyle(Qt::FlatCap);
+        g.setPen(pen);
+        const double y = area.height() - 20;
+        g.drawLine(QPointF(20, y), QPointF(20 + px, y));
+        g.restore();
+        return true;
+    }
+    const QString label = lengthText(len);
+    const QRectF box(12, area.height() - 52, std::max(px, double(g.fontMetrics().horizontalAdvance(label))) + 16, 40);
+    QColor back(0, 0, 0, 140), fore(Qt::white);
+    if (bar.style == BarStyle::WhiteBox) back = Qt::white, fore = Qt::black;
+    else if (bar.style == BarStyle::BlackBox) back = Qt::black;
+    g.setBrush(back);
     g.setPen(Qt::NoPen);
     g.drawRoundedRect(box, 4, 4);
-    g.setPen(QPen(Qt::white, 3));
+    QPen pen(fore, 3);
+    pen.setCapStyle(Qt::FlatCap);
+    g.setPen(pen);
     g.drawLine(QPointF(box.left() + 8, box.bottom() - 9), QPointF(box.left() + 8 + px, box.bottom() - 9));
-    g.setPen(Qt::white);
-    g.drawText(QRectF(box.left() + 8, box.top() + 2, 200, 18), Qt::AlignLeft | Qt::AlignVCenter, label);
+    g.setPen(fore);
+    g.drawText(QRectF(box.left() + 8, box.top() + 2, box.width() - 8, 18), Qt::AlignLeft | Qt::AlignVCenter, label);
     g.restore();
+    return true;
 }
 
 bool save(const QImage& image, const QString& path, int jpegQuality, QString* error) {

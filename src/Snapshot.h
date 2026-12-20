@@ -19,12 +19,33 @@ class QPainter;
 
 namespace snapshot {
 
+// How the scale bar is drawn. For publications and talks a picture often
+// needs a style of its own: the plain lines leave room to put one's own
+// label (or styling) over it.
+enum class BarStyle {
+    AsShown,     // the app's: translucent dark box, white bar and length
+    WhiteBox,    // opaque white box, black bar and length
+    BlackBox,    // opaque black box, white bar and length
+    BlackLine,   // a black bar alone, no box or length
+    WhiteLine,   // a white bar alone
+};
+struct ScaleBar {
+    BarStyle style = BarStyle::AsShown;
+    double lengthUm = 0;  // 0: a "nice" length (autoLength)
+};
+
+// A "nice" length (1, 2 or 5 x 10^k um) up to ~160 px at umPerPx.
+double autoLength(double umPerPx);
+// "500 µm", "2 mm".
+QString lengthText(double um);
+
 struct Request {
     QRectF slideRect;      // level-0 px, the slide's own axes
     QSize size;            // output px of slideRect before turning
     int rotation = 0;      // the view's, degrees clockwise (0, 90, 180, 270)
     bool annotations = true;
     bool scaleBar = false;
+    ScaleBar bar;
     // Output px per screen px (the display's device pixel ratio for the
     // view), so strokes, labels and the scale bar look as they do on screen.
     double uiScale = 1;
@@ -53,9 +74,15 @@ std::vector<double> wholeSlideDownsamples(QSizeF slideSize);
 QImage render(const Slide& slide, const AnnotationModel* annotations, const Request& r, QString* error = nullptr,
               const std::atomic<bool>* cancel = nullptr, const std::function<void(int, int)>& progress = {});
 
-// The view's scale bar: a "nice" length (1, 2 or 5 x 10^k um) up to ~160 px,
-// in a dark box in the bottom-left of `area` (painter px, `umPerPx` each).
-void paintScaleBar(QPainter& g, double umPerPx, QSizeF area);
+// The output's µm per px (0 when the slide doesn't say).
+double umPerPx(const Slide& slide, const Request& r);
+
+// A scale bar in the bottom-left of `area` (painter px, `umPerPx` each).
+// False (and nothing drawn) when it wouldn't fit.
+bool paintScaleBar(QPainter& g, double umPerPx, QSizeF area, const ScaleBar& bar = {});
+// Whether a bar of `lengthUm` fits a picture `widthPx` wide at umPerPx
+// (painter px), with its margins.
+bool barFits(double lengthUm, double umPerPx, double widthPx);
 
 // Writes it; the format comes from the suffix (png, jpg/jpeg, bmp).
 bool save(const QImage& image, const QString& path, int jpegQuality, QString* error);

@@ -350,7 +350,11 @@ BMP by the file's extension, or copies it to the clipboard. The picture's
 pixel size is always shown. It's drawn from the slide's own levels with
 color management, fluorescence channels and the view's rotation as shown,
 optionally with the annotations (selection highlights left out) and a scale
-bar. Whole-slide pictures are capped at 200 MP.
+bar. For papers and talks the bar can be drawn as in the app, in an opaque
+white or black box, or as a plain black or white line with no length (to
+put your own label over), at an automatic or a typed length; the dialog
+says its length either way. The format is picked from a list or follows a
+typed extension. Whole-slide pictures are capped at 200 MP.
 The tool options bar (beside the main toolbar; View → Tool Options) holds
 the settings of the tools that have any, and is hidden for the rest. Brush,
 eraser and nudge: the size, shown in µm too, or fixed in µm so the brush

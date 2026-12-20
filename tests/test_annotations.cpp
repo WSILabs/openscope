@@ -4324,6 +4324,25 @@ void TestAnnotations::snapshotRender() {
         r.scaleBar = true;
         const QImage bar = snapshot::render(*s, &m, r, &err);
         QVERIFY(qGray(bar.pixel(16, 500 - 16)) < qGray(plain.pixel(16, 500 - 16)));
+        // A custom length, as a black line alone: exactly that many px,
+        // from x = 20 on the line 20 px up, and no box.
+        const double um = snapshot::umPerPx(*s, r);
+        r.bar = {snapshot::BarStyle::BlackLine, std::round(200 * um)};
+        const QImage line = snapshot::render(*s, &m, r, &err);
+        const int px = int(std::lround(r.bar.lengthUm / um));
+        QCOMPARE(line.pixelColor(25, 480), QColor(Qt::black));
+        QCOMPARE(line.pixelColor(20 + px - 2, 480), QColor(Qt::black));
+        QVERIFY(qGray(line.pixel(20 + px + 3, 480)) > 100);
+        QCOMPARE(line.pixel(14, 470), plain.pixel(14, 470));  // where the box would be
+        // White box: opaque.
+        r.bar = {snapshot::BarStyle::WhiteBox, 0};
+        QCOMPARE(snapshot::render(*s, &m, r, &err).pixelColor(16, 500 - 16), QColor(Qt::white));
+        // Too long for the picture: not drawn.
+        r.bar = {snapshot::BarStyle::BlackLine, 600 * um};
+        QVERIFY(!snapshot::barFits(r.bar.lengthUm, um, 500));
+        QCOMPARE(snapshot::render(*s, &m, r, &err), plain);
+        QCOMPARE(snapshot::autoLength(1.0), 100.0);
+        QCOMPARE(snapshot::lengthText(2000), QString("2 mm"));
     }
     // Saved: PNG exactly, JPEG through Qt's plugin.
     QTemporaryDir dir;
@@ -4383,6 +4402,17 @@ void TestAnnotations::snapshotDialog() {
     QCOMPARE(QImage(out).size(), QSize(640, 480));
     QLineEdit* file = d->findChild<QLineEdit*>();
     QVERIFY(file->text().endsWith("_snapshot_002.png"));
+    // The format dropdown sets the extension; typing one sets the dropdown.
+    QComboBox* format = nullptr;
+    for (QComboBox* c : d->findChildren<QComboBox*>())
+        if (c->findData("bmp") >= 0) format = c;
+    QVERIFY(format);
+    format->setCurrentIndex(format->findData("jpg"));
+    emit format->activated(format->currentIndex());
+    QVERIFY(file->text().endsWith("_snapshot_002.jpg"));
+    file->setText(dir.filePath("y.bmp"));
+    emit file->textEdited(file->text());
+    QCOMPARE(format->currentData().toString(), QString("bmp"));
     // A name the format can't come from: no Save.
     file->setText(dir.filePath("x.tif"));
     emit file->textEdited(file->text());
