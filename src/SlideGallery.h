@@ -77,6 +77,9 @@ public:
     // order; empty at either end. With no slide shown, the first card
     // (step > 0) or the last one.
     QString neighbor(int step) const;
+    // Replaces the card's thumbnail (the open fluorescence slide's, as its
+    // channels are shown now); `image` is turned as the slide is shown.
+    void setThumbnail(const QString& slidePath, const QImage& image);
     // Updates the slide's count of saved annotations (after an autosave).
     void setAnnotationCount(const QString& slidePath, int count);
     // Thumbnails (and labels with their own profile) in sRGB, as the View

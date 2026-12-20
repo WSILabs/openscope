@@ -36,6 +36,7 @@
 #include <algorithm>
 
 #include "Autosave.h"
+#include "ChannelsPanel.h"
 #include "LabelOrientation.h"
 #include "ViewRotation.h"
 #include "Icons.h"
@@ -478,7 +479,10 @@ void SlideGallery::load(const QString& path) {
             icc = !s->iccProfile().isEmpty();
             s->setColorManagement(colorManaged);
             if (!*cancel) label = uprightLabel(*s, kReadLabel);
-            if (!*cancel) thumb = s->thumbnailImage(kReadThumb, cancel.get());
+            // A fluorescence slide: its channels as last shown (saved per
+            // slide), else wsireader's defaults.
+            if (s->isFluorescence()) channelsettings::restore(key, *s);
+            if (!*cancel) thumb = s->isFluorescence() ? s->compositeImage(kReadThumb) : s->thumbnailImage(kReadThumb, cancel.get());
             // Turned as the slide is shown (View > Rotate).
             const int rot = viewrotation::forSlide(key, s->defaultRotation());
             if (rot && !thumb.isNull()) thumb = thumb.transformed(QTransform().rotate(rot));
@@ -554,6 +558,12 @@ QString SlideGallery::neighbor(int step) const {
     const int to = at < 0 ? (step > 0 ? 0 : n - 1) : at + step;
     if (to < 0 || to >= n) return {};
     return m_proxy->index(to, 0).data(PathRole).toString();
+}
+
+void SlideGallery::setThumbnail(const QString& slidePath, const QImage& image) {
+    QStandardItem* item = m_items.value(normPath(slidePath).toLower());
+    if (!item || item->data(StateRole).toInt() == Failed || image.isNull()) return;
+    item->setData(image, ThumbRole);
 }
 
 void SlideGallery::setAnnotationCount(const QString& slidePath, int count) {

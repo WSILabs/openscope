@@ -1011,7 +1011,14 @@ void MainWindow::startThumbnail() {
         if (thumb.isNull()) thumb = s->overviewImage(512, cancel.get());
         if (*cancel) return;
         QMetaObject::invokeMethod(self, [self, thumb, cancel] {
-            if (self && !*cancel) self->m_view->setNavigatorImage(thumb);
+            if (!self || *cancel) return;
+            self->m_view->setNavigatorImage(thumb);
+            // A fluorescence slide's card follows its channels too.
+            const Slide* s = self->m_view->slide();
+            if (s && s->isFluorescence() && !thumb.isNull()) {
+                const int rot = self->m_view->rotation();
+                self->m_gallery->setThumbnail(s->path(), rot ? thumb.transformed(QTransform().rotate(rot)) : thumb);
+            }
         }, Qt::QueuedConnection);
     });
 }

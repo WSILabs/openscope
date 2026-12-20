@@ -118,6 +118,7 @@ private slots:
     void fluorescenceSlide();
     void fluorescenceView();
     void channelsPanel();
+    void galleryChannelThumbnails();
     void visibilityEyes();
     void gpuMemoryCap();
     void mrxsThumbnailSeams();
@@ -3690,6 +3691,56 @@ void TestAnnotations::fluorescenceView() {
 
 // The Channels panel: rows per channel, All / None / Reset, the warning past
 // kWarnChannels, and settings remembered per slide when not the defaults.
+// A fluorescence slide's Gallery card shows its channels as last shown (the
+// saved settings), not wsireader's defaults; the open slide's card takes the
+// navigator's picture as channels change.
+void TestAnnotations::galleryChannelThumbnails() {
+    const QStringList paths = fluorSlides();
+    if (paths.isEmpty()) QSKIP("set OPENSCOPE_TEST_FLUOR");
+    TestSettings settings;
+    QSettings().remove("channels/displays");
+    auto cleanup = qScopeGuard([] { QSettings().remove("channels/displays"); });
+    const QString path = paths.first();
+    QString err;
+    auto s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    // Saved: only the first channel, in pure red.
+    std::vector<ChannelDisplay> d = s->displayDefaults();
+    for (ChannelDisplay& c : d) c.visible = c.channel == d[0].channel;
+    d[0].color = Qt::red;
+    s->setDisplay(d, ChannelCombine::Add);
+    channelsettings::save(autosave::slideKey(path), *s);
+
+    SlideGallery gallery;
+    gallery.addSlides({path});
+    auto* list = gallery.findChild<QAbstractItemView*>();
+    QVERIFY(list);
+    const int thumbRole = Qt::UserRole + 2;  // SlideGallery's ThumbRole
+    auto thumb = [&] { return list->model()->rowCount() ? list->model()->index(0, 0).data(thumbRole).value<QImage>() : QImage(); };
+    QTRY_VERIFY_WITH_TIMEOUT(!thumb().isNull(), 30000);
+    // Red only: no green or blue anywhere, and some red.
+    const QImage card = thumb().convertToFormat(QImage::Format_RGB32);
+    int red = 0;
+    bool other = false;
+    for (int y = 0; y < card.height(); ++y)
+        for (int x = 0; x < card.width(); ++x) {
+            const QRgb px = card.pixel(x, y);
+            other |= qGreen(px) > 0 || qBlue(px) > 0;
+            red += qRed(px) > 32;
+        }
+    QVERIFY(!other);
+    QVERIFY(red > 0);
+    // The same as the composite under those settings.
+    QCOMPARE(card.size(), s->compositeImage(card.width() > card.height() ? card.width() : card.height()).size());
+
+    // The open slide's card follows its channels as they're shown.
+    QImage blue(card.size(), QImage::Format_RGB32);
+    blue.fill(Qt::blue);
+    gallery.setThumbnail(path, blue);
+    QCOMPARE(thumb(), blue);
+    gallery.setThumbnail(QStringLiteral("C:/not/in/the/gallery.svs"), blue);  // ignored
+}
+
 void TestAnnotations::channelsPanel() {
     const QStringList paths = fluorSlides();
     if (paths.isEmpty()) QSKIP("set OPENSCOPE_TEST_FLUOR");

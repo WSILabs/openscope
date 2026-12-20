@@ -163,7 +163,8 @@ has Show Only This Channel. The status bar shows the visible channels'
 values under the pointer (the first four; all of them in its tooltip), read
 from the level on screen. Each visible channel is read and kept separately,
 so the dock warns when more than eight are shown. Settings are remembered
-per slide. Slide Info lists the channels with their bit depth, color and
+per slide, and the slide's Gallery card shows its channels as last set (the
+open slide's card follows edits). Slide Info lists the channels with their bit depth, color and
 what the file says of them (Leica SCN filters and exposure, DICOM optical
 paths). Focal planes (Z-stacks) show the nominal plane.
 
