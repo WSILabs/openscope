@@ -4215,10 +4215,21 @@ void TestAnnotations::extractDialog() {
         const QSize tile(s->levels()[0].tileW, s->levels()[0].tileH);
         QCOMPARE(last[1].toRect(), extract::snapToTiles(QRect(1000, 1000, 1000, 900), tile, s->size().toSize()));
         // Scaling re-encodes: no lossless then.
+        QComboBox* scale = nullptr;
         for (QComboBox* c : combos)
-            if (c->findData(2) >= 0 && c->itemText(0) == "100%") c->setCurrentIndex(1);
+            if (c->findData(2) >= 0 && c->itemText(0) == "100%") scale = c;
+        QVERIFY(scale);
+        const QRect scaleAt = scale->geometry();
+        const QRect formatAt(format->mapTo(d.data(), QPoint(0, 0)), format->size());
+        scale->setCurrentIndex(1);
         QVERIFY(!lossless->isEnabled());
         QCOMPARE(region.last()[1].toRect(), QRect(1000, 1000, 1000, 900));
+        // The output text changes length; nothing in the dialog moves.
+        QApplication::processEvents();
+        QCOMPARE(scale->geometry(), scaleAt);
+        QCOMPARE(QRect(format->mapTo(d.data(), QPoint(0, 0)), format->size()), formatAt);
+        if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
+            QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-50.png")));
     }
     d->close();
     QTRY_VERIFY(d.isNull());  // deletes itself

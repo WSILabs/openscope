@@ -219,6 +219,10 @@ MainWindow::MainWindow() {
     mainBar->addSeparator();
     mainBar->addActions({zoomInAct, zoomOutAct, fitAct, centerAct});
     mainBar->addSeparator();
+    // Tools that make something from the slide (Extract Region) go here,
+    // before this separator: they're not annotation tools (buildAnnotationUi).
+    m_mainBar = mainBar;
+    m_slideToolsEnd = mainBar->addSeparator();
     mainBar->addActions({m_navAct, m_colorAct});
     mainBar->addSeparator();
     // Current magnification, then the objective presets: an objective with
@@ -489,6 +493,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
         return false;
     }
     stopThumbnail();
+    rememberView();
     if (m_colorAct->isChecked()) s->setColorManagement(true);
     m_ann->clear();
     m_ann->setUmPerPx(s->mppX() > 0 && s->mppY() > 0 ? std::sqrt(s->mppX() * s->mppY()) : 0);
@@ -506,6 +511,9 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     channelsettings::restore(m_slideKey, *s);
     const bool fluorescence = s->isFluorescence();
     m_view->setSlide(std::move(s));
+    // Back where it was left, if it was opened before this session.
+    if (const auto it = m_savedViews.constFind(m_slideKey); it != m_savedViews.cend() && !it->fit)
+        m_view->setViewport({it->cx, it->cy, it->scale});
     m_channelsPanel->setSlide(m_view->slide());
     m_probe->setSlide(m_view->slide());
     m_channelLabel->clear();
@@ -598,6 +606,12 @@ void MainWindow::fillRecentMenu() {
     clear->setEnabled(!list.isEmpty());
 }
 
+void MainWindow::rememberView() {
+    if (m_slideKey.isEmpty() || !m_view->slide()) return;
+    const Viewport v = m_view->viewport();
+    m_savedViews.insert(m_slideKey, {v.cx, v.cy, v.scale, m_view->atFit()});
+}
+
 void MainWindow::closeSlide() {
     closeShownSlide(true);
 }
@@ -615,6 +629,7 @@ void MainWindow::closeShownSlide(bool showNext) {
     }
     flushAutosave();
     flushChannels();
+    rememberView();
     m_channelsPanel->setSlide(nullptr);
     m_ann->clear();
     m_ann->setSlideGeometry(std::nullopt);
@@ -1228,7 +1243,11 @@ void MainWindow::buildAnnotationUi() {
             acts << a;
         }
         QToolButton* button = nullptr;
-        if (acts.size() == 1) {
+        if (slot.versions[0].mode == T::Extract) {
+            // A tool (it takes a drag, and unpicks the others), but not an
+            // annotation one: on the main toolbar.
+            m_mainBar->insertAction(m_slideToolsEnd, acts[0]);
+        } else if (acts.size() == 1) {
             bar->addAction(acts[0]);
         } else {
             button = new QToolButton(bar);

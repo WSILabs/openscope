@@ -115,8 +115,17 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     m_scale->setToolTip(tr("Scaling by any percent will come when wsitools supports it"));
     m_outSize = new QLabel;
     m_rawSize = new QLabel;
+    // The output text's length changes with the scale and the tile grid: it
+    // wraps in the room the region above gives the column instead of
+    // widening it (which moved everything in the dialog), with two lines
+    // kept for it so the height doesn't jump either.
+    m_outSize->setWordWrap(true);
+    m_outSize->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_outSize->setMinimumHeight(2 * m_outSize->fontMetrics().lineSpacing());
+    m_outSize->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     auto* sizeBox = new QGroupBox(tr("Size"));
     auto* sf = new QFormLayout(sizeBox);
+    m_scale->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     sf->addRow(tr("Scale:"), m_scale);
     sf->addRow(tr("Output:"), m_outSize);
     sf->addRow(tr("Uncompressed:"), m_rawSize);

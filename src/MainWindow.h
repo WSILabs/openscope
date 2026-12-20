@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QLabel>
 #include <QMainWindow>
 #include <QPointer>
@@ -23,6 +24,7 @@ class AnnotationTool;
 class PropertiesPanel;
 class ToolOptionsBar;
 class QTimer;
+class QToolBar;
 class QAction;
 class QDockWidget;
 class QListWidget;
@@ -156,7 +158,14 @@ private:
     class ChannelProbe* m_probe = nullptr;  // channel values under the pointer
     QLabel* m_channelLabel = nullptr;       // ... the visible ones, in the status bar
     QTimer* m_autosaveTimer;
+    QToolBar* m_mainBar = nullptr;
+    QAction* m_slideToolsEnd = nullptr;  // main toolbar: Extract Region (and later Snapshot) go before it
     QString m_slideKey;  // autosave identity of the open slide
+    // Where each slide opened this session was left (by slide key), so
+    // going back to it in the gallery returns there instead of fitting.
+    struct SavedView { double cx = 0, cy = 0, scale = 1; bool fit = true; };
+    QHash<QString, SavedView> m_savedViews;
+    void rememberView();
     bool m_autosave = true;
     bool m_restoring = false;
     QAction* m_sidecarAct = nullptr;  // Annotations > Load Files Beside Slides
