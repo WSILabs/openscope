@@ -1,5 +1,7 @@
 #include "Bench.h"
 
+#include "SlideLayerPainter.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -57,6 +59,7 @@ void Bench::step() {
             m_until = now + 500;
         } else if (m_until >= 0 && now >= m_until) {
             m_recording = true;
+            slideLayerStats().reset();
             m_lastFrame = m_clock.nsecsElapsed();
             m_view->setViewport(m_stops[0]);
             m_stop = 0;
@@ -91,6 +94,7 @@ void Bench::step() {
             m_until = now + 1500;
         } else if (m_until >= 0 && now >= m_until && settled) {
             m_recording = true;
+            slideLayerStats().reset();
             m_lastFrame = m_clock.nsecsElapsed();
             m_tiles0 = tiles;
             m_t0 = now;
@@ -185,6 +189,11 @@ void Bench::finish() {
         if (!rs.empty())
             o["renderCpuMs"] = QJsonObject{{"p50", rs[rs.size() / 2]}, {"p95", rs[size_t(rs.size() * 0.95)]}, {"max", rs.back()}};
     }
+    // The slide layer (annotations): painter thread time, summed.
+    const SlideLayerStats& sl = slideLayerStats();
+    o["slideLayer"] = QJsonObject{{"tiles", double(sl.tiles)}, {"emptyTiles", double(sl.emptyTiles)},
+                                  {"probeMs", double(sl.probeNs) / 1e6}, {"paintMs", double(sl.paintNs) / 1e6},
+                                  {"queryMs", double(sl.queryNs) / 1e6}, {"features", double(sl.features)}};
     for (auto it = extra.begin(); it != extra.end(); ++it) o[it.key()] = it.value();
     const QByteArray json = QJsonDocument(o).toJson(QJsonDocument::Compact);
     std::fwrite(json.constData(), 1, size_t(json.size()), stdout);

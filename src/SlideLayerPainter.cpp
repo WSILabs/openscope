@@ -1,6 +1,12 @@
 #include "SlideLayerPainter.h"
 
+#include <QElapsedTimer>
 #include <QPainter>
+
+SlideLayerStats& slideLayerStats() {
+    static SlideLayerStats s;
+    return s;
+}
 
 SlideLayerPainter::SlideLayerPainter(PaintFn paint, HasContentFn hasContent, int threads, std::function<void()> notify)
     : m_paint(std::move(paint)), m_hasContent(std::move(hasContent)), m_notify(std::move(notify)) {
@@ -53,15 +59,28 @@ void SlideLayerPainter::run() {
         }
         Result res{r.key, r.gen, {}};
         const QRectF probe = r.rect.adjusted(-r.margin, -r.margin, r.margin, r.margin);
-        if (!m_hasContent || m_hasContent(probe)) {
-            QImage img(r.px, r.px, QImage::Format_RGBA8888_Premultiplied);
+        SlideLayerStats& st = slideLayerStats();
+        QElapsedTimer clock;
+        clock.start();
+        const bool content = !m_hasContent || m_hasContent(probe);
+        st.probeNs += clock.nsecsElapsed();
+        if (content) {
+            clock.restart();
+            // Painted in QPainter's own format (others convert every span,
+            // ~40% slower on big fills), then turned into the texture's once.
+            QImage img(r.px, r.px, QImage::Format_ARGB32_Premultiplied);
             img.setDevicePixelRatio(r.dpr);
             img.fill(Qt::transparent);
             {
                 QPainter p(&img);
                 m_paint(p, r.rect, r.scale, r.rotation);
             }
+            img.convertTo(QImage::Format_RGBA8888_Premultiplied);
             res.image = std::move(img);
+            st.paintNs += clock.nsecsElapsed();
+            ++st.tiles;
+        } else {
+            ++st.emptyTiles;
         }
         {
             std::lock_guard<std::mutex> lock(m_mutex);

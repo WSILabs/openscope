@@ -1084,7 +1084,8 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
     }
     if (!m_annPainter) {
         QPointer<SlideView> self(this);
-        const int threads = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 4);
+        // Half the CPU's threads (the tile decoders have their own pool).
+        const int threads = std::clamp(int(std::thread::hardware_concurrency()) / 2, 1, 16);
         m_annPainter = std::make_unique<SlideLayerPainter>(paintSlideLayer, slideLayerHasContent, threads, [self] {
             QMetaObject::invokeMethod(self, [self] { if (self) self->requestUpdate(); }, Qt::QueuedConnection);
         });
@@ -1126,7 +1127,10 @@ void SlideView::updateSlideLayer(QRhiResourceUpdateBatch* u, std::vector<Draw>* 
         m_annTiles[r.key] = std::move(t);
     }
 
-    const int step = int(std::ceil(4 * std::log2(m_view.scale) - 1e-9));
+    // While a zoom animation runs, the step it's heading to: the steps it
+    // passes through would be painted only to be thrown away (what's shown
+    // meanwhile is the last complete step, stretched).
+    const int step = int(std::ceil(4 * std::log2(targetScale()) - 1e-9));
     auto tilesAt = [&](int k) {
         const double T = kAnnTile / annStepScale(k);
         const QSizeF half = slideHalfExtent();

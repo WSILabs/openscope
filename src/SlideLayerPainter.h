@@ -9,6 +9,7 @@
 #include <QImage>
 #include <QRectF>
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -18,6 +19,19 @@
 #include <vector>
 
 #include "TileLoader.h"  // TileKey
+
+// Where the slide layer's time goes, for benchmarks (--bench prints them).
+// Summed over all painter threads since the last reset().
+struct SlideLayerStats {
+    std::atomic<qint64> tiles{0};       // painted (with content)
+    std::atomic<qint64> emptyTiles{0};  // skipped: no content
+    std::atomic<qint64> probeNs{0};     // HasContentFn
+    std::atomic<qint64> paintNs{0};     // PaintFn, including queryNs
+    std::atomic<qint64> queryNs{0};     // finding the features (paintAnnotations)
+    std::atomic<qint64> features{0};    // features drawn
+    void reset() { tiles = 0, emptyTiles = 0, probeNs = 0, paintNs = 0, queryNs = 0, features = 0; }
+};
+SlideLayerStats& slideLayerStats();
 
 class SlideLayerPainter {
 public:

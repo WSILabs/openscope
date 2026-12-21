@@ -116,6 +116,9 @@ int main(int argc, char** argv) {
     }
     if (bench.isEmpty()) w.restoreSession();  // when Preferences > Slides > Reopen is on
 
+    // Benchmarks neither load nor save the slide's annotations: only what
+    // --annotations gives is drawn.
+    if (!bench.isEmpty()) w.setAutosave(false);
     if (!slide.isEmpty()) {
         QString err;
         if (!w.openSlide(slide, bench.isEmpty() ? nullptr : &err)) {
