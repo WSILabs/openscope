@@ -474,6 +474,7 @@ std::vector<TileKey> SlideView::visibleTiles(int level) const {
 void SlideView::initRhi() {
     const Backend be = chosenBackend();
     QRhi::Flags flags;
+    if (m_frameTiming) flags |= QRhi::EnableTimestamps;
     switch (be) {
 #ifdef Q_OS_WIN
     case Backend::D3D11: {
@@ -516,7 +517,9 @@ void SlideView::initRhi() {
 
     m_sc.reset(m_rhi->newSwapChain());
     m_sc->setWindow(this);
-    m_sc->setFlags(QRhiSwapChain::UsedAsTransferSource);  // grabFrame
+    QRhiSwapChain::Flags scFlags = QRhiSwapChain::UsedAsTransferSource;  // grabFrame
+    if (!m_vsync) scFlags |= QRhiSwapChain::NoVSync;
+    m_sc->setFlags(scFlags);
     m_rp.reset(m_sc->newCompatibleRenderPassDescriptor());
     m_sc->setRenderPassDescriptor(m_rp.get());
 
@@ -730,6 +733,7 @@ void SlideView::renderFrame() {
         requestUpdate();
         return;
     }
+    if (m_frameTiming) m_lastGpuMs = m_sc->currentFrameCommandBuffer()->lastCompletedGpuTime() * 1000.0;
     advanceMotion();
     QElapsedTimer cpu;
     cpu.start();
@@ -742,7 +746,7 @@ void SlideView::renderFrame() {
         rb->readBackTexture(QRhiReadbackDescription(), &grab);  // the back buffer
         m_sc->currentFrameCommandBuffer()->resourceUpdate(rb);
     }
-    m_rhi->endFrame(m_sc.get());  // presents; blocks on vsync when the queue is full
+    m_rhi->endFrame(m_sc.get());  // presents; blocks on vsync when the queue is full (unless NoVSync)
     if (m_grab) {
         if (grab.data.isEmpty()) m_rhi->finish();
         const QImage::Format f = grab.format == QRhiTexture::BGRA8 ? QImage::Format_ARGB32 : QImage::Format_RGBA8888;

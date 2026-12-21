@@ -16,6 +16,15 @@
 namespace {
 
 constexpr double kPanMs = 20000.0;
+
+// p50 / p95 / p99 / max of a set of times (ms); empty when there are none.
+QJsonObject spread(std::vector<double> v) {
+    if (v.empty()) return {};
+    std::sort(v.begin(), v.end());
+    auto at = [&](double p) { return v[std::min(v.size() - 1, size_t(v.size() * p))]; };
+    auto r = [](double x) { return std::round(x * 1000) / 1000; };
+    return QJsonObject{{"n", int(v.size())}, {"p50", r(at(0.5))}, {"p95", r(at(0.95))}, {"p99", r(at(0.99))}, {"max", r(v.back())}};
+}
 constexpr double kPi = 3.14159265358979323846;
 
 std::vector<Viewport> tourStops(double w, double h) {
@@ -49,6 +58,7 @@ void Bench::step() {
     if (m_recording) {
         if (m_lastFrame >= 0) m_gaps.push_back(double(m_clock.nsecsElapsed()) / 1e6 - double(m_lastFrame) / 1e6);
         m_renderMs.push_back(m_view->lastRenderMs());
+        if (const double gpu = m_view->lastGpuMs(); gpu > 0) m_gpuMs.push_back(gpu);
         m_lastFrame = m_clock.nsecsElapsed();
     }
     const bool settled = m_view->settled();
@@ -142,6 +152,9 @@ void Bench::finish() {
     o["gpuCapMB"] = double(m_view->gpuCap() >> 20);
     o["colorManaged"] = m_view->slide()->colorManaged();
     o["viewport"] = QJsonArray{m_view->width(), m_view->height(), m_view->devicePixelRatio()};
+    o["vsync"] = m_view->vsync();
+    // GPU time per frame: what a frame costs the GPU, whatever the refresh.
+    if (!m_gpuMs.empty()) o["gpuMs"] = spread(m_gpuMs);
     o["valid"] = true;
     if (m_kind == Tour) {
         qint64 total = 0;
@@ -179,15 +192,13 @@ void Bench::finish() {
         o["over50"] = over(50);
         o["over100"] = over(100);
         o["p99"] = pct(0.99);
+        o["frameMs"] = spread(g);  // with --novsync, the headroom
         o["max"] = sorted.empty() ? 0.0 : sorted.back();
         o["tiles"] = double(m_view->tilesLoaded() - m_tiles0);
         o["backlogMean"] = double(m_backlog.empty() ? 0 : sum / m_backlog.size());
         o["backlogMax"] = double(mx);
         o["catchUpMs"] = double(m_catchUp);
-        std::vector<double> rs = m_renderMs;
-        std::sort(rs.begin(), rs.end());
-        if (!rs.empty())
-            o["renderCpuMs"] = QJsonObject{{"p50", rs[rs.size() / 2]}, {"p95", rs[size_t(rs.size() * 0.95)]}, {"max", rs.back()}};
+        if (!m_renderMs.empty()) o["renderCpuMs"] = spread(m_renderMs);
     }
     // The slide layer (annotations): painter thread time, summed.
     const SlideLayerStats& sl = slideLayerStats();

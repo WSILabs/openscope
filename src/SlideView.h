@@ -125,6 +125,14 @@ public:
     QString adapterInfo() const { return m_adapterInfo; }
     // CPU time of the last frame's recording, ms.
     double lastRenderMs() const { return m_lastRenderMs; }
+    // The GPU time of the last frame the GPU finished (a frame or two
+    // behind), in ms; 0 unless frame timing is on or the backend can't say.
+    double lastGpuMs() const { return m_lastGpuMs; }
+    // Benchmarks: present without waiting for vsync (frames as fast as they
+    // render), and time each frame on the GPU. Set before the view is shown.
+    void setVSync(bool on) { m_vsync = on; }
+    bool vsync() const { return m_vsync; }
+    void setFrameTiming(bool on) { m_frameTiming = on; }
 
     // Level-0 position under a logical window position, and back.
     QPointF toSlide(QPointF logicalPos) const;
@@ -272,6 +280,9 @@ private:
     bool m_workPending = false;
     bool m_continuous = false;
     double m_lastRenderMs = 0;
+    double m_lastGpuMs = 0;
+    bool m_vsync = true;
+    bool m_frameTiming = false;
     bool m_grab = false;
     QImage m_grabbed;
 

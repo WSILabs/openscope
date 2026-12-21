@@ -1,7 +1,7 @@
 // OpenScope: a native whole-slide-image viewer.
 //
 // usage: openscope [slide] [--view x,y,scale] [--icc] [--channels N]
-//                     [--bench tour|pan] [--out results.json]
+//                     [--bench tour|pan] [--out results.json] [--novsync] [--canvas WxH|full]
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QPainter>
@@ -78,7 +78,11 @@ int main(int argc, char** argv) {
     QCommandLineOption iccOpt(QStringLiteral("icc"), QStringLiteral("Start with ICC color management on"));
     QCommandLineOption annOpt(QStringLiteral("annotations"), QStringLiteral("Load a GeoJSON/wsi-viewer file, or N synthetic polygons"), QStringLiteral("file|N"));
     QCommandLineOption chanOpt(QStringLiteral("channels"), QStringLiteral("Fluorescence: show only the first N channels (benchmarks)"), QStringLiteral("N"));
-    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt, annOpt, chanOpt});
+    QCommandLineOption noVsyncOpt(QStringLiteral("novsync"), QStringLiteral("Benchmarks: don't wait for vsync (frame-time headroom)"));
+    QCommandLineOption canvasOpt(QStringLiteral("canvas"),
+                                 QStringLiteral("Benchmarks: the canvas, WxH logical px (default 1380x790), or full (full screen)"),
+                                 QStringLiteral("WxH|full"));
+    cli.addOptions({benchOpt, outOpt, viewOpt, iccOpt, annOpt, chanOpt, noVsyncOpt, canvasOpt});
     cli.process(app);
 
     const QStringList pos = cli.positionalArguments();
@@ -91,6 +95,19 @@ int main(int argc, char** argv) {
     if (!bench.isEmpty() && slide.isEmpty()) {
         std::fprintf(stderr, "--bench needs a slide\n");
         return 2;
+    }
+    // Same logical canvas as the web and Rust benchmarks unless --canvas.
+    QSize benchCanvas(1380, 790);
+    const QString canvasArg = cli.value(canvasOpt);
+    if (canvasArg == QLatin1String("full")) {
+        benchCanvas = QSize();
+    } else if (!canvasArg.isEmpty()) {
+        const QStringList wh = canvasArg.split(QLatin1Char('x'));
+        benchCanvas = wh.size() == 2 ? QSize(wh[0].toInt(), wh[1].toInt()) : QSize();
+        if (benchCanvas.width() < 64 || benchCanvas.height() < 64) {
+            std::fprintf(stderr, "--canvas WxH|full\n");
+            return 2;
+        }
     }
 
     // Light or dark as chosen last (the switch at the menu bar's right end),
@@ -106,9 +123,13 @@ int main(int argc, char** argv) {
     else if (bench.isEmpty() && QSettings().value("view/colorManagement", false).toBool()) w.setColorManagement(true);
     std::unique_ptr<Bench> runner;
     if (!bench.isEmpty()) {
-        // Same logical canvas as the web and Rust benchmarks.
-        w.setBenchLayout(QSize(1380, 790));
-        w.show();
+        // GPU time per frame; and --novsync before the view first shows
+        // (its swapchain is made then).
+        w.view()->setFrameTiming(true);
+        if (cli.isSet(noVsyncOpt)) w.view()->setVSync(false);
+        w.setBenchLayout(benchCanvas);
+        if (benchCanvas.isValid()) w.show();
+        else w.showFullScreen();
     } else if (w.restoreLayout()) {
         w.show();  // as it was left (maximized or not)
     } else {

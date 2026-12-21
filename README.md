@@ -72,10 +72,26 @@ like-for-like comparison:
 
 | | pan fps | frames > 50 ms | tour settle |
 |---|---|---|---|
-| no annotations | 59.8 | 0 | 2.0 s |
-| 1k polygons | 59.8 | 0 | 2.2 s |
-| 10k polygons | 59.8 | 0 | 3.0 s |
-| 100k polygons | 59.7 | 1 | 15 s (annotation tiles catch up ~70 ms after a pan) |
+| no annotations | 59.7 | 0 | 2.3 s |
+| 1k polygons | 59.8 | 0 | 2.3 s |
+| 10k polygons | 59.6 | 0 | 2.6 s |
+| 100k polygons | 59.5 | 1 | 6.8 s (annotation tiles catch up ~30 ms after a pan) |
+
+Those pans are held to the 60 Hz display. Without vsync (`--novsync`) the
+same pan shows the headroom; a refresh rate holds when p99 is under its
+period (120 Hz: 8.3 ms, 144 Hz: 6.9 ms). Same laptop, `tools\frame-bench.ps1`:
+
+| uncapped pan | fps | frame p50 | p95 | p99 | GPU p99 | CPU p99 |
+|---|---|---|---|---|---|---|
+| 1380×790, no annotations | 254 | 3.8 ms | 5.8 ms | 7.8 ms | 2.3 ms | 3.3 ms |
+| 1380×790, 100k polygons | 247 | 3.9 ms | 6.1 ms | 9.9 ms | 3.0 ms | 4.1 ms |
+| 1920×1080 full screen, none | 249 | 3.8 ms | 5.8 ms | 9.2 ms | 3.1 ms | 4.2 ms |
+| 1920×1080 full screen, 100k | 223 | 4.1 ms | 7.5 ms | 13.0 ms | 4.5 ms | 5.7 ms |
+
+These come from laptops. A desktop with a 4K, 120/144 Hz monitor is the
+real test: run `tools\frame-bench.ps1 -Slide <slide> -Canvas full` there
+(capped and uncapped pans at 0 and 100k polygons), and check that the
+capped pan holds the refresh rate with no frames over 50 ms.
 
 ## Building (Windows)
 
@@ -135,8 +151,15 @@ pugixml's).
 
 ```
 openscope [slide] [--view x,y,scale] [--icc] [--annotations file|N] [--channels N]
-             [--bench tour|pan] [--out results.json]
+             [--bench tour|pan] [--out results.json] [--novsync] [--canvas WxH|full]
 ```
+
+Benchmarks run in a 1380×790 canvas (logical px) unless `--canvas` gives
+another size or `full` (full screen, canvas only). `--novsync` presents
+without waiting for vsync. Results are JSON on stdout and in `--out`; the
+pan's include frame times (`frameMs` p50/p95/p99/max) and CPU time per frame
+(`renderCpuMs`), and both include GPU time per frame (`gpuMs`, from GPU
+timestamps).
 
 It opens what libwsireader reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
 OME-TIFF, Ventana BIF, Leica SCN, 3DHISTECH MIRAX (brightfield), Iris IFE, SZI,
