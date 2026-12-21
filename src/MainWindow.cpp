@@ -51,6 +51,8 @@
 #include "AppPaths.h"
 #include "Autosave.h"
 #include "ExtractDialog.h"
+#include "Snapshot.h"
+#include "SnapshotDialog.h"
 #include "Icons.h"
 #include "Annotations.h"
 #include "LayerClassPanels.h"
@@ -66,23 +68,7 @@
 static void paintScaleBar(QPainter& g, const SlideView& v) {
     const Slide* s = v.slide();
     if (!s || s->mppX() <= 0) return;
-    const double umPerPx = s->mppX() / v.viewport().scale;
-    // A "nice" length (1, 2 or 5 x 10^k um) up to ~160 px.
-    const double maxUm = 160 * umPerPx;
-    const double p = std::pow(10.0, std::floor(std::log10(maxUm)));
-    double len = p;
-    for (double m : {5.0, 2.0, 1.0})
-        if (m * p <= maxUm) { len = m * p; break; }
-    const double px = len / umPerPx;
-    const QString label = len >= 1000 ? QStringLiteral("%1 mm").arg(len / 1000) : QStringLiteral("%1 µm").arg(len);
-    const QRectF box(12, v.height() - 52, px + 16, 40);
-    g.setBrush(QColor(0, 0, 0, 140));
-    g.setPen(Qt::NoPen);
-    g.drawRoundedRect(box, 4, 4);
-    g.setPen(QPen(Qt::white, 3));
-    g.drawLine(QPointF(box.left() + 8, box.bottom() - 9), QPointF(box.left() + 8 + px, box.bottom() - 9));
-    g.setPen(Qt::white);
-    g.drawText(QRectF(box.left() + 8, box.top() + 2, 200, 18), Qt::AlignLeft | Qt::AlignVCenter, label);
+    snapshot::paintScaleBar(g, s->mppX() / v.viewport().scale, QSizeF(v.width(), v.height()));
 }
 
 namespace {
@@ -136,6 +122,10 @@ MainWindow::MainWindow() {
     extractAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     extractAct->setStatusTip(tr("Crop, scale or convert the slide (the selected shapes' bounds, or the view) into a new slide file"));
     m_annActs << extractAct;
+    QAction* snapshotAct = file->addAction(faIcon(QStringLiteral("camera")), tr("Snaps&hot…"), this, &MainWindow::showSnapshot);
+    snapshotAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
+    snapshotAct->setStatusTip(tr("Save the view or the whole slide as a picture (PNG, JPEG), with or without the annotations"));
+    m_annActs << snapshotAct;
     file->addSeparator();
     m_nextSlideAct = file->addAction(tr("&Next Slide"), this, [this] { stepSlide(+1); });
     m_nextSlideAct->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
@@ -238,7 +228,9 @@ MainWindow::MainWindow() {
             b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     }
 
-    buildAnnotationUi();
+    buildAnnotationUi();  // puts Extract Region on the main toolbar
+    setTip(snapshotAct);
+    m_mainBar->insertAction(m_slideToolsEnd, snapshotAct);
 
     // Slide gallery dock: the open slides.
     m_galleryDock = new GalleryDock(this);
@@ -710,6 +702,19 @@ void MainWindow::extractRegion(QRect region) {
     d->setRegion(region);  // shows the outline, now that it's connected
 }
 
+void MainWindow::showSnapshot() {
+    const Slide* s = m_view->slide();
+    if (!s) return;
+    SnapshotDialog::View v;
+    const Viewport vp = m_view->viewport();
+    v.center = QPointF(vp.cx, vp.cy);
+    v.scale = vp.scale;
+    v.logical = QSizeF(m_view->width(), m_view->height());
+    v.rotation = m_view->rotation();
+    v.dpr = m_view->devicePixelRatio();
+    auto* d = new SnapshotDialog(*s, m_ann, v, this);
+    d->open();
+}
 void MainWindow::rotateView(int by) {
     if (!m_view->slide()) return;
     const int r = ((m_view->rotation() + by) % 360 + 360) % 360;

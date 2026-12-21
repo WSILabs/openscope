@@ -345,6 +345,19 @@ leaving nothing behind. Not yet (waiting on wsitools #132-#138): scaling by
 any percent, choosing the label, macro and thumbnail one by one, a size
 estimate, ICC and description choices, flat JPEG/TIFF images, and turning a
 MIRAX slide's pixels (OpenScope remembers to show its extract turned).
+Snapshot (File menu, Ctrl+Shift+S, or the camera on the main toolbar) saves
+a picture of the view, as on screen, or of the whole slide at a size you
+pick (each size listed with its pixels and magnification), as PNG, JPEG or
+BMP by the file's extension, or copies it to the clipboard. The picture's
+pixel size is always shown. It's drawn from the slide's own levels with
+color management, fluorescence channels and the view's rotation as shown,
+optionally with the annotations (selection highlights left out) and a scale
+bar. For papers and talks the bar can be drawn as in the app, as a black or
+white line with its length above and no box (as most figures do), on an
+opaque white or black box, or as a plain line with no length (to put your
+own label over), in any corner, at an automatic or a typed length; the
+dialog says its length either way. The format is picked from a list or follows a
+typed extension. Whole-slide pictures are capped at 200 MP.
 The tool options bar (beside the main toolbar; View → Tool Options) holds
 the settings of the tools that have any, and is hidden for the rest. Brush,
 eraser and nudge: the size, shown in µm too, or fixed in µm so the brush

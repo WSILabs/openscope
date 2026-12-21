@@ -97,6 +97,7 @@ private:
     // `region` (level 0 px); empty: the selected shapes' bounds, else the
     // view.
     void extractRegion(QRect region);
+    void showSnapshot();
     QPointer<ExtractDialog> m_extract;
     void findTissue();  // Annotations > Find Tissue  // next (+1) / previous (-1) slide in the gallery
     void closeSlide();      // the shown slide: off the screen and out of the gallery

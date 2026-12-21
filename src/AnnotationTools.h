@@ -33,7 +33,8 @@ class QTimer;
 // per level-0 px. Stroke widths and markers are in logical px.
 // `rotation`: the view's, degrees clockwise (text is drawn to read upright on
 // screen).
-void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale, int rotation = 0);
+void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slideRect, double scale, int rotation = 0,
+                      bool showSelection = true);  // false: selected shapes drawn as the others (snapshots)
 // A point marker of `size` (diameter, logical px) centered on c, with the
 // painter's pen and brush.
 void drawMarker(QPainter& p, QPointF c, Feature::Marker m, double size);
