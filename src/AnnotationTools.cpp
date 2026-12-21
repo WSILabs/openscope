@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QPainterPath>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QUndoStack>
 #include <QTimer>
 #include <QWheelEvent>
@@ -18,6 +19,7 @@
 
 #include "DisplayCache.h"
 #include "PropertiesPanel.h"
+#include "SlideLayerPainter.h"
 #include "Slide.h"
 #include "Wand.h"
 
@@ -130,7 +132,11 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
     // from outside are drawn too.
     QReadLocker lock(&m.lock());
     const double margin = 16 / scale;
+    QElapsedTimer queryClock;
+    queryClock.start();
     const std::vector<FeatureId> ids = m.visibleIn(slideRect.adjusted(-margin, -margin, margin, margin));
+    slideLayerStats().queryNs += queryClock.nsecsElapsed();
+    slideLayerStats().features += qint64(ids.size());
     if (ids.empty()) return;
     const QPointF o = slideRect.topLeft();
     auto map = [&](QPointF q) { return (q - o) * scale; };
@@ -220,6 +226,16 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
                 break;
             }
             case Feature::Kind::Area: {
+                p.setBrush(brush);
+                if (part.size() == 1) {
+                    // One ring (the usual case): a polygon, without building a
+                    // path (the same pixels, less work).
+                    QPolygonF r;
+                    r.reserve(part[0].size());
+                    for (const QPointF& q : part[0]) r.append(map(q));
+                    p.drawPolygon(r, Qt::OddEvenFill);
+                    break;
+                }
                 QPainterPath path;
                 path.setFillRule(Qt::OddEvenFill);
                 for (const QPolygonF& ring : part) {
@@ -229,7 +245,6 @@ void paintAnnotations(QPainter& p, const AnnotationModel& m, const QRectF& slide
                     path.addPolygon(r);
                     path.closeSubpath();
                 }
-                p.setBrush(brush);
                 p.drawPath(path);
                 break;
             }
