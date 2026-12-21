@@ -310,9 +310,11 @@ circle asks for a bigger object). The circle's size is a menu of presets
 (16-512 screen px); Alt+wheel steps through them. Its detail is the view's
 at 1024 pixels across, so it works best on structures with clear edges at a
 zoom where they're large on screen. Modifiers work as with the wand. The
-models (44 MB) go in a models folder beside the exe; tools/sam_export.py
-makes them from the official weights, and CMake copies them from
-OPENSCOPE_SAM_MODELS (models/sam by default). The original SAM's bigger
+models (44 MB) go in a models folder beside the exe. They're our ONNX export
+of the official weights (tools/sam_export.py), published as this repo's
+models-sam-1 release under MobileSAM's Apache-2.0 license; CMake downloads
+them and checks their SHA-256, or copies other exports from
+OPENSCOPE_SAM_MODELS. The original SAM's bigger
 encoders (ViT-B, ViT-H; the script can export them too) were tried in the
 tool and gave no better outlines, at 9 s and 46 s per view.
 Find Tissue (Annotations menu) outlines the tissue on the whole slide, the

@@ -41,14 +41,13 @@ fi
 rm -rf "$OUT" "$OUT.zip"
 mkdir -p "$OUT"
 cp build/openscope.exe build/libwsireader.dll build/onnxruntime.dll build/wsitools.exe "$OUT/"
-# Smart outline's models (CMake copies them into build/models when it has them).
+# Smart outline's models (CMake downloads them into build/models).
 SAM_MODELS=(build/models/mobilesam_encoder.onnx build/models/mobilesam_decoder.onnx)
-if [ -f "${SAM_MODELS[0]}" ] && [ -f "${SAM_MODELS[1]}" ]; then
-    mkdir -p "$OUT/models"
-    cp "${SAM_MODELS[@]}" "$OUT/models/"
-else
-    echo "package.sh: warning: no MobileSAM models in build/models; smart outline won't run" >&2
-fi
+for f in "${SAM_MODELS[@]}"; do
+    [ -f "$f" ] || { echo "package.sh: no $f (configure downloads it)" >&2; exit 1; }
+done
+mkdir -p "$OUT/models"
+cp "${SAM_MODELS[@]}" "$OUT/models/"
 # Portable by default: a data folder beside the exe holds the settings and
 # autosaves (src/AppPaths.h).
 mkdir -p "$OUT/data"
