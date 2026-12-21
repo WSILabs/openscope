@@ -82,6 +82,16 @@ comes from). Converted to ONNX from the official weights, with the image
 encoder's channel normalization written as equivalent 1x1 convolutions.
 
 
+wsitools.exe
+------------
+wsitools @WSITOOLS_NOTICE_VERSION@, the whole-slide command-line tool that Extract
+Region runs, (c) Toby C. Cornish, under the PolyForm Noncommercial License 1.0.0
+(LICENSES\wsitools\LICENSE). It's unmodified, as released, with the
+components below compiled in.
+
+@WSITOOLS_COMPONENTS@
+
+
 libwsireader.dll
 ----------------
 libwsireader is the C library of wsireader, (c) Toby C. Cornish, with the

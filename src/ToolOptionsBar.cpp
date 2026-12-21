@@ -293,7 +293,8 @@ int ToolOptionsBar::pageFor(AnnotationTool::Mode m) {
     case T::LassoSelect:
     case T::Line:
     case T::Measure:
-    case T::Polygon: break;
+    case T::Polygon:
+    case T::Extract: break;
     }
     return -1;
 }

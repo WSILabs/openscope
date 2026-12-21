@@ -1,0 +1,143 @@
+// Extract Region (issue #9): crop, scale and convert the open slide, as Aperio
+// ImageScope's Extract Region does, by running the wsitools CLI bundled
+// beside the exe (cmake/wsitools.cmake) through its machine interface
+// (wsitools docs/machine-interface.md): `capabilities --json` for the
+// choices, `info --json` for the source, `--progress json`,
+// `--error-format json` and `--cancel-on-stdin` for the run.
+//
+// What wsitools can't do yet is tracked there (WSILabs/wsitools#132-#138):
+// associated images one by one, a dry run with a size estimate, ICC choices,
+// a description, scaling other than by powers of 2, flat images, rotating
+// the pyramid.
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+#include <QProcess>
+#include <QRect>
+#include <QString>
+#include <QStringList>
+
+#include <vector>
+
+class AnnotationModel;
+
+namespace extract {
+
+// wsitools.exe beside the running exe (empty if it isn't there).
+QString toolPath();
+
+// One `convert --to` target, as `capabilities --json` lists it.
+struct Container {
+    QString name;              // the --to value: "svs", "ome-tiff", "dicom", ...
+    QStringList codecs;        // conformant --codec values, in wsitools' order
+    QStringList losslessFrom;  // source codecs a lossless crop can copy
+};
+struct Capabilities {
+    QString version;
+    std::vector<Container> containers;
+    QStringList encoders;  // codecs this build can write
+    const Container* find(const QString& name) const;
+};
+bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error);
+
+// What `info --json` says about the slide.
+struct SourceInfo {
+    QString format;  // "svs", "generic-tiff", "dicom", "mrxs", ...
+    QString codec;   // level 0's compression: "jpeg", "jpeg2000", "lzw", ...
+};
+bool parseInfo(const QByteArray& json, SourceInfo* out, QString* error);
+
+// The target that writes the same kind of file as `sourceFormat` ("svs" for
+// "svs", "tiff" for "generic-tiff", ...), or "" when wsitools has no writer
+// for it (NDPI, MIRAX, Philips, ...).
+QString sameFormatTarget(const QString& sourceFormat);
+// For people: "SVS (Aperio)", "OME-TIFF", "DICOM", ...
+QString containerLabel(const QString& name);
+// The output's file name ending: ".svs", ".ome.tif", ...; "" for DICOM,
+// which is written as a folder.
+QString containerSuffix(const QString& name);
+// `path` with its slide ending replaced by the container's (".ome.tif" and
+// other double endings included).
+QString withSuffix(const QString& path, const QString& container);
+// "<folder>/<stem>_001<suffix>", the first number not taken.
+QString defaultOutput(const QString& slidePath, const QString& container);
+
+// One extraction.
+struct Job {
+    QString input, output;
+    QRect rect;               // level 0 px; must lie within the slide
+    int factor = 1;           // 1, 2, 4, 8 or 16
+    QString container;        // --to
+    QString codec;            // --codec; ignored when lossless
+    int quality = 0;          // 1-100, or 0 for the codec's default
+    int tileSize = 0;         // 0: the source's
+    bool lossless = false;    // copy level 0's tiles (factor 1 only)
+    bool associated = true;   // label, macro, thumbnail
+    bool force = false;       // overwrite
+};
+QStringList arguments(const Job& j);
+
+// The rectangle a lossless crop writes: `r` grown to the source's tile grid,
+// within the slide.
+QRect snapToTiles(const QRect& r, QSize tile, QSize slide);
+// The extracted slide's level 0 size.
+QSize outputSize(QSize region, int factor);
+
+// A line of wsitools' stderr under --progress json / --error-format json.
+struct Event {
+    enum Kind { Other, Start, Phase, Progress, Done, Error } kind = Other;
+    QString label;        // phase, progress
+    qint64 done = 0, total = 0;
+    QString output;       // done
+    qint64 bytes = 0;     // done
+    QString code;         // error: "output_exists", "canceled", ...
+    QString message;      // error; for Other, the line itself
+};
+Event parseEvent(const QByteArray& line);
+
+// Runs one job. Emits progress while it works and finished once.
+class Runner : public QObject {
+    Q_OBJECT
+public:
+    explicit Runner(QObject* parent = nullptr);
+    ~Runner() override;  // cancels a running job and waits for it to clean up
+    bool running() const { return m_proc && m_proc->state() != QProcess::NotRunning; }
+    void start(const Job& job);
+    // Asks wsitools to stop: it removes what it wrote and exits.
+    void cancel();
+
+signals:
+    // `total` 0: the length isn't known.
+    void progress(const QString& phase, qint64 done, qint64 total);
+    // ok: `output` was written (`bytes`). Else `error` says why ("" when
+    // canceled); `code` is wsitools' error code.
+    void finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code);
+
+private:
+    void readErr();
+    void done(int exitCode, QProcess::ExitStatus status);
+    QProcess* m_proc = nullptr;
+    QByteArray m_buf;
+    QString m_output, m_error, m_code, m_lastLine;
+    qint64 m_bytes = 0;
+    bool m_gotDone = false, m_canceled = false;
+};
+
+// Runs `wsitools <args>` and returns its stdout (capabilities, info). False
+// with `error` set when it fails or takes longer than `timeoutMs`.
+bool runJson(const QStringList& args, QByteArray* out, QString* error, int timeoutMs = 20000);
+
+// The annotations of `src` that fall within `region` (level 0 px), as they
+// belong on the extracted slide: moved to its origin and scaled down by
+// `factor`, into `out` (empty), with src's layers and classes. Areas are
+// clipped at the region's edge, points outside it dropped; lines are kept
+// only when wholly inside.
+struct CarryCount {
+    int kept = 0;     // as they were (moved and scaled)
+    int clipped = 0;  // areas cut at the edge
+    int dropped = 0;  // lines and points crossing or outside the edge
+};
+CarryCount carryAnnotations(const AnnotationModel& src, const QRectF& region, int factor, AnnotationModel* out);
+
+}  // namespace extract

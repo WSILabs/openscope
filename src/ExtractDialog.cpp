@@ -1,0 +1,533 @@
+#include "ExtractDialog.h"
+
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMessageBox>
+#include <QProcess>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+#include "Annotations.h"
+#include "Autosave.h"
+#include "Slide.h"
+#include "ViewRotation.h"
+
+namespace {
+// Codecs whose --quality is a plain 1-100.
+bool hasQuality(const QString& codec) {
+    return codec == QLatin1String("jpeg") || codec == QLatin1String("webp") || codec == QLatin1String("avif") ||
+           codec == QLatin1String("jpegxl");
+}
+
+QString codecLabel(const QString& c) {
+    if (c == QLatin1String("jpeg")) return QStringLiteral("JPEG");
+    if (c == QLatin1String("jpeg2000")) return QStringLiteral("JPEG 2000");
+    if (c == QLatin1String("htj2k")) return QStringLiteral("HTJ2K");
+    if (c == QLatin1String("jpegxl")) return QStringLiteral("JPEG XL");
+    if (c == QLatin1String("avif")) return QStringLiteral("AVIF");
+    if (c == QLatin1String("webp")) return QStringLiteral("WebP");
+    if (c == QLatin1String("lzw")) return QStringLiteral("LZW (lossless)");
+    if (c == QLatin1String("deflate")) return QStringLiteral("Deflate (lossless)");
+    if (c == QLatin1String("none")) return QStringLiteral("None (uncompressed)");
+    if (c == QLatin1String("png")) return QStringLiteral("PNG");
+    return c;
+}
+}  // namespace
+
+ExtractDialog::Source ExtractDialog::sourceOf(const Slide& s, int viewRotation) {
+    Source src;
+    src.path = s.path();
+    src.size = s.size().toSize();
+    if (!s.levels().isEmpty()) src.tile = QSize(s.levels()[0].tileW, s.levels()[0].tileH);
+    src.mag = s.magnification();
+    src.mpp = s.mppX() > 0 && s.mppY() > 0 ? std::sqrt(s.mppX() * s.mppY()) : 0;
+    src.fluorescence = s.isFluorescence();
+    src.storedTurn = s.defaultRotation();
+    src.viewRotation = viewRotation;
+    return src;
+}
+
+ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationModel* annotations, QWidget* parent)
+    : QDialog(parent), m_src(src), m_annotations(annotations), m_runner(new extract::Runner(this)) {
+    setWindowTitle(tr("Extract Region — %1").arg(QFileInfo(src.path).fileName()));
+    setAttribute(Qt::WA_DeleteOnClose);
+
+    // Output file.
+    m_output = new QLineEdit;
+    auto* browseBtn = new QPushButton(tr("Output File…"));
+    connect(browseBtn, &QPushButton::clicked, this, &ExtractDialog::browse);
+    connect(m_output, &QLineEdit::textEdited, this, [this] { m_outputEdited = true; });
+    auto* outRow = new QHBoxLayout;
+    outRow->addWidget(browseBtn);
+    outRow->addWidget(m_output, 1);
+
+    // Region, in level 0 px.
+    auto spin = [](int max) {
+        auto* s = new QSpinBox;
+        s->setRange(0, std::max(1, max));
+        s->setGroupSeparatorShown(true);
+        s->setMinimumWidth(90);
+        return s;
+    };
+    m_x = spin(src.size.width() - 1);
+    m_y = spin(src.size.height() - 1);
+    m_w = spin(src.size.width());
+    m_h = spin(src.size.height());
+    m_w->setMinimum(1);
+    m_h->setMinimum(1);
+    auto* whole = new QPushButton(tr("Whole Slide"));
+    connect(whole, &QPushButton::clicked, this, [this] { setRegion(QRect(QPoint(0, 0), m_src.size)); });
+    auto* regionBox = new QGroupBox(tr("Region (slide pixels)"));
+    auto* rg = new QGridLayout(regionBox);
+    rg->addWidget(new QLabel(tr("Left:")), 0, 0);
+    rg->addWidget(m_x, 0, 1);
+    rg->addWidget(new QLabel(tr("Top:")), 0, 2);
+    rg->addWidget(m_y, 0, 3);
+    rg->addWidget(new QLabel(tr("Width:")), 1, 0);
+    rg->addWidget(m_w, 1, 1);
+    rg->addWidget(new QLabel(tr("Height:")), 1, 2);
+    rg->addWidget(m_h, 1, 3);
+    rg->addWidget(whole, 0, 4);
+
+    // Size. Powers of 2 only until wsitools scales by any factor (wsitools#136).
+    m_scale = new QComboBox;
+    for (int f : {1, 2, 4, 8, 16}) m_scale->addItem(QStringLiteral("%1%").arg(QLocale().toString(100.0 / f, 'g', 4)), f);
+    m_scale->setToolTip(tr("Scaling by any percent will come when wsitools supports it"));
+    m_outSize = new QLabel;
+    m_rawSize = new QLabel;
+    // The output text's length changes with the scale and the tile grid: it
+    // wraps in the room the region above gives the column instead of
+    // widening it (which moved everything in the dialog), with two lines
+    // kept for it so the height doesn't jump either.
+    m_outSize->setWordWrap(true);
+    m_outSize->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_outSize->setMinimumHeight(2 * m_outSize->fontMetrics().lineSpacing());
+    m_outSize->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    auto* sizeBox = new QGroupBox(tr("Size"));
+    auto* sf = new QFormLayout(sizeBox);
+    m_scale->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    sf->addRow(tr("Scale:"), m_scale);
+    sf->addRow(tr("Output:"), m_outSize);
+    sf->addRow(tr("Uncompressed:"), m_rawSize);
+
+    // Format.
+    m_format = new QComboBox;
+    m_codec = new QComboBox;
+    m_quality = new QSpinBox;
+    m_quality->setRange(1, 100);
+    m_quality->setValue(QSettings().value("extract/quality", 85).toInt());
+    m_tile = new QComboBox;
+    m_tile->addItem(tr("Same as the slide's"), 0);
+    for (int t : {256, 512, 1024}) m_tile->addItem(QString::number(t), t);
+    m_lossless = new QCheckBox(tr("Copy the slide's own tiles (lossless)"));
+    m_lossless->setToolTip(tr("Keeps the original compressed tiles, untouched. The region grows to the slide's tile "
+                              "grid; the outline on the slide shows what will be written."));
+    auto* formatBox = new QGroupBox(tr("Output / Compression"));
+    auto* ff = new QFormLayout(formatBox);
+    ff->addRow(tr("Format:"), m_format);
+    ff->addRow(QString(), m_lossless);
+    ff->addRow(tr("Compression:"), m_codec);
+    ff->addRow(tr("Quality:"), m_quality);
+    ff->addRow(tr("Tile size:"), m_tile);
+
+    // What goes with it.
+    m_associated = new QCheckBox(tr("Label, macro and thumbnail"));
+    m_associated->setChecked(QSettings().value("extract/associated", true).toBool());
+    m_associated->setToolTip(tr("The slide's other images. They go together for now; choosing each one will come "
+                                "when wsitools supports it."));
+    m_withAnnotations = new QCheckBox;
+    m_withAnnotations->setChecked(QSettings().value("extract/annotations", true).toBool());
+    m_withAnnotations->setToolTip(tr("Shapes in the region go to the new slide, moved and scaled to match; areas are "
+                                     "cut at the edge, lines crossing it are left out. They appear when it opens in OpenScope."));
+    auto* withBox = new QGroupBox(tr("Include"));
+    auto* wl = new QVBoxLayout(withBox);
+    wl->addWidget(m_associated);
+    wl->addWidget(m_withAnnotations);
+
+    m_note = new QLabel;
+    m_note->setWordWrap(true);
+    m_note->setVisible(false);
+    m_progress = new QProgressBar;
+    m_progress->setVisible(false);
+    m_status = new QLabel;
+    m_status->setWordWrap(true);
+    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    m_extract = new QPushButton(tr("Extract"));
+    m_extract->setDefault(true);
+    m_cancel = new QPushButton(tr("Cancel"));
+    m_open = new QPushButton(tr("Open"));
+    m_show = new QPushButton(tr("Show in Folder"));
+    m_close = new QPushButton(tr("Close"));
+    m_cancel->setVisible(false);
+    m_open->setVisible(false);
+    m_show->setVisible(false);
+    connect(m_extract, &QPushButton::clicked, this, &ExtractDialog::start);
+    connect(m_cancel, &QPushButton::clicked, m_runner, &extract::Runner::cancel);
+    connect(m_close, &QPushButton::clicked, this, &QDialog::close);
+    connect(m_open, &QPushButton::clicked, this, [this] { emit openRequested(m_lastOutput); });
+    connect(m_show, &QPushButton::clicked, this, [this] {
+        const QFileInfo fi(m_lastOutput);
+        QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(fi.absoluteFilePath())});
+    });
+    auto* buttons = new QHBoxLayout;
+    buttons->addWidget(m_extract);
+    buttons->addWidget(m_cancel);
+    buttons->addStretch();
+    buttons->addWidget(m_open);
+    buttons->addWidget(m_show);
+    buttons->addWidget(m_close);
+
+    auto* grid = new QGridLayout;
+    grid->addWidget(regionBox, 0, 0);
+    grid->addWidget(formatBox, 0, 1, 2, 1);
+    grid->addWidget(sizeBox, 1, 0);
+    grid->addWidget(withBox, 2, 0);
+    auto* top = new QVBoxLayout(this);
+    top->addLayout(outRow);
+    top->addLayout(grid);
+    top->addWidget(m_note);
+    top->addWidget(m_progress);
+    top->addWidget(m_status);
+    top->addLayout(buttons);
+
+    for (QSpinBox* s : {m_x, m_y, m_w, m_h}) connect(s, &QSpinBox::valueChanged, this, &ExtractDialog::updateState);
+    connect(m_scale, &QComboBox::currentIndexChanged, this, &ExtractDialog::updateState);
+    connect(m_lossless, &QCheckBox::toggled, this, &ExtractDialog::updateState);
+    connect(m_codec, &QComboBox::currentIndexChanged, this, &ExtractDialog::updateState);
+    connect(m_tile, &QComboBox::currentIndexChanged, this, &ExtractDialog::updateState);
+    connect(m_format, &QComboBox::currentIndexChanged, this, [this] {
+        fillCodecs();
+        if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
+        else if (!m_output->text().isEmpty()) m_output->setText(QDir::toNativeSeparators(extract::withSuffix(m_output->text(), m_format->currentData().toString())));
+        updateState();
+    });
+    connect(m_runner, &extract::Runner::progress, this, [this](const QString& phase, qint64 done, qint64 total) {
+        m_progress->setRange(0, total > 0 ? 1000 : 0);
+        if (total > 0) m_progress->setValue(int(1000 * done / total));
+        m_status->setText(phase.isEmpty() ? tr("Working…") : tr("%1…").arg(phase.left(1).toUpper() + phase.mid(1)));
+    });
+    connect(m_runner, &extract::Runner::finished, this, &ExtractDialog::finished);
+
+    setRegion(region);
+    setRunning(false);
+    m_extract->setEnabled(false);
+    m_status->setText(tr("Asking wsitools what it can write…"));
+    queryWsitools();
+}
+
+ExtractDialog::~ExtractDialog() = default;
+
+bool ExtractDialog::running() const { return m_runner->running(); }
+
+void ExtractDialog::queryWsitools() {
+    const QString exe = extract::toolPath();
+    if (exe.isEmpty()) {
+        m_queryError = tr("wsitools.exe isn't beside OpenScope, so regions can't be extracted.");
+        m_queriesLeft = 0;
+        ready();
+        return;
+    }
+    auto ask = [this, exe](const QStringList& args, std::function<void(const QByteArray&)> done) {
+        auto* p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [this, p, done](int code, QProcess::ExitStatus) {
+            const QByteArray out = p->readAllStandardOutput();
+            if (code != 0) {
+                QString msg;
+                for (const QByteArray& line : p->readAllStandardError().split('\n')) {
+                    const extract::Event e = extract::parseEvent(line);
+                    if (e.kind == extract::Event::Error) msg = e.message;
+                }
+                if (m_queryError.isEmpty()) m_queryError = msg.isEmpty() ? tr("wsitools failed (exit code %1)").arg(code) : msg;
+            } else {
+                done(out);
+            }
+            p->deleteLater();
+            if (--m_queriesLeft == 0) ready();
+        });
+        connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
+            if (e != QProcess::FailedToStart) return;
+            if (m_queryError.isEmpty()) m_queryError = tr("Couldn't start wsitools: %1").arg(p->errorString());
+            p->deleteLater();
+            if (--m_queriesLeft == 0) ready();
+        });
+        p->start(exe, QStringList{QStringLiteral("--error-format"), QStringLiteral("json")} + args);
+        p->closeWriteChannel();
+    };
+    ask({QStringLiteral("capabilities"), QStringLiteral("--json")}, [this](const QByteArray& out) {
+        QString err;
+        if (!extract::parseCapabilities(out, &m_caps, &err) && m_queryError.isEmpty()) m_queryError = err;
+    });
+    ask({QStringLiteral("info"), QStringLiteral("--json"), QDir::toNativeSeparators(m_src.path)}, [this](const QByteArray& out) {
+        QString err;
+        if (!extract::parseInfo(out, &m_info, &err) && m_queryError.isEmpty()) m_queryError = err;
+    });
+}
+
+void ExtractDialog::ready() {
+    m_status->clear();
+    {
+        const QSignalBlocker block(m_format);
+        m_format->clear();
+        for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
+        // The slide's own kind when wsitools writes it, else the last one used, else SVS.
+        QString want = extract::sameFormatTarget(m_info.format);
+        if (want.isEmpty() || !m_caps.find(want)) want = QSettings().value("extract/format", QStringLiteral("svs")).toString();
+        const int i = m_format->findData(want);
+        m_format->setCurrentIndex(i >= 0 ? i : 0);
+    }
+    fillCodecs();
+    if (m_format->count()) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
+    // Lossless by default when it's possible: nothing is re-encoded.
+    m_lossless->setChecked(losslessPossible());
+    updateState();
+}
+
+void ExtractDialog::fillCodecs() {
+    const extract::Container* c = m_caps.find(m_format->currentData().toString());
+    const QString was = m_codec->currentData().toString();
+    const QSignalBlocker block(m_codec);
+    m_codec->clear();
+    if (!c) return;
+    for (const QString& codec : c->codecs) m_codec->addItem(codecLabel(codec), codec);
+    // Keep the choice, else the slide's own codec, else the first.
+    for (const QString& want : {was, m_info.codec, QSettings().value("extract/codec").toString()}) {
+        const int i = want.isEmpty() ? -1 : m_codec->findData(want);
+        if (i >= 0) {
+            m_codec->setCurrentIndex(i);
+            return;
+        }
+    }
+}
+
+int ExtractDialog::factor() const { return std::max(1, m_scale->currentData().toInt()); }
+
+QRect ExtractDialog::requested() const { return QRect(m_x->value(), m_y->value(), m_w->value(), m_h->value()); }
+
+QRect ExtractDialog::written() const {
+    const QRect r = requested();
+    return m_lossless->isChecked() && m_lossless->isEnabled() ? extract::snapToTiles(r, m_src.tile, m_src.size) : r;
+}
+
+bool ExtractDialog::losslessPossible() const {
+    const extract::Container* c = m_caps.find(m_format->currentData().toString());
+    return c && factor() == 1 && !m_info.codec.isEmpty() && c->losslessFrom.contains(m_info.codec) && m_tile->currentData().toInt() == 0;
+}
+
+void ExtractDialog::setRegion(QRect r) {
+    r = r.intersected(QRect(QPoint(0, 0), m_src.size));
+    if (r.isEmpty()) r = QRect(QPoint(0, 0), m_src.size);
+    for (QSpinBox* s : {m_x, m_y, m_w, m_h}) s->blockSignals(true);
+    m_x->setValue(r.x());
+    m_y->setValue(r.y());
+    m_w->setValue(r.width());
+    m_h->setValue(r.height());
+    for (QSpinBox* s : {m_x, m_y, m_w, m_h}) s->blockSignals(false);
+    updateState();
+}
+
+void ExtractDialog::updateState() {
+    // Keep the region on the slide.
+    m_w->blockSignals(true);
+    m_h->blockSignals(true);
+    m_w->setMaximum(std::max(1, m_src.size.width() - m_x->value()));
+    m_h->setMaximum(std::max(1, m_src.size.height() - m_y->value()));
+    m_w->blockSignals(false);
+    m_h->blockSignals(false);
+
+    const bool busy = running();
+    const bool losslessOk = losslessPossible();
+    m_lossless->setEnabled(losslessOk && !busy);
+    const bool lossless = losslessOk && m_lossless->isChecked();
+    m_codec->setEnabled(!lossless && !busy);
+    m_quality->setEnabled(!lossless && !busy && hasQuality(m_codec->currentData().toString()));
+    m_tile->setEnabled(!lossless && !busy);
+
+    const QRect w = written();
+    const QSize out = extract::outputSize(w.size(), factor());
+    QString outText = tr("%1 × %2 px").arg(QLocale().toString(out.width()), QLocale().toString(out.height()));
+    if (m_src.mag > 0) outText += tr(", %1×").arg(QLocale().toString(m_src.mag / factor(), 'g', 3));
+    if (m_src.mpp > 0) outText += tr(" (%1 µm/px)").arg(QLocale().toString(m_src.mpp * factor(), 'g', 3));
+    if (lossless && w != requested()) outText += tr(" — grown to the tile grid");
+    m_outSize->setText(outText);
+    // Level 0 and the smaller levels (a third more), 3 bytes a pixel.
+    const double raw = double(out.width()) * out.height() * 3 * 4 / 3;
+    m_rawSize->setText(QLocale().formattedDataSize(qint64(raw)));
+
+    int inRegion = 0;
+    if (m_annotations) inRegion = int(m_annotations->visibleIn(QRectF(w)).size());
+    m_withAnnotations->setText(inRegion ? tr("Annotations (%n in the region)", nullptr, inRegion) : tr("Annotations (none in the region)"));
+    m_withAnnotations->setEnabled(inRegion > 0 && !busy);
+
+    // Notes: what can't be done, or won't come out as shown.
+    QStringList notes;
+    bool blocked = false;
+    if (!m_queryError.isEmpty()) {
+        notes << m_queryError;
+        blocked = true;
+    } else if (m_src.fluorescence) {
+        notes << tr("wsitools can't write fluorescence slides yet.");
+        blocked = true;
+    } else if (m_queriesLeft == 0 && m_format->count() == 0) {
+        notes << tr("This wsitools can't write any slide format.");
+        blocked = true;
+    }
+    if (!blocked && m_src.storedTurn != 0)
+        notes << tr("This slide is stored turned %1° from how it's shown. wsitools can't turn it yet "
+                    "(WSILabs/wsitools#138), so other viewers will show the new slide turned; OpenScope "
+                    "will show it as you see this one.").arg(m_src.storedTurn);
+    m_note->setText(notes.join(QStringLiteral("\n\n")));
+    m_note->setVisible(!notes.isEmpty());
+    m_note->setStyleSheet(blocked ? QStringLiteral("color: #c0392b;") : QString());
+    m_extract->setEnabled(!busy && !blocked && m_queriesLeft == 0 && m_format->count() > 0);
+
+    emit regionChanged(requested(), w);
+}
+
+void ExtractDialog::browse() {
+    const QString container = m_format->currentData().toString();
+    QString path;
+    if (container == QLatin1String("dicom")) {
+        // DICOM is written as a folder of files: pick where, and name it.
+        path = QFileDialog::getSaveFileName(this, tr("DICOM Output Folder"), m_output->text(), tr("Folder (*)"), nullptr,
+                                            QFileDialog::DontConfirmOverwrite);
+    } else {
+        const QString suffix = extract::containerSuffix(container);
+        path = QFileDialog::getSaveFileName(this, tr("Output File"), m_output->text(),
+                                            tr("%1 (*%2)").arg(extract::containerLabel(container), suffix), nullptr,
+                                            QFileDialog::DontConfirmOverwrite);
+        if (!path.isEmpty() && !path.endsWith(suffix, Qt::CaseInsensitive)) path = extract::withSuffix(path, container);
+    }
+    if (path.isEmpty()) return;
+    m_output->setText(QDir::toNativeSeparators(path));
+    m_outputEdited = true;
+}
+
+void ExtractDialog::start() {
+    extract::Job j;
+    j.input = m_src.path;
+    j.output = QDir::fromNativeSeparators(m_output->text().trimmed());
+    if (j.output.isEmpty()) {
+        browse();
+        j.output = QDir::fromNativeSeparators(m_output->text().trimmed());
+        if (j.output.isEmpty()) return;
+    }
+    if (QFileInfo(j.output).absoluteFilePath() == QFileInfo(j.input).absoluteFilePath()) {
+        QMessageBox::warning(this, windowTitle(), tr("The output can't be the slide itself."));
+        return;
+    }
+    if (QFileInfo::exists(j.output)) {
+        if (QMessageBox::question(this, windowTitle(), tr("%1 already exists. Replace it?").arg(QDir::toNativeSeparators(j.output))) !=
+            QMessageBox::Yes)
+            return;
+        j.force = true;
+    }
+    j.rect = requested();
+    j.factor = factor();
+    j.container = m_format->currentData().toString();
+    j.lossless = m_lossless->isEnabled() && m_lossless->isChecked();
+    j.codec = m_codec->currentData().toString();
+    j.quality = m_quality->isEnabled() ? m_quality->value() : 0;
+    j.tileSize = m_tile->currentData().toInt();
+    j.associated = m_associated->isChecked();
+
+    // The annotations as they are now (the view may show another slide by
+    // the time this one is written).
+    m_carried.reset();
+    m_carryCount = {};
+    if (m_annotations && m_withAnnotations->isEnabled() && m_withAnnotations->isChecked()) {
+        m_carried = std::make_unique<AnnotationModel>();
+        m_carryCount = extract::carryAnnotations(*m_annotations, QRectF(written()), j.factor, m_carried.get());
+    }
+
+    QSettings st;
+    st.setValue("extract/format", j.container);
+    if (!j.lossless) st.setValue("extract/codec", j.codec);
+    st.setValue("extract/quality", m_quality->value());
+    st.setValue("extract/associated", j.associated);
+    st.setValue("extract/annotations", m_withAnnotations->isChecked());
+
+    m_lastOutput.clear();
+    m_open->setVisible(false);
+    m_show->setVisible(false);
+    setRunning(true);
+    m_status->setText(tr("Starting wsitools…"));
+    m_runner->start(j);
+}
+
+void ExtractDialog::finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code) {
+    setRunning(false);
+    if (!ok) {
+        m_carried.reset();
+        m_status->setText(code == QLatin1String("canceled") ? tr("Canceled; nothing was written.") : tr("Failed: %1").arg(error));
+        return;
+    }
+    m_lastOutput = output;
+    QString text = tr("Wrote %1 (%2).").arg(QDir::toNativeSeparators(output), QLocale().formattedDataSize(bytes));
+    const QString key = autosave::slideKey(output);
+    if (m_carried && m_carried->featureCount()) {
+        QString err;
+        if (autosave::save(*m_carried, key, output, &err)) {
+            text += QLatin1Char(' ') + tr("%n annotation(s) went with it", nullptr, int(m_carried->featureCount()));
+            if (m_carryCount.clipped) text += tr(" (%n cut at the edge)", nullptr, m_carryCount.clipped);
+            text += QLatin1Char('.');
+            if (m_carryCount.dropped) text += QLatin1Char(' ') + tr("%n crossing the edge stayed behind.", nullptr, m_carryCount.dropped);
+        } else {
+            text += QLatin1Char(' ') + tr("Its annotations couldn't be saved: %1").arg(err);
+        }
+    }
+    m_carried.reset();
+    // Shown in OpenScope as this one is now. The new file's own default is
+    // upright: wsitools doesn't turn the pixels (wsitools#138).
+    viewrotation::save(key, m_src.viewRotation, 0);
+    m_status->setText(text);
+    m_open->setVisible(true);
+    m_show->setVisible(true);
+    // The next one gets a new name.
+    if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
+    emit extracted(output);
+}
+
+void ExtractDialog::setRunning(bool on) {
+    m_progress->setVisible(on);
+    m_progress->setRange(0, 0);
+    m_extract->setVisible(!on);
+    m_cancel->setVisible(on);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_output, m_x, m_y, m_w, m_h, m_scale, m_format, m_associated}) w->setEnabled(!on);
+    updateState();
+}
+
+// Not QDialog's closeEvent, which calls reject(), which closes.
+void ExtractDialog::closeEvent(QCloseEvent* e) {
+    if (running()) {
+        if (QMessageBox::question(this, windowTitle(), tr("Stop extracting? Nothing will be written.")) != QMessageBox::Yes) {
+            e->ignore();
+            return;
+        }
+        m_runner->cancel();
+    }
+    emit regionChanged({}, {});
+    e->accept();
+}
+
+void ExtractDialog::reject() { close(); }  // Esc: as the Close button, asking first while running

@@ -40,6 +40,8 @@
 #include "AppPaths.h"
 #include "DisplayCache.h"
 #include "Autosave.h"
+#include "Extract.h"
+#include "ExtractDialog.h"
 #include "Geometry.h"
 #include "Operations.h"
 #include "Slide.h"
@@ -113,6 +115,11 @@ void setBrush(AnnotationTool& tool, double px) {
 class TestAnnotations : public QObject {
     Q_OBJECT
 private slots:
+    void extractArguments();
+    void extractParse();
+    void extractAnnotations();
+    void extractRun();
+    void extractDialog();
     void slideFolderScan();
     void slideThumbnail();
     void viewRotation();
@@ -3957,6 +3964,277 @@ void TestAnnotations::visibilityEyes() {
     QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 200);
     doubleClick(QPoint(cell.left() + 80, cell.center().y()));
     QTRY_VERIFY(editing());
+}
+
+// ---- Extract Region (issue #9) ------------------------------------------------
+
+void TestAnnotations::extractArguments() {
+    extract::Job j;
+    j.input = "C:/s/a.svs";
+    j.output = "C:/s/a_001.tif";
+    j.rect = QRect(10000, 10000, 5000, 4000);
+    j.container = "tiff";
+    j.codec = "jpeg";
+    j.quality = 70;
+    j.factor = 2;
+    j.tileSize = 512;
+    QStringList a = extract::arguments(j);
+    QCOMPARE(a.mid(0, 5), (QStringList{"--progress", "json", "--error-format", "json", "--cancel-on-stdin"}));
+    QVERIFY(a.join(' ').contains("convert --to tiff --rect 10000,10000,5000,4000 --factor 2 --codec jpeg --quality 70 --tile-size 512"));
+    QCOMPARE(a.mid(a.size() - 3), (QStringList{"-o", "C:\\s\\a_001.tif", "C:\\s\\a.svs"}));
+    QVERIFY(!a.contains("--lossless") && !a.contains("--no-associated") && !a.contains("--force"));
+    // Lossless copies tiles: no codec, quality, tile size or factor.
+    j.factor = 1;
+    j.lossless = true;
+    j.associated = false;
+    j.force = true;
+    a = extract::arguments(j);
+    QVERIFY(a.contains("--lossless") && a.contains("--no-associated") && a.contains("--force"));
+    QVERIFY(!a.contains("--codec") && !a.contains("--quality") && !a.contains("--tile-size") && !a.contains("--factor"));
+
+    // The tile grid a lossless crop snaps to (as `crop --dry-run` reports
+    // for CMU-2: 10000,10000,5000x4000 -> 9984,9984,5120x4096), within the slide.
+    QCOMPARE(extract::snapToTiles(QRect(10000, 10000, 5000, 4000), QSize(256, 256), QSize(78000, 30462)), QRect(9984, 9984, 5120, 4096));
+    QCOMPARE(extract::snapToTiles(QRect(77900, 30400, 100, 62), QSize(256, 256), QSize(78000, 30462)), QRect(77824, 30208, 176, 254));
+    QCOMPARE(extract::outputSize(QSize(3000, 2001), 2), QSize(1500, 1000));
+
+    // Names.
+    QTemporaryDir dir;
+    const QString slide = dir.filePath("scan_616_.svs");
+    QCOMPARE(extract::defaultOutput(slide, "svs"), dir.filePath("scan_616__001.svs"));
+    QVERIFY(QFile(dir.filePath("scan_616__001.svs")).open(QIODevice::WriteOnly));
+    QCOMPARE(extract::defaultOutput(slide, "svs"), dir.filePath("scan_616__002.svs"));
+    QCOMPARE(extract::defaultOutput(slide, "ome-tiff"), dir.filePath("scan_616__001.ome.tif"));
+    QCOMPARE(extract::defaultOutput(slide, "dicom"), dir.filePath("scan_616__001"));
+    QCOMPARE(extract::withSuffix(dir.filePath("x.ome.tif"), "svs"), dir.filePath("x.svs"));
+    QCOMPARE(extract::withSuffix(dir.filePath("x.svs"), "ome-tiff"), dir.filePath("x.ome.tif"));
+    QCOMPARE(extract::sameFormatTarget("generic-tiff"), QString("tiff"));
+    QCOMPARE(extract::sameFormatTarget("ndpi"), QString());
+}
+
+void TestAnnotations::extractParse() {
+    using E = extract::Event;
+    E e = extract::parseEvent(R"J({"event":"progress","label":"encoding","done":12,"total":48})J");
+    QCOMPARE(e.kind, E::Progress);
+    QCOMPARE(e.label, QString("encoding"));
+    QCOMPARE(e.done, 12);
+    QCOMPARE(e.total, 48);
+    e = extract::parseEvent(R"J({"event":"done","output":"a.tiff","bytes":123456789,"elapsed_ms":84211})J");
+    QCOMPARE(e.kind, E::Done);
+    QCOMPARE(e.output, QString("a.tiff"));
+    QCOMPARE(e.bytes, 123456789);
+    e = extract::parseEvent(R"J({"error":{"code":"output_exists","message":"output a.tiff already exists (use --force)","path":"a.tiff"},"exit_code":1})J");
+    QCOMPARE(e.kind, E::Error);
+    QCOMPARE(e.code, QString("output_exists"));
+    e = extract::parseEvent("wrote a.svs (1.1 MB) in 410ms");
+    QCOMPARE(e.kind, E::Other);
+    QCOMPARE(e.message, QString("wrote a.svs (1.1 MB) in 410ms"));
+    e = extract::parseEvent(R"J({"time":"t","level":"INFO","msg":"x"})J");  // a JSON log record
+    QCOMPARE(e.kind, E::Other);
+
+    extract::Capabilities c;
+    QString err;
+    const QByteArray caps = R"J({"schema":1,"version":"0.39.0",
+        "codecs":{"jpeg":{"encode":true,"decode":true},"jpegxl":{"encode":false,"decode":true},"lzw":{"encode":true,"decode":true}},
+        "containers":{"tiff":{"codecs":{"conformant":["jpeg","jpegxl","lzw"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg"]}},
+                      "svs":{"codecs":{"conformant":["jpeg"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg","lzw"]}},
+                      "dzi":{"codecs":{"conformant":["png"],"nonconformant":[]},"lossless_crop":{"source_codecs":[]}}}})J";
+    QVERIFY2(extract::parseCapabilities(caps, &c, &err), qPrintable(err));
+    QCOMPARE(c.version, QString("0.39.0"));
+    QCOMPARE(int(c.containers.size()), 2);  // dzi: nothing this build can encode
+    QCOMPARE(c.containers[0].name, QString("svs"));  // the common ones first
+    QCOMPARE(c.find("tiff")->codecs, (QStringList{"jpeg", "lzw"}));  // jpegxl can't be encoded here
+    QCOMPARE(c.find("svs")->losslessFrom, (QStringList{"jpeg", "lzw"}));
+    QVERIFY(!extract::parseCapabilities(R"J({"schema":2})J", &c, &err));
+
+    extract::SourceInfo info;
+    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg"}]})J", &info, &err));
+    QCOMPARE(info.format, QString("svs"));
+    QCOMPARE(info.codec, QString("jpeg"));
+}
+
+void TestAnnotations::extractAnnotations() {
+    AnnotationModel m;
+    auto area = [&](const QRectF& r, const QString& name) {
+        Feature f;
+        f.geomType = "Polygon";
+        f.parts = {{geom::rectRing(r)}};
+        f.properties["name"] = name;
+        return m.add(f, "add");
+    };
+    area({1100, 1100, 100, 100}, "inside");
+    area({900, 1500, 400, 100}, "crossing");  // half outside the left edge
+    area({5000, 5000, 10, 10}, "outside");
+    Feature circle;
+    circle.geomType = "Polygon";
+    circle.parts = {{geom::ellipseRing({1500, 1500}, 40, 40)}};
+    circle.properties["name"] = "circle";
+    circle.properties["radius"] = 40;
+    m.add(circle, "add");
+    Feature line;
+    line.geomType = "LineString";
+    line.parts = {{QPolygonF{QPointF(900, 1200), QPointF(1200, 1200)}}};
+    m.add(line, "add");
+    Feature point;
+    point.geomType = "Point";
+    point.parts = {{QPolygonF{QPointF(1300, 1300)}}};
+    point.properties["name"] = "point";
+    m.add(point, "add");
+
+    AnnotationModel out;
+    const extract::CarryCount n = extract::carryAnnotations(m, QRectF(1000, 1000, 1000, 1000), 2, &out);
+    QCOMPARE(n.kept, 3);     // inside, circle, point
+    QCOMPARE(n.clipped, 1);  // crossing
+    QCOMPARE(n.dropped, 1);  // the line
+    QCOMPARE(int(out.featureCount()), 4);
+    QCOMPARE(m.featureCount(), size_t(6));  // the source is untouched
+    QCOMPARE(out.undoStack()->count(), 0);
+    QHash<QString, const Feature*> byName;
+    for (const Layer& l : out.layers())
+        for (FeatureId id : l.features) byName.insert(out.feature(id)->name(), out.feature(id));
+    // Moved to the region's origin and halved.
+    QCOMPARE(byName.value("inside")->bounds, QRectF(50, 50, 50, 50));
+    QCOMPARE(byName.value("crossing")->bounds, QRectF(0, 250, 150, 50));
+    QCOMPARE(byName.value("circle")->properties.value("radius").toDouble(), 20.0);
+    QVERIFY(std::abs(byName.value("circle")->bounds.center().x() - 250) < 0.5);
+    QCOMPARE(byName.value("point")->parts[0][0][0], QPointF(150, 150));
+}
+
+void TestAnnotations::extractRun() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    if (extract::toolPath().isEmpty()) QSKIP("no wsitools.exe beside the tests");
+    QByteArray json;
+    QString err;
+    QVERIFY2(extract::runJson({"capabilities", "--json"}, &json, &err), qPrintable(err));
+    extract::Capabilities caps;
+    QVERIFY2(extract::parseCapabilities(json, &caps, &err), qPrintable(err));
+    QVERIFY(caps.find("svs") && caps.find("tiff"));
+
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    const QSize size = s->size().toSize();
+    QTemporaryDir dir;
+    extract::Runner runner;
+    QSignalSpy progress(&runner, &extract::Runner::progress);
+    QSignalSpy finished(&runner, &extract::Runner::finished);
+
+    // A small region, halved, as tiled TIFF.
+    extract::Job j;
+    j.input = path;
+    j.output = dir.filePath("region.tif");
+    j.rect = QRect(size.width() / 3, size.height() / 3, 3000, 2001);
+    j.factor = 2;
+    j.container = "tiff";
+    j.codec = "jpeg";
+    j.quality = 80;
+    runner.start(j);
+    QVERIFY(finished.wait(120000));
+    QList<QVariant> r = finished.takeFirst();
+    QVERIFY2(r[0].toBool(), qPrintable(r[3].toString()));
+    QCOMPARE(QFileInfo(r[1].toString()).absoluteFilePath(), QFileInfo(j.output).absoluteFilePath());
+    QVERIFY(r[2].toLongLong() > 0);
+    QVERIFY(!progress.isEmpty());
+    {
+        std::unique_ptr<Slide> out = Slide::open(j.output, &err);
+        QVERIFY2(out, qPrintable(err));
+        QCOMPARE(out->size().toSize(), extract::outputSize(j.rect.size(), 2));
+    }
+
+    // It's there now: without force, wsitools refuses, with its error code.
+    runner.start(j);
+    QVERIFY(finished.wait(60000));
+    r = finished.takeFirst();
+    QVERIFY(!r[0].toBool());
+    QCOMPARE(r[4].toString(), QString("output_exists"));
+
+    // The whole slide, re-encoded: canceled once it's under way leaves nothing.
+    j.output = dir.filePath("whole.tif");
+    j.rect = QRect(QPoint(0, 0), size);
+    j.factor = 1;
+    progress.clear();
+    runner.start(j);
+    QTRY_VERIFY_WITH_TIMEOUT(!progress.isEmpty() || !finished.isEmpty(), 60000);
+    QVERIFY2(finished.isEmpty(), "finished before it could be canceled");
+    runner.cancel();
+    QVERIFY(finished.wait(60000));
+    r = finished.takeFirst();
+    QVERIFY(!r[0].toBool());
+    QCOMPARE(r[4].toString(), QString("canceled"));
+    QVERIFY(!QFileInfo::exists(j.output));
+    QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"region.tif"});
+}
+
+void TestAnnotations::extractDialog() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    if (extract::toolPath().isEmpty()) QSKIP("no wsitools.exe beside the tests");
+    QCoreApplication::setOrganizationName("WSILabsTest");
+    QSettings().remove("extract");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    AnnotationModel m;
+    {
+        Feature f;
+        f.geomType = "Polygon";
+        f.parts = {{geom::rectRing(QRectF(1100, 1100, 100, 100))}};
+        m.add(f, "add");
+    }
+    QPointer<ExtractDialog> d = new ExtractDialog(ExtractDialog::sourceOf(*s, 0), QRect(1000, 1000, 1000, 900), &m);
+    QSignalSpy region(d.data(), &ExtractDialog::regionChanged);
+    d->show();
+    auto* extractBtn = d->findChildren<QPushButton*>().value(0);
+    for (QPushButton* b : d->findChildren<QPushButton*>())
+        if (b->text() == "Extract") extractBtn = b;
+    QTRY_VERIFY_WITH_TIMEOUT(extractBtn->isEnabled(), 30000);
+    auto combos = d->findChildren<QComboBox*>();
+    QComboBox* format = nullptr;
+    for (QComboBox* c : combos)
+        if (c->findData("svs") >= 0) format = c;
+    QVERIFY(format);
+    const QString fmt = extract::sameFormatTarget(QFileInfo(path).suffix().toLower() == "svs" ? "svs" : "");
+    if (!fmt.isEmpty()) QCOMPARE(format->currentData().toString(), fmt);  // the slide's own kind
+    // The slide's own tiles can be copied: lossless by default, and the
+    // outline snaps to its tile grid.
+    QCheckBox* lossless = nullptr;
+    QCheckBox* annotations = nullptr;
+    for (QCheckBox* c : d->findChildren<QCheckBox*>()) {
+        if (c->text().contains("lossless")) lossless = c;
+        if (c->text().startsWith("Annotations")) annotations = c;
+    }
+    QVERIFY(lossless && annotations);
+    QVERIFY(annotations->isEnabled());
+    QVERIFY(annotations->text().contains("1 in the region"));
+    // EXTRACT_DIALOG_SNAP=file.png: a picture of the dialog, to look at.
+    if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP")) QVERIFY(d->grab().save(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")));
+    if (lossless->isEnabled()) {
+        QVERIFY(lossless->isChecked());
+        const QList<QVariant> last = region.last();
+        QCOMPARE(last[0].toRect(), QRect(1000, 1000, 1000, 900));
+        const QSize tile(s->levels()[0].tileW, s->levels()[0].tileH);
+        QCOMPARE(last[1].toRect(), extract::snapToTiles(QRect(1000, 1000, 1000, 900), tile, s->size().toSize()));
+        // Scaling re-encodes: no lossless then.
+        QComboBox* scale = nullptr;
+        for (QComboBox* c : combos)
+            if (c->findData(2) >= 0 && c->itemText(0) == "100%") scale = c;
+        QVERIFY(scale);
+        const QRect scaleAt = scale->geometry();
+        const QRect formatAt(format->mapTo(d.data(), QPoint(0, 0)), format->size());
+        scale->setCurrentIndex(1);
+        QVERIFY(!lossless->isEnabled());
+        QCOMPARE(region.last()[1].toRect(), QRect(1000, 1000, 1000, 900));
+        // The output text changes length; nothing in the dialog moves.
+        QApplication::processEvents();
+        QCOMPARE(scale->geometry(), scaleAt);
+        QCOMPARE(QRect(format->mapTo(d.data(), QPoint(0, 0)), format->size()), formatAt);
+        if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
+            QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-50.png")));
+    }
+    d->close();
+    QTRY_VERIFY(d.isNull());  // deletes itself
+    QCOMPARE(region.last()[0].toRect(), QRect());
+    QSettings().remove("extract");
 }
 
 QTEST_MAIN(TestAnnotations)

@@ -91,7 +91,7 @@ struct ToolOptions {
 class AnnotationTool : public QObject, public ViewTool {
     Q_OBJECT
 public:
-    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge, Wand, SmartOutline };
+    enum Mode { Select, BoxSelect, LassoSelect, Point, Line, Arrow, Measure, Polygon, Rectangle, Square, Ellipse, Circle, Freehand, Brush, Eraser, Nudge, Wand, SmartOutline, Extract };
     AnnotationTool(SlideView* view, AnnotationModel* model);
     ~AnnotationTool() override;
 
@@ -122,6 +122,10 @@ public:
     bool keyPress(QKeyEvent* e) override;
     void paintPreview(QPainter& p) override;
     QRect previewRect() const override;
+    // Extract Region's outline on the slide while its dialog is open: the
+    // rectangle asked for (dashed) and, when it differs, what will be
+    // written (solid). Level 0 px; empty rects hide it.
+    void setExtractRegion(const QRectF& requested, const QRectF& written);
     bool wheel(QWheelEvent* e) override;
     void leave() override;
 
@@ -130,10 +134,15 @@ signals:
     void modeChanged(Mode m);
     // From the tool itself (Alt+wheel), not from setOptions.
     void optionsChanged();
+    // The Extract Region tool: a rectangle dragged out (level 0 px).
+    void extractRegionDrawn(const QRectF& r);
 
 private:
     void cancel();
     void finishPolygon();
+    void paintToolPreview(QPainter& p);
+    QRect toolPreviewRect() const;
+    QPolygonF extractOutline(const QRectF& r) const;  // window px
     bool isAreaSelect() const { return m_mode == BoxSelect || m_mode == LassoSelect; }
     void finishAreaSelect(QMouseEvent* e);
     // What a click at `win` selects: the best hit, or, clicking again in the
@@ -218,6 +227,7 @@ private:
         QRect rect;  // level px
         bool operator==(const SamField& o) const { return slide == o.slide && level == o.level && rect == o.rect; }
     };
+    QRectF m_extractAsked, m_extractWritten;  // Extract Region's outline
     SamField m_samDesc;
     quint64 m_samField = 0;  // the field asked for (0: none)
     quint64 m_samKeys = 0;

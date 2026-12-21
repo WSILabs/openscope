@@ -19,6 +19,9 @@ include(cmake/wsiannotations.cmake)
 # ONNX Runtime and the label orientation model (see the file).
 include(cmake/onnxruntime.cmake)
 
+# wsitools (the CLI Extract Region runs): the pinned release, downloaded.
+include(cmake/wsitools.cmake)
+
 # Everything but main() goes in a static library shared with the tests.
 qt_add_library(openscope_core STATIC
     src/AboutDialog.cpp src/AboutDialog.h
@@ -26,6 +29,8 @@ qt_add_library(openscope_core STATIC
     src/AnnotationIO.cpp src/AnnotationIO.h
     src/AnnotationTools.cpp src/AnnotationTools.h
     src/AppPaths.cpp src/AppPaths.h
+    src/Extract.cpp src/Extract.h
+    src/ExtractDialog.cpp src/ExtractDialog.h
     src/Autosave.cpp src/Autosave.h
     src/ViewRotation.h
     src/DisplayCache.cpp src/DisplayCache.h
@@ -109,8 +114,8 @@ set(OPENSCOPE_VERSION_NUMERIC "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3
 # The license files under libwsireader's licenses/<group>/, as lines of
 # "    name   LICENSES\libwsireader\licenses\<group>\<file>" (a folder per
 # component holding LICENSE, or a .txt per component).
-function(_notice_lines group out)
-    set(_root "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses/${group}")
+function(_notice_lines base group out)
+    set(_root "${CMAKE_BINARY_DIR}/${base}-licenses/licenses/${group}")
     file(GLOB_RECURSE _files RELATIVE "${_root}" "${_root}/*")
     list(SORT _files)
     set(_text "")
@@ -123,7 +128,7 @@ function(_notice_lines group out)
         else()
             set(_name "${group}")  # licenses/<component>/LICENSE
         endif()
-        string(REPLACE "/" "\\" _path "LICENSES/libwsireader/licenses/${group}/${_f}")
+        string(REPLACE "/" "\\" _path "LICENSES/${base}/licenses/${group}/${_f}")
         string(LENGTH "${_name}" _len)
         if(_len LESS 28)
             math(EXPR _n "28 - ${_len}")
@@ -137,17 +142,18 @@ function(_notice_lines group out)
 endfunction()
 file(STRINGS "${CMAKE_BINARY_DIR}/libwsireader-licenses/VERSION" _wr_ver LIMIT_COUNT 1)
 file(STRINGS "${CMAKE_BINARY_DIR}/wsiannotations-licenses/VERSION" WSIANNOTATIONS_VERSION LIMIT_COUNT 1)
+file(STRINGS "${CMAKE_BINARY_DIR}/wsitools-licenses/VERSION" WSITOOLS_NOTICE_VERSION LIMIT_COUNT 1)
 set(LIBWSIREADER_COMPONENTS "  libwsireader ${_wr_ver}, from wsireader")
-_notice_lines(vcpkg _lines)
+_notice_lines(libwsireader vcpkg _lines)
 string(APPEND LIBWSIREADER_COMPONENTS "\n  Statically linked C libraries:\n${_lines}")
-_notice_lines(go _lines)
+_notice_lines(libwsireader go _lines)
 string(APPEND LIBWSIREADER_COMPONENTS "\n  Go runtime and modules:\n${_lines}")
 # Any other group: code it derives from (opentile, tifffile; see its NOTICE).
 file(GLOB _wr_groups RELATIVE "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses" "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses/*")
 set(_derived "")
 foreach(_g ${_wr_groups})
     if(NOT _g STREQUAL "vcpkg" AND NOT _g STREQUAL "go")
-        _notice_lines(${_g} _lines)
+        _notice_lines(libwsireader ${_g} _lines)
         string(APPEND _derived "${_lines}")
     endif()
 endforeach()
@@ -155,6 +161,12 @@ if(_derived)
     string(APPEND LIBWSIREADER_COMPONENTS "\n  Code it derives from:\n${_derived}")
 endif()
 string(REGEX REPLACE "\n+$" "" LIBWSIREADER_COMPONENTS "${LIBWSIREADER_COMPONENTS}")
+# wsitools.exe's, the same way.
+_notice_lines(wsitools vcpkg _lines)
+set(WSITOOLS_COMPONENTS "  Statically linked C libraries:\n${_lines}")
+_notice_lines(wsitools go _lines)
+string(APPEND WSITOOLS_COMPONENTS "\n  Go runtime and modules:\n${_lines}")
+string(REGEX REPLACE "\n+$" "" WSITOOLS_COMPONENTS "${WSITOOLS_COMPONENTS}")
 set(VERSION "${OPENSCOPE_VERSION}")
 set(QT_VERSION "${Qt6_VERSION}")
 set(QT_MINOR "${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR}")
@@ -178,13 +190,15 @@ foreach(_pair
         "${CMAKE_BINARY_DIR}/wsiannotations-licenses/yyjson-LICENSE.txt|wsi-annotations/yyjson-LICENSE.txt"
         "${CMAKE_BINARY_DIR}/wsiannotations-licenses/pugixml-LICENSE.txt|wsi-annotations/pugixml-LICENSE.txt"
         "${CMAKE_BINARY_DIR}/libwsireader-licenses/LICENSE|libwsireader/LICENSE"
-        "${CMAKE_BINARY_DIR}/libwsireader-licenses/NOTICE|libwsireader/NOTICE")
+        "${CMAKE_BINARY_DIR}/libwsireader-licenses/NOTICE|libwsireader/NOTICE"
+        "${CMAKE_BINARY_DIR}/wsitools-licenses/LICENSE|wsitools/LICENSE")
     string(REPLACE "|" ";" _p "${_pair}")
     list(GET _p 0 _from)
     list(GET _p 1 _to)
     configure_file("${_from}" "${_lic}/${_to}" COPYONLY)
 endforeach()
 file(COPY "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses" DESTINATION "${_lic}/libwsireader")
+file(COPY "${CMAKE_BINARY_DIR}/wsitools-licenses/licenses" DESTINATION "${_lic}/wsitools")
 
 qt_add_executable(openscope WIN32 src/main.cpp)
 target_link_libraries(openscope PRIVATE openscope_core)
@@ -221,11 +235,13 @@ add_dependencies(test_annotations openscope)
 add_custom_command(TARGET test_annotations POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WSITOOLS_EXE}" "$<TARGET_FILE_DIR:test_annotations>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
 add_custom_command(TARGET openscope POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:openscope>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:openscope>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WSITOOLS_EXE}" "$<TARGET_FILE_DIR:openscope>"
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope>")
 

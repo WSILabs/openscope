@@ -79,6 +79,7 @@ public:
     Slide* slide() const { return m_slide.get(); }
 
     Viewport viewport() const { return m_view; }
+    bool atFit() const { return m_atFit; }  // fitted, and refits as the window resizes
     // Jumps straight there and stops any fling or zoom animation (benchmarks,
     // --view, the navigator).
     void setViewport(const Viewport& v);

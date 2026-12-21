@@ -3,6 +3,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QLabel>
 #include <QMainWindow>
 #include <QPointer>
@@ -23,6 +24,7 @@ class AnnotationTool;
 class PropertiesPanel;
 class ToolOptionsBar;
 class QTimer;
+class QToolBar;
 class QAction;
 class QDockWidget;
 class QListWidget;
@@ -32,6 +34,7 @@ class QMenu;
 class SlideGallery;
 class GalleryDock;
 class QuickReferenceDialog;
+class ExtractDialog;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -90,6 +93,11 @@ private:
     void openDialog();
     void openFolderDialog();
     void stepSlide(int step);
+    // File > Extract Region (and the toolbar's tool): the dialog for
+    // `region` (level 0 px); empty: the selected shapes' bounds, else the
+    // view.
+    void extractRegion(QRect region);
+    QPointer<ExtractDialog> m_extract;
     void findTissue();  // Annotations > Find Tissue  // next (+1) / previous (-1) slide in the gallery
     void closeSlide();      // the shown slide: off the screen and out of the gallery
     void closeAllSlides();
@@ -150,7 +158,14 @@ private:
     class ChannelProbe* m_probe = nullptr;  // channel values under the pointer
     QLabel* m_channelLabel = nullptr;       // ... the visible ones, in the status bar
     QTimer* m_autosaveTimer;
+    QToolBar* m_mainBar = nullptr;
+    QAction* m_slideToolsEnd = nullptr;  // main toolbar: Extract Region (and later Snapshot) go before it
     QString m_slideKey;  // autosave identity of the open slide
+    // Where each slide opened this session was left (by slide key), so
+    // going back to it in the gallery returns there instead of fitting.
+    struct SavedView { double cx = 0, cy = 0, scale = 1; bool fit = true; };
+    QHash<QString, SavedView> m_savedViews;
+    void rememberView();
     bool m_autosave = true;
     bool m_restoring = false;
     QAction* m_sidecarAct = nullptr;  // Annotations > Load Files Beside Slides
