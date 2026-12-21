@@ -23,7 +23,9 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -74,12 +76,22 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
     }
     m_size->setCurrentIndex(best);
     m_outSize = new QLabel;
+    // What fills the view past the slide's edges.
+    m_background = new QComboBox;
+    m_background->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_background->addItem(tr("White"), int(snapshot::Background::White));
+    m_background->addItem(tr("Dark gray (as in OpenScope)"), int(snapshot::Background::Dark));
+    m_background->addItem(tr("Black"), int(snapshot::Background::Black));
+    m_background->addItem(tr("Transparent (PNG only)"), int(snapshot::Background::Transparent));
+    m_background->setCurrentIndex(std::max(0, m_background->findData(st.value("snapshot/background", 0).toInt())));
+    m_background->setToolTip(tr("What fills the picture past the slide's edges"));
     auto* areaBox = new QGroupBox(tr("Area"));
     auto* af = new QFormLayout(areaBox);
     af->addRow(m_areaView);
     af->addRow(m_areaSlide);
     af->addRow(tr("Size:"), m_size);
     af->addRow(tr("Picture:"), m_outSize);
+    af->addRow(tr("Background:"), m_background);
 
     // What's drawn on it.
     m_withAnnotations = new QCheckBox(tr("Annotations"));
@@ -228,6 +240,7 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
 
     connect(m_areaView, &QRadioButton::toggled, this, &SnapshotDialog::updateState);
     connect(m_size, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
+    connect(m_background, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
     connect(m_scaleBar, &QCheckBox::toggled, this, &SnapshotDialog::updateState);
     connect(m_barStyle, &QComboBox::currentIndexChanged, this, &SnapshotDialog::updateState);
     connect(m_barLength, &QDoubleSpinBox::valueChanged, this, &SnapshotDialog::updateState);
@@ -250,6 +263,7 @@ snapshot::Request SnapshotDialog::request() const {
     r.bar.style = snapshot::BarStyle(m_barStyle->currentData().toInt());
     r.bar.lengthUm = m_barAuto->isChecked() ? 0 : m_barLength->value();
     r.bar.corner = snapshot::Corner(m_barCorner->currentData().toInt());
+    r.background = snapshot::Background(m_background->currentData().toInt());
     return r;
 }
 
@@ -294,6 +308,18 @@ void SnapshotDialog::updateState() {
     m_quality->setEnabled(jpeg && !m_running);
     m_qualityLabel->setEnabled(jpeg && !m_running);
     const bool known = kSuffixes.contains(suffix);
+    // Transparent only where the file keeps it (the clipboard follows the
+    // format picked, so it's the same picture either way).
+    const int transparent = m_background->findData(int(snapshot::Background::Transparent));
+    const bool alphaOk = !known || snapshot::keepsAlpha(suffix);
+    if (auto* model = qobject_cast<QStandardItemModel*>(m_background->model()))
+        if (QStandardItem* it = model->item(transparent)) it->setEnabled(alphaOk);
+    if (!alphaOk && m_background->currentIndex() == transparent) {
+        const QSignalBlocker block(m_background);
+        m_background->setCurrentIndex(m_background->findData(int(snapshot::Background::White)));
+    }
+    // The whole slide has no area past its edges.
+    m_background->setEnabled(!m_areaSlide->isChecked() && !m_running);
     if (known) m_format->setCurrentIndex(m_format->findData(jpeg ? QStringLiteral("jpg") : suffix));
     m_format->setEnabled(!m_running);
     m_save->setEnabled(!m_running && !path.isEmpty() && known && barOk);
@@ -334,6 +360,7 @@ void SnapshotDialog::start(Target t) {
     QSettings st;
     st.setValue("snapshot/area", m_areaSlide->isChecked() ? "slide" : "view");
     st.setValue("snapshot/annotations", m_withAnnotations->isChecked());
+    if (m_background->isEnabled()) st.setValue("snapshot/background", m_background->currentData().toInt());
     if (m_scaleBar->isEnabled()) {
         st.setValue("snapshot/scaleBar", m_scaleBar->isChecked());
         st.setValue("snapshot/barStyle", m_barStyle->currentData().toInt());

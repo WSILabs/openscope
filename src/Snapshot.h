@@ -4,6 +4,7 @@
 // channels, rotation), so it can be larger than the screen.
 #pragma once
 
+#include <QColor>
 #include <QImage>
 #include <QRectF>
 #include <QSize>
@@ -32,6 +33,17 @@ enum class BarStyle {
     WhiteLine,      // a white bar alone
 };
 enum class Corner { BottomLeft, BottomRight, TopLeft, TopRight };
+// What fills the picture where there's no slide (the view past its edges).
+enum class Background {
+    White,
+    Dark,         // the canvas's dark gray, as in OpenScope
+    Black,
+    Transparent,  // PNG only (JPEG and BMP have no alpha)
+};
+// The background's color (transparent for Transparent).
+QColor backgroundColor(Background b);
+// Whether a file with this suffix keeps transparency (png).
+bool keepsAlpha(const QString& suffix);
 struct ScaleBar {
     BarStyle style = BarStyle::AsShown;
     double lengthUm = 0;  // 0: a "nice" length (autoLength)
@@ -50,6 +62,7 @@ struct Request {
     bool annotations = true;
     bool scaleBar = false;
     ScaleBar bar;
+    Background background = Background::White;
     // Output px per screen px (the display's device pixel ratio for the
     // view), so strokes, labels and the scale bar look as they do on screen.
     double uiScale = 1;
