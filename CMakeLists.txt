@@ -247,17 +247,44 @@ add_custom_command(TARGET openscope POST_BUILD
     COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
             --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope>")
 
-# Smart outline's MobileSAM models (src/Sam.h), made by tools/sam_export.py.
-# Not downloaded yet: point OPENSCOPE_SAM_MODELS at a folder holding
-# mobilesam_encoder.onnx and mobilesam_decoder.onnx (default: models/sam in
-# the source tree, which git ignores). They're copied to <build>/models, the
-# "models" folder beside the exe; without them the tool says it can't run.
-set(OPENSCOPE_SAM_MODELS "${CMAKE_CURRENT_SOURCE_DIR}/models/sam" CACHE PATH "Folder with the MobileSAM ONNX models")
-foreach(_f mobilesam_encoder.onnx mobilesam_decoder.onnx)
-    if(EXISTS "${OPENSCOPE_SAM_MODELS}/${_f}")
-        configure_file("${OPENSCOPE_SAM_MODELS}/${_f}" "${CMAKE_BINARY_DIR}/models/${_f}" COPYONLY)
-    else()
-        message(STATUS "Smart outline: no ${_f} in ${OPENSCOPE_SAM_MODELS}; the tool won't run")
+# Smart outline's MobileSAM models (src/Sam.h): our ONNX export of MobileSAM
+# (Apache-2.0) made by tools/sam_export.py, published as the release
+# SAM_MODELS_RELEASE of this repo. Configure downloads them into
+# <build>/models, the "models" folder beside the exe, and checks their
+# SHA-256. To use other exports instead, point OPENSCOPE_SAM_MODELS at a folder
+# holding mobilesam_encoder.onnx and mobilesam_decoder.onnx; they're copied
+# unchecked.
+set(SAM_MODELS_RELEASE "models-sam-1")
+set(SAM_ENCODER_SHA256 "b2fea55a5a237ee04c6ecffb629990d9281cb88e682b3bdce0c86a02c94ca51c")
+set(SAM_DECODER_SHA256 "a4b1a2c6b388ac99a6a9f2ddb30fe2a9fa8e461a386d94b410937201c6636f9e")
+set(OPENSCOPE_SAM_MODELS "" CACHE PATH "Folder with MobileSAM ONNX models to use instead of the released ones")
+foreach(_part encoder decoder)
+    set(_f "mobilesam_${_part}.onnx")
+    string(TOUPPER "${_part}" _p)
+    set(_dst "${CMAKE_BINARY_DIR}/models/${_f}")
+    if(OPENSCOPE_SAM_MODELS)
+        if(NOT EXISTS "${OPENSCOPE_SAM_MODELS}/${_f}")
+            message(FATAL_ERROR "Smart outline: no ${_f} in OPENSCOPE_SAM_MODELS (${OPENSCOPE_SAM_MODELS})")
+        endif()
+        configure_file("${OPENSCOPE_SAM_MODELS}/${_f}" "${_dst}" COPYONLY)
+        continue()
+    endif()
+    if(EXISTS "${_dst}")
+        file(SHA256 "${_dst}" _have)
+        if(_have STREQUAL "${SAM_${_p}_SHA256}")
+            continue()
+        endif()
+    endif()
+    message(STATUS "Smart outline: downloading ${_f} (${SAM_MODELS_RELEASE})")
+    file(DOWNLOAD
+        "https://github.com/WSILabs/openscope/releases/download/${SAM_MODELS_RELEASE}/${_f}"
+        "${_dst}"
+        EXPECTED_HASH "SHA256=${SAM_${_p}_SHA256}"
+        STATUS _st)
+    list(GET _st 0 _code)
+    if(NOT _code EQUAL 0)
+        file(REMOVE "${_dst}")
+        message(FATAL_ERROR "Smart outline: ${_f} download failed: ${_st}")
     endif()
 endforeach()
 
