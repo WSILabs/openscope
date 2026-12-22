@@ -1,6 +1,5 @@
 #include "SlideGallery.h"
 
-#include <QCollator>
 #include <QDir>
 #include <QClipboard>
 #include <QDirIterator>
@@ -82,6 +81,37 @@ void collect(const QString& dir, bool recursive, bool top, QStringList* out) {
     }
 }
 
+// Natural order, ignoring case: "case2" before "case10". (QCollator's
+// numeric mode needs ICU, which not every Qt build has: Linux builds
+// without it compare digits as text.)
+bool naturalLess(const QString& a, const QString& b) {
+    qsizetype i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i].isDigit() && b[j].isDigit()) {
+            qsizetype ie = i, je = j;
+            while (ie < a.size() && a[ie].isDigit()) ++ie;
+            while (je < b.size() && b[je].isDigit()) ++je;
+            // Compare the numbers by value: skip leading zeros, then the
+            // longer is larger, else digit by digit.
+            qsizetype is = i, js = j;
+            while (is + 1 < ie && a[is] == QLatin1Char('0')) ++is;
+            while (js + 1 < je && b[js] == QLatin1Char('0')) ++js;
+            if (ie - is != je - js) return ie - is < je - js;
+            for (qsizetype k = 0; k < ie - is; ++k)
+                if (a[is + k] != b[js + k]) return a[is + k] < b[js + k];
+            i = ie;
+            j = je;
+            continue;
+        }
+        const QChar ca = a[i].toCaseFolded(), cb = b[j].toCaseFolded();
+        if (ca != cb) return ca < cb;
+        ++i;
+        ++j;
+    }
+    if (a.size() - i != b.size() - j) return a.size() - i < b.size() - j;
+    return a < b;  // equal but for case or zeros: a stable, total order
+}
+
 }  // namespace
 
 QStringList dicomSlides(const QString& dir) {
@@ -102,10 +132,7 @@ bool isSlideFolder(const QString& dir) {
 QStringList slidesIn(const QString& dir, bool recursive) {
     QStringList out;
     collect(QDir(dir).absolutePath(), recursive, true, &out);
-    QCollator c;
-    c.setNumericMode(true);
-    c.setCaseSensitivity(Qt::CaseInsensitive);
-    std::sort(out.begin(), out.end(), [&c](const QString& a, const QString& b) { return c.compare(a, b) < 0; });
+    std::sort(out.begin(), out.end(), naturalLess);
     out.removeDuplicates();
     return out;
 }

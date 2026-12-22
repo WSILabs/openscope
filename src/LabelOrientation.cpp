@@ -27,7 +27,9 @@ struct Model {
 // Loaded once, on first use; null if the model or the runtime can't load.
 Model* model() {
     static std::once_flag once;
-    static std::unique_ptr<Model> m;
+    // Never destroyed: ONNX Runtime's own statics may go first at exit, and
+    // destroying an Ort::Env after them aborts on macOS ("mutex lock failed").
+    static std::unique_ptr<Model>& m = *new std::unique_ptr<Model>;
     std::call_once(once, [] {
         try {
             QFile f(QStringLiteral(":/models/doc_ori.onnx"));

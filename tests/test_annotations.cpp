@@ -3310,7 +3310,7 @@ void TestAnnotations::aboutDialog() {
     const QDir appDir(QCoreApplication::applicationDirPath());
     QSet<QString> named;
     for (auto it = QRegularExpression(QStringLiteral(R"re(LICENSES\\[\w.\-\\]*[\w])re")).globalMatch(notices); it.hasNext();) {
-        const QString ref = QDir::fromNativeSeparators(it.next().captured());
+        const QString ref = it.next().captured().replace(QLatin1Char('\\'), QLatin1Char('/'));  // on any OS
         named.insert(ref);
         QVERIFY2(QFileInfo::exists(appDir.filePath(ref)), qPrintable(ref));
     }
@@ -3988,7 +3988,7 @@ void TestAnnotations::extractArguments() {
     QStringList a = extract::arguments(j);
     QCOMPARE(a.mid(0, 5), (QStringList{"--progress", "json", "--error-format", "json", "--cancel-on-stdin"}));
     QVERIFY(a.join(' ').contains("convert --to tiff --rect 10000,10000,5000,4000 --factor 2 --codec jpeg --quality 70 --tile-size 512"));
-    QCOMPARE(a.mid(a.size() - 3), (QStringList{"-o", "C:\\s\\a_001.tif", "C:\\s\\a.svs"}));
+    QCOMPARE(a.mid(a.size() - 3), (QStringList{"-o", QDir::toNativeSeparators("C:/s/a_001.tif"), QDir::toNativeSeparators("C:/s/a.svs")}));
     QVERIFY(!a.contains("--lossless") && !a.contains("--no-associated") && !a.contains("--force"));
     // Lossless copies tiles: no codec, quality, tile size or factor.
     j.factor = 1;
