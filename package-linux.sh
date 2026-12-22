@@ -50,7 +50,13 @@ cp -r build/LICENSES build/THIRD-PARTY-NOTICES.txt "$APPDIR/usr/share/openscope/
 export QMAKE="$QT_DIR/bin/qmake"
 export LD_LIBRARY_PATH="$PWD/$APPDIR/usr/lib:$QT_DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export EXTRA_QT_MODULES="svg"
-export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so"
+# Wayland too, when this Qt has the plugin (else X11, which Wayland desktops
+# run through XWayland).
+if [ -f "$QT_DIR/plugins/platforms/libqwayland.so" ]; then
+    export EXTRA_PLATFORM_PLUGINS="libqwayland.so"
+elif [ -f "$QT_DIR/plugins/platforms/libqwayland-generic.so" ]; then
+    export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so"
+fi
 export LINUXDEPLOY_OUTPUT_VERSION="$VERSION"
 export OUTPUT="build/$NAME.AppImage"
 "$LD" --appdir "$APPDIR" \

@@ -117,7 +117,7 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
             -DOPENSCOPE_VERSION="$VERSION"
           cmake --build build
 
@@ -161,7 +161,7 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtshadertools qtwayland
+          modules: qtshadertools
           cache: true
 
       - name: Build
@@ -214,7 +214,7 @@ jobs:
           Builds of OpenScope $VERSION:
 
           - **Windows x86_64**: \`$win\`, portable: unzip and run \`openscope.exe\`. Not code-signed, so SmartScreen may warn on first run. \`openscope.pdb\` holds the matching debug symbols, for crash stacks.
-          - **macOS arm64 (Apple Silicon)**: \`$mac\`: open it and drag OpenScope to Applications. Signed ad hoc, not notarized: on first open macOS refuses it; allow it under System Settings → Privacy & Security → Open Anyway (or run \`xattr -dr com.apple.quarantine /Applications/OpenScope.app\`).
+          - **macOS arm64 (Apple Silicon, macOS 13.3 or later)**: \`$mac\`: open it and drag OpenScope to Applications. Signed ad hoc, not notarized: on first open macOS refuses it; allow it under System Settings → Privacy & Security → Open Anyway (or run \`xattr -dr com.apple.quarantine /Applications/OpenScope.app\`).
           - **Linux x86_64**: \`$lin\`: \`chmod +x\` it and run it. Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later).
 
           libwsireader $wr (wsireader release), Qt $QT_VERSION. SHA-256 sums are in \`SHA256SUMS.txt\`.
