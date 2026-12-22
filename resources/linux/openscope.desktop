@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OpenScope
+GenericName=Whole-Slide Image Viewer
+Comment=View and annotate whole-slide images
+Exec=openscope %F
+Icon=openscope
+Terminal=false
+Categories=Graphics;Viewer;Science;MedicalSoftware;
+MimeType=image/tiff;

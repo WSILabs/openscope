@@ -27,6 +27,7 @@
 #include <cmath>
 #include <functional>
 
+#include "AppPaths.h"
 #include "Annotations.h"
 #include "Autosave.h"
 #include "Slide.h"
@@ -187,8 +188,7 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     connect(m_close, &QPushButton::clicked, this, &QDialog::close);
     connect(m_open, &QPushButton::clicked, this, [this] { emit openRequested(m_lastOutput); });
     connect(m_show, &QPushButton::clicked, this, [this] {
-        const QFileInfo fi(m_lastOutput);
-        QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(fi.absoluteFilePath())});
+        apppaths::showInFileManager(m_lastOutput);
     });
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(m_extract);
@@ -243,7 +243,7 @@ bool ExtractDialog::running() const { return m_runner->running(); }
 void ExtractDialog::queryWsitools() {
     const QString exe = extract::toolPath();
     if (exe.isEmpty()) {
-        m_queryError = tr("wsitools.exe isn't beside OpenScope, so regions can't be extracted.");
+        m_queryError = tr("wsitools didn't come with this OpenScope, so regions can't be extracted.");
         m_queriesLeft = 0;
         ready();
         return;

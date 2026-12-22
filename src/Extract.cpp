@@ -10,14 +10,14 @@
 #include <algorithm>
 #include <cmath>
 
+#include "AppPaths.h"
 #include "Annotations.h"
 #include "Geometry.h"
 
 namespace extract {
 
 QString toolPath() {
-    const QString p = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("wsitools.exe"));
-    return QFileInfo::exists(p) ? p : QString();
+    return apppaths::helperPath(QStringLiteral("wsitools"));
 }
 
 // ---- capabilities and info ---------------------------------------------------
@@ -257,7 +257,7 @@ void Runner::start(const Job& job) {
     });
     const QString exe = toolPath();
     if (exe.isEmpty()) {
-        emit finished(false, m_output, 0, tr("wsitools.exe isn't beside OpenScope"), QString());
+        emit finished(false, m_output, 0, tr("wsitools didn't come with this OpenScope"), QString());
         return;
     }
     // Its stdin stays an open pipe: --cancel-on-stdin stops it when the pipe
@@ -324,7 +324,7 @@ void Runner::done(int exitCode, QProcess::ExitStatus status) {
 bool runJson(const QStringList& args, QByteArray* out, QString* error, int timeoutMs) {
     const QString exe = toolPath();
     if (exe.isEmpty()) {
-        if (error) *error = QCoreApplication::translate("extract", "wsitools.exe isn't beside OpenScope");
+        if (error) *error = QCoreApplication::translate("extract", "wsitools didn't come with this OpenScope");
         return false;
     }
     QProcess p;

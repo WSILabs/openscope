@@ -110,7 +110,8 @@ setx QT_DIR C:\path\to\Qt\6.10.3\msvc2022_64   :: once (new terminals see it)
 .\build.cmd                    :: Release build in build\
 .\build.cmd debug              :: Debug build in build-debug\
 ctest --preset release         :: tests (in a Developer PowerShell)
-package.sh                     :: (bash) portable folder + zip in build\
+package.sh                     :: (bash) portable folder + zip in build\ (Windows;
+                               :: package-macos.sh / package-linux.sh on those)
 ```
 
 `build.cmd` finds Visual Studio with vswhere (the newest with the C++ x64
@@ -128,17 +129,44 @@ release's `SHA256SUMS` file).
 
 ## Releases
 
-`.github/workflows/release.yml` builds openscope on a Windows runner with
-MSVC and the pinned libwsireader release. Pushing a `v*` tag
-(`git tag v0.1.0 && git push origin v0.1.0`) publishes a GitHub release with
-the portable zip and the PDB. A tag with a `-` (`v0.1.0-rc1`) becomes a
-prerelease. Running it from the Actions tab makes the same build as an
-artifact only. The tag's version goes into the exe (`-DOPENSCOPE_VERSION`:
-About, `--version`, and Properties → Details); a local build is the
-`project()` version. `package.sh` names the zip after the build's version.
+`.github/workflows/release.yml` builds, tests and packages openscope on
+three runners, each with the pinned libwsireader, wsitools and ONNX Runtime
+releases for its platform:
+
+| platform | package | made by |
+|---|---|---|
+| Windows x86_64 | `OpenScope-<version>-windows-x86_64.zip`, portable (plus `openscope.pdb`) | `package.sh` |
+| macOS arm64 | `OpenScope-<version>-macos-arm64.dmg` holding `OpenScope.app` | `package-macos.sh` |
+| Linux x86_64 | `OpenScope-<version>-linux-x86_64.AppImage` (glibc 2.35+; built on Ubuntu 22.04) | `package-linux.sh` |
+
+Pushing a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`) publishes
+one GitHub release with all three and `SHA256SUMS.txt`. A tag with a `-`
+(`v0.1.0-rc1`) becomes a prerelease. Running the workflow from the Actions
+tab makes the same builds as artifacts only. The tag's version goes into the
+app (`-DOPENSCOPE_VERSION`: About, `--version`, the exe's Properties →
+Details, the app bundle's version); a local build is the `project()`
+version. The packaging scripts name their output after the build's version.
+
+The macOS app is signed ad hoc (no Apple account), so Gatekeeper asks on
+first open (System Settings → Privacy & Security → Open Anyway).
+`package-macos.sh` signs with a Developer ID instead when `SIGN_IDENTITY` is
+set; notarizing would follow it. Inside the bundle, wsitools sits beside
+the executable, the models, notices and licenses are in
+`Contents/Resources`, and libwsireader and ONNX Runtime are in
+`Contents/Frameworks`. In the AppImage they're in `usr/bin`,
+`usr/share/openscope` and `usr/lib`. The view draws with Direct3D 11 on
+Windows, Metal on macOS and OpenGL on Linux (`OPENSCOPE_RHI=opengl` forces
+OpenGL anywhere). Portable mode (a `data` folder beside the exe) is
+Windows-only in practice: elsewhere settings and autosaves go to the usual
+per-user places.
+
 The exe's icon, `resources/openscope.ico`, is made from
 `resources/openscope.svg` with ImageMagick:
 `magick -background none -density 192 resources/openscope.svg -define icon:auto-resize=256,64,48,40,32,24,20,16 resources/openscope.ico`.
+The macOS icon (`openscope.icns`) and the Linux one (`openscope.png`, 256 px)
+are from a 1024 px render of the same SVG
+(`magick -background none -density 768 resources/openscope.svg -resize 1024x1024`),
+saved as ICNS and scaled with Pillow.
 
 Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)

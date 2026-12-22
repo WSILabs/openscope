@@ -9,6 +9,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Svg ShaderTools)
 qt_standard_project_setup()
 
+# The platforms the pinned dependencies (below) are downloaded for.
+if(APPLE)
+    if(NOT CMAKE_OSX_ARCHITECTURES)
+        set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "" FORCE)
+    endif()
+    if(NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64")
+        message(FATAL_ERROR "macOS builds are arm64 only (CMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES})")
+    endif()
+elseif(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+    message(FATAL_ERROR "Windows and Linux builds are x86_64 only (this is ${CMAKE_SYSTEM_PROCESSOR})")
+endif()
+
 # libwsireader (wsireader's C API): the pinned release, downloaded.
 include(cmake/libwsireader.cmake)
 
@@ -109,6 +121,7 @@ if(NOT OPENSCOPE_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
     message(FATAL_ERROR "OPENSCOPE_VERSION=${OPENSCOPE_VERSION} doesn't start with major.minor.patch")
 endif()
 set(OPENSCOPE_VERSION_NUMERIC "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${CMAKE_MATCH_3},0")
+set(OPENSCOPE_VERSION_SHORT "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.${CMAKE_MATCH_3}")
 
 # THIRD-PARTY-NOTICES.txt beside the exe (Help > About shows it; package.sh
 # ships it): licenses/THIRD-PARTY-NOTICES.txt with this build's versions
@@ -202,7 +215,7 @@ endforeach()
 file(COPY "${CMAKE_BINARY_DIR}/libwsireader-licenses/licenses" DESTINATION "${_lic}/libwsireader")
 file(COPY "${CMAKE_BINARY_DIR}/wsitools-licenses/licenses" DESTINATION "${_lic}/wsitools")
 
-qt_add_executable(openscope WIN32 src/main.cpp)
+qt_add_executable(openscope WIN32 MACOSX_BUNDLE src/main.cpp)
 target_link_libraries(openscope PRIVATE openscope_core)
 target_compile_definitions(openscope PRIVATE OPENSCOPE_VERSION="${OPENSCOPE_VERSION}")
 if(WIN32)
@@ -216,6 +229,27 @@ if(WIN32)
     # The resource compiler's input isn't scanned for files it includes.
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/openscope.rc" PROPERTIES OBJECT_DEPENDS "${_ico}")
 endif()
+if(APPLE)
+    # OpenScope.app: wsitools beside the executable in Contents/MacOS; the
+    # models, notices and licenses in Contents/Resources (apppaths::resourceDir);
+    # libwsireader and ONNX Runtime in Contents/Frameworks.
+    set_source_files_properties(resources/openscope.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(openscope PRIVATE resources/openscope.icns)
+    set_target_properties(openscope PROPERTIES
+        OUTPUT_NAME OpenScope
+        MACOSX_BUNDLE_BUNDLE_NAME OpenScope
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.wsilabs.openscope
+        MACOSX_BUNDLE_ICON_FILE openscope.icns
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${OPENSCOPE_VERSION_SHORT}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${OPENSCOPE_VERSION}"
+        MACOSX_BUNDLE_COPYRIGHT "WSILabs"
+        BUILD_RPATH "@executable_path/../Frameworks"
+        INSTALL_RPATH "@executable_path/../Frameworks")
+elseif(UNIX)
+    # Linux: the libraries beside the executable in a build tree, in ../lib
+    # when installed (the AppImage).
+    set_target_properties(openscope PROPERTIES BUILD_RPATH "$ORIGIN" INSTALL_RPATH "$ORIGIN/../lib")
+endif()
 if(MSVC)
     # Keep a PDB for Release builds so crash traces have names and lines.
     target_link_options(openscope PRIVATE /DEBUG /OPT:REF /OPT:ICF)
@@ -228,24 +262,47 @@ qt_add_executable(test_annotations tests/test_annotations.cpp)
 target_link_libraries(test_annotations PRIVATE openscope_core Qt6::Test)
 target_compile_definitions(test_annotations PRIVATE WSIANNOTATIONS_CORPUS="${WSIANNOTATIONS_CORPUS}")
 add_test(NAME annotations COMMAND test_annotations)
-# Copy libwsireader.dll and the Qt runtime (DLLs + platform plugin) next to the
-# exes so the dev build (app and tests) runs without Qt on PATH.
-find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
-# Both targets deploy into the same folder; build them one after the other so
-# the two windeployqt runs don't copy the same DLLs at once.
-add_dependencies(test_annotations openscope)
-add_custom_command(TARGET test_annotations POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:test_annotations>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WSITOOLS_EXE}" "$<TARGET_FILE_DIR:test_annotations>"
-    COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
-            --no-compiler-runtime --verbose 0 "$<TARGET_FILE:test_annotations>")
-add_custom_command(TARGET openscope POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:openscope>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:openscope>"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WSITOOLS_EXE}" "$<TARGET_FILE_DIR:openscope>"
-    COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
-            --no-compiler-runtime --verbose 0 "$<TARGET_FILE:openscope>")
+# Ship the shared libraries and wsitools with the dev build (app and tests)
+# so it runs as is. Windows: next to the exes, with the Qt runtime
+# (windeployqt). macOS: into OpenScope.app (tests: next to them). Linux:
+# next to the exes.
+get_filename_component(_wr_dll_name "${LIBWSIREADER_DLL}" NAME)
+if(WIN32)
+    find_program(WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
+    # Both targets deploy into the same folder; build them one after the
+    # other so the two windeployqt runs don't copy the same DLLs at once.
+    add_dependencies(test_annotations openscope)
+    foreach(_t test_annotations openscope)
+        add_custom_command(TARGET ${_t} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "$<TARGET_FILE_DIR:${_t}>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "$<TARGET_FILE_DIR:${_t}>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WSITOOLS_EXE}" "$<TARGET_FILE_DIR:${_t}>"
+            COMMAND "${WINDEPLOYQT}" --release --no-translations --no-system-d3d-compiler --no-opengl-sw
+                    --no-compiler-runtime --verbose 0 "$<TARGET_FILE:${_t}>")
+    endforeach()
+else()
+    foreach(_t test_annotations openscope)
+        set(_libdir "$<TARGET_FILE_DIR:${_t}>")
+        if(APPLE AND _t STREQUAL "openscope")
+            set(_libdir "$<TARGET_BUNDLE_CONTENT_DIR:openscope>/Frameworks")
+        endif()
+        add_custom_command(TARGET ${_t} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_libdir}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LIBWSIREADER_DLL}" "${_libdir}/${_wr_dll_name}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ONNXRUNTIME_DLL}" "${_libdir}/${ONNXRUNTIME_DLL_NAME}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${WSITOOLS_EXE}" "$<TARGET_FILE_DIR:${_t}>")
+    endforeach()
+    set_target_properties(test_annotations PROPERTIES BUILD_RPATH "$<IF:$<PLATFORM_ID:Darwin>,@executable_path,$ORIGIN>")
+    if(APPLE)
+        # The bundle's resources (models, notices, licenses), as package-macos.sh ships them.
+        add_custom_command(TARGET openscope POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:openscope>/Resources/models"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/models/mobilesam_encoder.onnx"
+                    "${CMAKE_BINARY_DIR}/models/mobilesam_decoder.onnx" "$<TARGET_BUNDLE_CONTENT_DIR:openscope>/Resources/models/"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/LICENSES" "$<TARGET_BUNDLE_CONTENT_DIR:openscope>/Resources/LICENSES"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_BINARY_DIR}/THIRD-PARTY-NOTICES.txt" "$<TARGET_BUNDLE_CONTENT_DIR:openscope>/Resources/")
+    endif()
+endif()
 
 # Smart outline's MobileSAM models (src/Sam.h): our ONNX export of MobileSAM
 # (Apache-2.0) made by tools/sam_export.py, published as the release

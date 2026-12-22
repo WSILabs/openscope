@@ -35,6 +35,7 @@
 
 #include <algorithm>
 
+#include "AppPaths.h"
 #include "Autosave.h"
 #include "ChannelsPanel.h"
 #include "LabelOrientation.h"
@@ -320,9 +321,8 @@ SlideGallery::SlideGallery(QWidget* parent) : QWidget(parent) {
             menu.addSeparator();
             menu.addAction(faIcon(QStringLiteral("copy")), tr("Copy &Path"), this,
                            [path] { QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path)); });
-            menu.addAction(faIcon(QStringLiteral("folder-open")), tr("Show in &Folder"), this, [path] {
-                QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(path)});
-            });
+            menu.addAction(faIcon(QStringLiteral("folder-open")), tr("Show in &Folder"), this,
+                           [path] { apppaths::showInFileManager(path); });
             menu.addSeparator();
             menu.addAction(faIcon(QStringLiteral("xmark")), tr("&Close"), this, [this, path] { emit closeRequested(path); });
             QAction* others = menu.addAction(tr("Close &Others"), this, [this, path] { emit closeOthersRequested(path); });

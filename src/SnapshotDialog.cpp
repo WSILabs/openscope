@@ -30,6 +30,7 @@
 
 #include <cmath>
 
+#include "AppPaths.h"
 #include "Annotations.h"
 #include "Slide.h"
 
@@ -215,10 +216,7 @@ SnapshotDialog::SnapshotDialog(const Slide& slide, const AnnotationModel* annota
     connect(m_copy, &QPushButton::clicked, this, [this] { start(Target::Clipboard); });
     connect(m_cancel, &QPushButton::clicked, this, [this] { m_cancelFlag = true; });
     connect(m_close, &QPushButton::clicked, this, &QDialog::close);
-    connect(m_show, &QPushButton::clicked, this, [this] {
-        QProcess::startDetached(QStringLiteral("explorer.exe"),
-                                {QStringLiteral("/select,"), QDir::toNativeSeparators(QFileInfo(m_lastSaved).absoluteFilePath())});
-    });
+    connect(m_show, &QPushButton::clicked, this, [this] { apppaths::showInFileManager(m_lastSaved); });
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(m_save);
     buttons->addWidget(m_copy);

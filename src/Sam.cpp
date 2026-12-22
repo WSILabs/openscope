@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "AppPaths.h"
 #include "Slide.h"
 #include "Wand.h"
 
@@ -68,7 +69,7 @@ Models* models(QString* error) {
 }  // namespace
 
 QString modelDir() {
-    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("models"));
+    return QDir(apppaths::resourceDir()).filePath(QStringLiteral("models"));
 }
 
 bool available() {

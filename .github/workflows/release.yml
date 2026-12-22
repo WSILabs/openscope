@@ -1,12 +1,16 @@
-# Windows build and release of openscope.
+# Builds and releases of openscope for Windows x86_64, macOS arm64 and Linux
+# x86_64.
 #
-#   push a tag v*          → build, test, package, and publish a GitHub release
-#                            with OpenScope-<version>.zip (tags with a '-',
-#                            e.g. v0.1.0-rc1, become prereleases)
-#   Actions > Run workflow → the same build; the zip is a workflow artifact only
+#   push a tag v*          → build, test and package on each platform, then
+#                            publish one GitHub release with all three
+#                            (tags with a '-', e.g. v0.1.0-rc1, become
+#                            prereleases)
+#   Actions > Run workflow → the same builds; the packages are workflow
+#                            artifacts only
 #
-# libwsireader is the pinned wsireader release that CMake downloads
-# (cmake/libwsireader.cmake); nothing here builds it. No secrets are needed.
+# libwsireader, wsitools and ONNX Runtime are pinned releases that CMake
+# downloads (cmake/*.cmake); nothing here builds them. No secrets are needed
+# (the macOS app is signed ad hoc).
 name: Release
 
 on:
@@ -21,8 +25,27 @@ env:
   QT_VERSION: 6.10.3
 
 jobs:
-  build:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      # Built into the app (About, --version, the exe's version resource, the
+      # macOS bundle's version).
+      - id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev.$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
     runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v6
 
@@ -41,24 +64,13 @@ jobs:
           modules: qtshadertools
           cache: true
 
-      # Built into the exe (About, --version, its version resource).
-      - name: Version
-        id: version
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "version=0.0.0-dev.$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          fi
-
       # pwsh, not bash: Git Bash's coreutils `link` would shadow MSVC's link.exe.
       - name: Build
         shell: pwsh
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
-            -DOPENSCOPE_VERSION="${{ steps.version.outputs.version }}"
+            -DOPENSCOPE_VERSION="$env:VERSION"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build build
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -72,33 +84,140 @@ jobs:
         shell: bash
         env:
           QT_DIR: ${{ env.QT_ROOT_DIR }}
-        run: ./package.sh "${{ steps.version.outputs.version }}"
+        run: ./package.sh "$VERSION"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenScope-${{ steps.version.outputs.version }}
+          name: windows
           path: |
-            build/OpenScope-${{ steps.version.outputs.version }}.zip
+            build/OpenScope-${{ env.VERSION }}-windows-x86_64.zip
             build/openscope.pdb
           if-no-files-found: error
           retention-days: 7
 
+  macos:
+    needs: version
+    runs-on: macos-15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtshadertools
+          cache: true
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DOPENSCOPE_VERSION="$VERSION"
+          cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+        run: ./package-macos.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: build/OpenScope-${{ env.VERSION }}-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: version
+    # The oldest supported Ubuntu: the AppImage runs on systems with this
+    # glibc (2.35) or newer.
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libgl1-mesa-dev libegl1 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libfontconfig1 libdbus-1-3 xvfb file desktop-file-utils
+
+      - name: Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools qtwayland
+          cache: true
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DOPENSCOPE_VERSION="$VERSION"
+          cmake --build build
+
+      # A virtual X server with Mesa's software OpenGL for the view's tests.
+      - name: Test
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" ctest --test-dir build --output-on-failure
+
+      - name: Package
+        env:
+          QT_DIR: ${{ env.QT_ROOT_DIR }}
+        run: ./package-linux.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: build/OpenScope-${{ env.VERSION }}-linux-x86_64.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          zip="build/OpenScope-$VERSION.zip"
-          sha="$(sha256sum "$zip" | cut -d' ' -f1)"
+          cd dist
+          win="OpenScope-$VERSION-windows-x86_64.zip"
+          mac="OpenScope-$VERSION-macos-arm64.dmg"
+          lin="OpenScope-$VERSION-linux-x86_64.AppImage"
+          sha256sum "$win" "$mac" "$lin" > SHA256SUMS.txt
+          wr="$(sed -n 's/^set(LIBWSIREADER_VERSION "\(.*\)")/\1/p' ../cmake/libwsireader.cmake)"
           pre=""; [[ "$VERSION" == *-* ]] && pre="--prerelease"
-          notes="Portable Windows x64 build: unzip and run openscope.exe (no installer, not code-signed, so SmartScreen may warn).
+          cat > notes.md <<EOF
+          Builds of OpenScope $VERSION:
 
-          libwsireader $(tr -d '\r\n' < build/libwsireader-licenses/VERSION) (wsireader release), Qt $QT_VERSION.
+          - **Windows x86_64**: \`$win\`, portable: unzip and run \`openscope.exe\`. Not code-signed, so SmartScreen may warn on first run. \`openscope.pdb\` holds the matching debug symbols, for crash stacks.
+          - **macOS arm64 (Apple Silicon)**: \`$mac\`: open it and drag OpenScope to Applications. Signed ad hoc, not notarized: on first open macOS refuses it; allow it under System Settings → Privacy & Security → Open Anyway (or run \`xattr -dr com.apple.quarantine /Applications/OpenScope.app\`).
+          - **Linux x86_64**: \`$lin\`: \`chmod +x\` it and run it. Needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later).
 
-          SHA-256 of the zip: \`$sha\`
-
-          openscope.pdb is the matching debug symbols, for crash stacks."
-          gh release create "$GITHUB_REF_NAME" "$zip" build/openscope.pdb \
-            --title "OpenScope $VERSION" --notes "$notes" --verify-tag $pre
+          libwsireader $wr (wsireader release), Qt $QT_VERSION. SHA-256 sums are in \`SHA256SUMS.txt\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$win" "$mac" "$lin" openscope.pdb SHA256SUMS.txt \
+            --title "OpenScope $VERSION" --notes-file notes.md --verify-tag $pre
