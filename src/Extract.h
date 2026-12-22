@@ -24,7 +24,7 @@ class AnnotationModel;
 
 namespace extract {
 
-// wsitools.exe beside the running exe (empty if it isn't there).
+// The bundled wsitools (apppaths::helperPath; empty if it isn't there).
 QString toolPath();
 
 // One `convert --to` target, as `capabilities --json` lists it.

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "AppPaths.h"
 #include "Slide.h"
 #include "Wand.h"
 
@@ -39,7 +40,9 @@ Ort::Session openSession(Ort::Env& env, const QString& path, int threads) {
 // Loaded once, on first use (about 0.7 s); null (and `error` set) if not.
 Models* models(QString* error) {
     static std::once_flag once;
-    static std::unique_ptr<Models> m;
+    // Never destroyed: ONNX Runtime's own statics may go first at exit, and
+    // destroying an Ort::Env after them aborts on macOS ("mutex lock failed").
+    static std::unique_ptr<Models>& m = *new std::unique_ptr<Models>;
     static QString loadError;
     std::call_once(once, [] {
         if (!available()) {
@@ -68,7 +71,7 @@ Models* models(QString* error) {
 }  // namespace
 
 QString modelDir() {
-    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("models"));
+    return QDir(apppaths::resourceDir()).filePath(QStringLiteral("models"));
 }
 
 bool available() {

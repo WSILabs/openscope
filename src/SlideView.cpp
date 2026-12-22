@@ -72,15 +72,20 @@ QImage channelUploadImage(const QImage& img, bool r8, bool r16, QRhiTexture::For
     return g.convertToFormat(QImage::Format_RGBA8888);
 }
 
-enum class Backend { D3D11, D3D12, OpenGL };
+enum class Backend { D3D11, D3D12, Metal, OpenGL };
 
-// OPENSCOPE_RHI=d3d11|d3d12|opengl (default: D3D11 on Windows).
+// OPENSCOPE_RHI=d3d11|d3d12|opengl (default: D3D11 on Windows, Metal on
+// macOS, OpenGL elsewhere).
 Backend chosenBackend() {
     const QByteArray api = qgetenv("OPENSCOPE_RHI");
-    if (api == "d3d12") return Backend::D3D12;
-    if (api == "opengl") return Backend::OpenGL;
 #ifdef Q_OS_WIN
+    if (api == "d3d12") return Backend::D3D12;
+#endif
+    if (api == "opengl") return Backend::OpenGL;
+#if defined(Q_OS_WIN)
     return Backend::D3D11;
+#elif defined(Q_OS_MACOS) && QT_CONFIG(metal)
+    return Backend::Metal;
 #else
     return Backend::OpenGL;
 #endif
@@ -109,6 +114,7 @@ SlideView::SlideView() {
     switch (chosenBackend()) {
     case Backend::D3D11:
     case Backend::D3D12: setSurfaceType(QSurface::Direct3DSurface); break;
+    case Backend::Metal: setSurfaceType(QSurface::MetalSurface); break;
     case Backend::OpenGL: setSurfaceType(QSurface::OpenGLSurface); break;
     }
     m_clock.start();
@@ -492,6 +498,15 @@ void SlideView::initRhi() {
 #else
     case Backend::D3D11:
     case Backend::D3D12:
+#endif
+#if defined(Q_OS_MACOS) && QT_CONFIG(metal)
+    case Backend::Metal: {
+        QRhiMetalInitParams params;
+        m_rhi.reset(QRhi::create(QRhi::Metal, &params, flags));
+        break;
+    }
+#else
+    case Backend::Metal:
 #endif
     case Backend::OpenGL: {
         m_fallbackSurface.reset(QRhiGles2InitParams::newFallbackSurface());

@@ -28,4 +28,16 @@ QString appDataDir();
 // written before the app went portable).
 QString userAppDataDir();
 
+// Where the files that ship with the app are (models/, LICENSES/,
+// THIRD-PARTY-NOTICES.txt): beside the exe on Windows and in a build tree;
+// Contents/Resources in a macOS app bundle; ../share/openscope in a Linux
+// install (the AppImage).
+QString resourceDir();
+// A helper program that ships with the app (wsitools): beside the exe, with
+// the platform's suffix. Empty if it isn't there.
+QString helperPath(const QString& name);
+// Shows `path` selected in the file manager (Explorer, Finder), or its folder
+// where that can't be done.
+void showInFileManager(const QString& path);
+
 }  // namespace apppaths

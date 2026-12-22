@@ -63,7 +63,7 @@ QString AboutDialog::linkify(const QString& text, const QString& appDir) {
         if (m.capturedLength(1)) {
             url = hit;
         } else {
-            const QString path = QDir(appDir).filePath(QDir::fromNativeSeparators(hit));
+            const QString path = QDir(appDir).filePath(QString(hit).replace(QLatin1Char('\\'), QLatin1Char('/')));  // on any OS
             if (QFileInfo::exists(path)) url = QUrl::fromLocalFile(path).toString();
         }
         html += url.isEmpty() ? hit.toHtmlEscaped() : QStringLiteral("<a href=\"%1\">%2</a>").arg(url.toHtmlEscaped(), hit.toHtmlEscaped());
@@ -172,13 +172,13 @@ void AboutDialog::showNotices(QWidget* parent) {
     text->setLineWrapMode(QTextEdit::NoWrap);
     text->setOpenLinks(false);  // web links to the browser, files to their app
     connect(text, &QTextBrowser::anchorClicked, d, [](const QUrl& url) { QDesktopServices::openUrl(url); });
-    text->setHtml(linkify(QString::fromUtf8(f.readAll()), QCoreApplication::applicationDirPath()));
+    text->setHtml(linkify(QString::fromUtf8(f.readAll()), apppaths::resourceDir()));
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
     auto* layout = new QVBoxLayout(d);
     layout->addWidget(text);
     // The license texts themselves, in a release.
-    const QString lic = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LICENSES"));
+    const QString lic = QDir(apppaths::resourceDir()).filePath(QStringLiteral("LICENSES"));
     if (QFileInfo(lic).isDir()) {
         auto* where = new QLabel(tr("The license texts are in %1.").arg(pathLink(lic)));
         connect(where, &QLabel::linkActivated, d, [](const QString& url) { QDesktopServices::openUrl(QUrl(url)); });
@@ -190,7 +190,7 @@ void AboutDialog::showNotices(QWidget* parent) {
 }
 
 QString AboutDialog::noticesFile() {
-    const QString path = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("THIRD-PARTY-NOTICES.txt"));
+    const QString path = QDir(apppaths::resourceDir()).filePath(QStringLiteral("THIRD-PARTY-NOTICES.txt"));
     return QFileInfo::exists(path) ? path : QString();
 }
 

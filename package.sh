@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a portable folder + zip: openscope.exe, libwsireader.dll, the Qt
+# Build a portable folder + OpenScope-<version>-windows-x86_64.zip: openscope.exe, libwsireader.dll, the Qt
 # DLLs/plugins it actually loads (signed by The Qt Company) and the MSVC
 # runtime (signed by Microsoft). Run after build.cmd.
 #
@@ -26,6 +26,7 @@ if [ -z "${VS:-}" ] && [ -x "$VSWHERE" ]; then
     VS="$(cygpath -u "$("$VSWHERE" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | tr -d '\r')")"
 fi
 OUT="build/OpenScope-$VERSION"
+ZIP="build/OpenScope-$VERSION-windows-x86_64.zip"
 
 # windeployqt copies the DirectX shader compiler (dxcompiler.dll, dxil.dll)
 # from the Windows SDK named by a developer shell's WindowsSdkDir; outside one,
@@ -38,7 +39,7 @@ if [ -z "${WindowsSdkDir:-}" ]; then
     fi
 fi
 
-rm -rf "$OUT" "$OUT.zip"
+rm -rf "$OUT" "$ZIP"
 mkdir -p "$OUT"
 cp build/openscope.exe build/libwsireader.dll build/onnxruntime.dll build/wsitools.exe "$OUT/"
 # Smart outline's models (CMake downloads them into build/models).
@@ -94,6 +95,6 @@ cp build/THIRD-PARTY-NOTICES.txt "$OUT/"
 
 # Windows' own tar (bsdtar) writes the zip with forward slashes, which every
 # unzip reads; Windows PowerShell 5.1's Compress-Archive writes backslashes.
-(cd build && "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -a -c -f "OpenScope-$VERSION.zip" "OpenScope-$VERSION")
+(cd build && "${SYSTEMROOT:-/c/Windows}/System32/tar.exe" -a -c -f "$(basename "$ZIP")" "OpenScope-$VERSION")
 echo "files:"; (cd "$OUT" && find . -type f | sort)
-sha256sum "$OUT.zip"
+sha256sum "$ZIP"

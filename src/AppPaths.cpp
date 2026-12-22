@@ -1,11 +1,14 @@
 #include "AppPaths.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QProcess>
 #include <QTemporaryFile>
+#include <QUrl>
 
 namespace apppaths {
 
@@ -51,5 +54,39 @@ QString dataDir() { return g_dataDir; }
 QString userAppDataDir() { return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation); }
 
 QString appDataDir() { return portable() ? g_dataDir : userAppDataDir(); }
+
+QString resourceDir() {
+    const QDir exe(QCoreApplication::applicationDirPath());
+#if defined(Q_OS_MACOS)
+    const QString bundled = exe.filePath(QStringLiteral("../Resources"));
+    if (QFileInfo(bundled + QStringLiteral("/THIRD-PARTY-NOTICES.txt")).exists()) return QDir::cleanPath(bundled);
+#elif !defined(Q_OS_WIN)
+    const QString shared = exe.filePath(QStringLiteral("../share/openscope"));
+    if (QFileInfo(shared).isDir()) return QDir::cleanPath(shared);
+#endif
+    return exe.path();
+}
+
+QString helperPath(const QString& name) {
+#ifdef Q_OS_WIN
+    const QString file = name + QStringLiteral(".exe");
+#else
+    const QString file = name;
+#endif
+    const QString p = QDir(QCoreApplication::applicationDirPath()).filePath(file);
+    return QFileInfo::exists(p) ? p : QString();
+}
+
+void showInFileManager(const QString& path) {
+    const QFileInfo fi(path);
+#if defined(Q_OS_WIN)
+    QProcess::startDetached(QStringLiteral("explorer.exe"), {QStringLiteral("/select,"), QDir::toNativeSeparators(fi.absoluteFilePath())});
+#elif defined(Q_OS_MACOS)
+    QProcess::startDetached(QStringLiteral("open"), {QStringLiteral("-R"), fi.absoluteFilePath()});
+#else
+    // No common way to select a file: open its folder.
+    QDesktopServices::openUrl(QUrl::fromLocalFile(fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath()));
+#endif
+}
 
 }  // namespace apppaths
