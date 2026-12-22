@@ -400,9 +400,13 @@ void MainWindow::setBenchLayout(QSize canvas) {
     menuBar()->hide();
     statusBar()->hide();
     for (QToolBar* t : findChildren<QToolBar*>()) t->hide();
+    for (QDockWidget* d : findChildren<QDockWidget*>()) d->hide();  // the canvas alone (not saved: saveLayout skips)
     m_view->setNavigatorVisible(false);  // benchmarks match the other viewers' layout
-    m_canvas->setFixedSize(canvas);
-    adjustSize();
+    if (canvas.isValid()) {
+        m_canvas->setFixedSize(canvas);
+        adjustSize();
+    }
+    // else the window fills the screen, and the canvas with it.
 }
 
 void MainWindow::openFolder(const QString& dir) {

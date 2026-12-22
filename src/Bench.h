@@ -1,5 +1,8 @@
 // Built-in benchmarks: tour (time to settle at 24 fixed viewports over four
 // zoom levels) and pan (frame times over a scripted pan-and-zoom).
+// With --novsync frames aren't held to the display's refresh, so the pan's
+// frame times show the headroom (144 Hz needs p99 under 6.9 ms); GPU time
+// per frame is reported either way.
 #pragma once
 
 #include <QElapsedTimer>
@@ -35,6 +38,7 @@ private:
     std::vector<StopResult> m_results;
     std::vector<double> m_gaps;
     std::vector<double> m_renderMs;
+    std::vector<double> m_gpuMs;  // GPU time per frame (when the backend says)
     bool m_recording = false;
     qint64 m_lastFrame = -1;
     std::vector<size_t> m_backlog;
