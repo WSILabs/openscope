@@ -227,7 +227,7 @@ QuickReferenceDialog::QuickReferenceDialog(QWidget* parent) : QDialog(parent) {
         "region can go with it. The work is done by wsitools, which comes with OpenScope.</p>"
         "<h3>Snapshot</h3>"
         "<p>The camera, or File &gt; Snapshot (Ctrl+Shift+S), saves a picture of the view, or of the whole slide at a size you pick, as "
-        "PNG, JPEG or BMP (or copies it), with or without the annotations and a scale bar.</p>"
+        "PNG, JPEG or BMP (or copies it), with or without the annotations and a scale bar. Past the slide's edges it's white, dark gray, black or (PNG) transparent.</p>"
         "<h3>Selecting and editing</h3>"
         "<p>Click to select, Ctrl+click to add or remove, Shift+drag for a box, Ctrl+A for all; Delete removes. Esc cancels. "
         "Drag a selected shape to move it (arrow keys nudge); drag its vertex handles, Shift+drag or double-click an edge to add a vertex, "

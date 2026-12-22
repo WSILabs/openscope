@@ -68,6 +68,7 @@
 #include <QPainter>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QThreadPool>
 #include <mutex>
 
@@ -4366,6 +4367,26 @@ void TestAnnotations::snapshotRender() {
     QCOMPARE(QImage(dir.filePath("a.png")).convertToFormat(QImage::Format_RGB32), drawn);
     QVERIFY2(snapshot::save(drawn, dir.filePath("a.jpg"), 90, &err), qPrintable(err));
     QCOMPARE(QImage(dir.filePath("a.jpg")).size(), drawn.size());
+    // Past the slide's edges: the background picked. A view centered on the
+    // slide's top-left corner is background in its top-left quarter.
+    snapshot::Request edge = snapshot::forView(QPointF(0, 0), 0.25, QSizeF(500, 500), 0, 1);
+    edge.annotations = false;
+    const QImage white = snapshot::render(*s, &m, edge, &err);
+    QCOMPARE(white.pixelColor(100, 100), QColor(Qt::white));
+    edge.background = snapshot::Background::Dark;
+    const QImage dark = snapshot::render(*s, &m, edge, &err);
+    QCOMPARE(dark.pixelColor(100, 100), QColor(28, 28, 28));
+    QCOMPARE(dark.pixel(400, 400), white.pixel(400, 400));  // the slide itself doesn't change
+    edge.background = snapshot::Background::Transparent;
+    const QImage clear = snapshot::render(*s, &m, edge, &err);
+    QVERIFY(clear.hasAlphaChannel());
+    QCOMPARE(qAlpha(clear.pixel(100, 100)), 0);
+    QCOMPARE(qAlpha(clear.pixel(400, 400)), 255);
+    QVERIFY2(snapshot::save(clear, dir.filePath("clear.png"), 90, &err), qPrintable(err));
+    const QImage reread(dir.filePath("clear.png"));
+    QVERIFY(reread.hasAlphaChannel());
+    QCOMPARE(qAlpha(reread.pixel(100, 100)), 0);
+    QVERIFY(snapshot::keepsAlpha("PNG") && !snapshot::keepsAlpha("jpg") && !snapshot::keepsAlpha("bmp"));
     // A canceled render: nothing, and no error.
     std::atomic<bool> cancel{true};
     err.clear();
@@ -4423,9 +4444,21 @@ void TestAnnotations::snapshotDialog() {
     for (QComboBox* c : d->findChildren<QComboBox*>())
         if (c->findData("bmp") >= 0) format = c;
     QVERIFY(format);
+    // Transparent: offered for PNG; picking JPEG goes back to white.
+    QComboBox* background = nullptr;
+    for (QComboBox* c : d->findChildren<QComboBox*>())
+        if (c->findText("Black") >= 0) background = c;
+    QVERIFY(background);
+    QCOMPARE(d->request().background, snapshot::Background::White);
+    const int clearIdx = background->findData(int(snapshot::Background::Transparent));
+    background->setCurrentIndex(clearIdx);
+    QCOMPARE(d->request().background, snapshot::Background::Transparent);
     format->setCurrentIndex(format->findData("jpg"));
     emit format->activated(format->currentIndex());
     QVERIFY(file->text().endsWith("_snapshot_002.jpg"));
+    QCOMPARE(d->request().background, snapshot::Background::White);
+    auto* bgModel = qobject_cast<QStandardItemModel*>(background->model());
+    QVERIFY(bgModel && !bgModel->item(clearIdx)->isEnabled());
     file->setText(dir.filePath("y.bmp"));
     emit file->textEdited(file->text());
     QCOMPARE(format->currentData().toString(), QString("bmp"));

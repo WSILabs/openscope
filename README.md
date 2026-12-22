@@ -357,7 +357,9 @@ white line with its length above and no box (as most figures do), on an
 opaque white or black box, or as a plain line with no length (to put your
 own label over), in any corner, at an automatic or a typed length; the
 dialog says its length either way. The format is picked from a list or follows a
-typed extension. Whole-slide pictures are capped at 200 MP.
+typed extension. Past the slide's edges the view's picture is white by
+default, or dark gray (as in the app), black, or transparent (PNG only).
+Whole-slide pictures are capped at 200 MP.
 The tool options bar (beside the main toolbar; View → Tool Options) holds
 the settings of the tools that have any, and is hidden for the rest. Brush,
 eraser and nudge: the size, shown in µm too, or fixed in µm so the brush

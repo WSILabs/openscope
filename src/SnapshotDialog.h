@@ -65,6 +65,7 @@ private:
     QRadioButton* m_areaSlide;
     QComboBox* m_size;
     QLabel* m_outSize;
+    QComboBox* m_background;
     QCheckBox* m_withAnnotations;
     QCheckBox* m_scaleBar;
     QComboBox* m_barStyle;

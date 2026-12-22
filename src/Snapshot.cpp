@@ -62,12 +62,17 @@ QImage render(const Slide& slide, const AnnotationModel* annotations, const Requ
     if (r.size.isEmpty() || r.slideRect.isEmpty()) return {};
     const double scale = r.size.width() / r.slideRect.width();  // output px per level-0 px
     const bool fluorescence = slide.isFluorescence();
-    QImage img(r.size, QImage::Format_RGB32);
+    const bool alpha = r.background == Background::Transparent;
+    QImage img(r.size, alpha ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
     if (img.isNull()) {
         if (error) *error = QObject::tr("Not enough memory for a %1 × %2 px picture").arg(r.size.width()).arg(r.size.height());
         return {};
     }
-    img.fill(fluorescence ? Qt::black : Qt::white);
+    img.fill(backgroundColor(r.background));
+    // The slide's own area in the picture: whatever the reader gives past
+    // its edges, the background shows there.
+    const QSizeF full = slide.size();
+    const QRectF slideOut(-r.slideRect.x() * scale, -r.slideRect.y() * scale, full.width() * scale, full.height() * scale);
 
     // The coarsest level with at least the output's detail.
     const auto& levels = slide.levels();
@@ -84,10 +89,15 @@ QImage render(const Slide& slide, const AnnotationModel* annotations, const Requ
     {
         QPainter p(&img);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setClipRect(slideOut);
         for (int j = 0; j < by; ++j) {
             for (int i = 0; i < bx; ++i) {
                 if (cancel && *cancel) return {};
                 const QRect out = QRect(i * kBlock, j * kBlock, kBlock, kBlock) & QRect(QPoint(0, 0), r.size);
+                if (!slideOut.intersects(QRectF(out))) {  // all background
+                    if (progress) progress(++done, total);
+                    continue;
+                }
                 const QRectF src(r.slideRect.x() + out.x() / scale, r.slideRect.y() + out.y() / scale, out.width() / scale,
                                  out.height() / scale);
                 QString err;
@@ -115,6 +125,7 @@ QImage render(const Slide& slide, const AnnotationModel* annotations, const Requ
         }
         if (annotations && r.annotations) {
             if (cancel && *cancel) return {};
+            p.setClipping(false);
             p.scale(r.uiScale, r.uiScale);
             paintAnnotations(p, *annotations, r.slideRect, scale / r.uiScale, r.rotation, false);
             if (progress) progress(++done, total);
@@ -128,6 +139,18 @@ QImage render(const Slide& slide, const AnnotationModel* annotations, const Requ
     }
     return img;
 }
+
+QColor backgroundColor(Background b) {
+    switch (b) {
+    case Background::Dark: return QColor(28, 28, 28);  // SlideView's canvas
+    case Background::Black: return Qt::black;
+    case Background::Transparent: return Qt::transparent;
+    case Background::White: break;
+    }
+    return Qt::white;
+}
+
+bool keepsAlpha(const QString& suffix) { return suffix.compare(QLatin1String("png"), Qt::CaseInsensitive) == 0; }
 
 double autoLength(double umPerPx) {
     if (umPerPx <= 0) return 0;
