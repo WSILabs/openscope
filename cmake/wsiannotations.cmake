@@ -1,6 +1,6 @@
-# wsi-annotations: annotation file I/O (the canonical model, spec 1.0, and the
+# wsiannotations: annotation file I/O (the canonical model, spec 1.0, and the
 # vendor formats), linked as its C++ library, wsiannotations_core
-# (https://github.com/WSILabs/wsi-annotations). Configure fetches the pinned
+# (https://github.com/WSILabs/wsiannotations). Configure fetches the pinned
 # commit with git; the repository is public, so no credentials are needed.
 #
 # To build against a local checkout instead (to try a change to the library),
@@ -14,10 +14,10 @@
 set(WSIANNOTATIONS_COMMIT "1547bf8d3cf57e49306512fad81b8ad138875f2a")
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
-    "Local wsi-annotations checkout; empty = fetch commit ${WSIANNOTATIONS_COMMIT}")
+    "Local wsiannotations checkout; empty = fetch commit ${WSIANNOTATIONS_COMMIT}")
 
 if(CMAKE_VERSION VERSION_LESS 3.28)
-    message(FATAL_ERROR "wsi-annotations: CMake 3.28 or newer is needed (FetchContent's EXCLUDE_FROM_ALL)")
+    message(FATAL_ERROR "wsiannotations: CMake 3.28 or newer is needed (FetchContent's EXCLUDE_FROM_ALL)")
 endif()
 
 # Just the static C++ libraries: no tests, and no shared C API.
@@ -29,7 +29,7 @@ if(WSIANNOTATIONS_SOURCE_DIR)
     set(FETCHCONTENT_SOURCE_DIR_WSIANNOTATIONS "${WSIANNOTATIONS_SOURCE_DIR}")
 endif()
 FetchContent_Declare(wsiannotations
-    GIT_REPOSITORY "https://github.com/WSILabs/wsi-annotations.git"
+    GIT_REPOSITORY "https://github.com/WSILabs/wsiannotations.git"
     GIT_TAG "${WSIANNOTATIONS_COMMIT}"
     # Only what we link gets built (and nothing of it is installed).
     EXCLUDE_FROM_ALL)
@@ -37,7 +37,7 @@ FetchContent_MakeAvailable(wsiannotations)
 
 foreach(_t wsiannotations_core clipper2)
     if(NOT TARGET ${_t})
-        message(FATAL_ERROR "wsi-annotations: ${wsiannotations_SOURCE_DIR} defines no target ${_t}")
+        message(FATAL_ERROR "wsiannotations: ${wsiannotations_SOURCE_DIR} defines no target ${_t}")
     endif()
 endforeach()
 

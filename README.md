@@ -17,7 +17,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
 - **Annotations** (`Annotations`, `AnnotationTools`): GeoJSON features in
   level-0 pixels, in layers, with a uniform-grid spatial index and undo
   (QUndoStack). The document is the canonical model of
-  [wsi-annotations](https://github.com/WSILabs/wsi-annotations) (spec 1.0:
+  [wsiannotations](https://github.com/WSILabs/wsiannotations) (spec 1.0:
   wsi-viewer's layer file plus a class list), and files go through that
   library (`AnnotationIO`): it reads canonical JSON, GeoJSON, QuPath, Aperio
   ImageScope, HALO, ASAP, BioImagene, HistomicsTK, Hamamatsu NDPA and DICOM
@@ -31,7 +31,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   (name, class, layer, color, lock, an area's fill on or off — the spec's
   per-shape `fillOpacity`, 0 for an outline; area, perimeter and length in µm).
   Geometry operations use [Clipper2](https://github.com/PolyClipping/Clipper2) 3.0.0
-  (Boost license; wsi-annotations' copy), holes included.
+  (Boost license; wsiannotations' copy), holes included.
 - **Autosave**: each slide's annotations are saved a moment after every
   change to the annotations folder (see Portable mode below), keyed by a hash
   of the slide's content (so renamed, moved and read-only slides work), and
@@ -101,7 +101,7 @@ it includes MSVC, CMake and Ninja), Qt 6.7+ for MSVC 2022 x64
 time: CMake downloads libwsireader, the release of
 [wsireader](https://github.com/WSILabs/wsireader)'s C library pinned in
 `cmake/libwsireader.cmake` (version and SHA-256). Nothing here builds it.
-It also fetches wsi-annotations at the commit pinned in
+It also fetches wsiannotations at the commit pinned in
 `cmake/wsiannotations.cmake` and builds its C++ library with ours (a public
 repository: no credentials needed). To build against a local checkout, configure
 with `-DWSIANNOTATIONS_SOURCE_DIR=<checkout>`.
@@ -172,7 +172,7 @@ Each zip carries `THIRD-PARTY-NOTICES.txt` and a `LICENSES` folder, built by
 `package.sh` from `licenses/` (Qt's LGPL/GPL texts and the notices template)
 from the libwsireader archive's `LICENSE`, `NOTICE` and `licenses/`
 (every C library and Go module linked into libwsireader.dll), and from
-wsi-annotations (its `LICENSE`, and Clipper2's, yyjson's and
+wsiannotations (its `LICENSE`, and Clipper2's, yyjson's and
 pugixml's).
 
 ## Running
@@ -262,7 +262,7 @@ about 50 ms a label), falling back to the format's rule when it isn't sure. N to
 to move). F11 is full screen, Shift+F11 full screen with only the slide (no
 menus, toolbars or panels), and Esc leaves either. Help → Quick Reference
 (F1) lists the mouse and keyboard controls; Help → About OpenScope shows the
-version, what it's built on (Qt, libwsireader, ONNX Runtime, wsi-annotations,
+version, what it's built on (Qt, libwsireader, ONNX Runtime, wsiannotations,
 the models), the graphics adapter, and where settings and annotations are
 kept, with Copy Details for bug reports. The window size and the
 arrangement of docks and toolbars (drag a dock onto another to tab them) are
@@ -442,7 +442,7 @@ items say why in their tooltip; locked shapes are left alone.
 
 ```
 set OPENSCOPE_TEST_SLIDE=path\to\any.svs   :: for the tool tests
-set WSIANNOTATIONS_CORPUS=<wsi-annotations checkout>\corpus   :: optional: its fetched slides, for the NDPI offset test
+set WSIANNOTATIONS_CORPUS=<wsiannotations checkout>\corpus   :: optional: its fetched slides, for the NDPI offset test
 set OPENSCOPE_TEST_FLUOR=a.ome.tiff;b.ome.tif   :: optional: fluorescence slides (e.g. wsireader's LuCa-7color_crop, XT375_crop)
 build\test_annotations.exe
 ```

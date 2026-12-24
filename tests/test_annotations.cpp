@@ -433,7 +433,7 @@ void TestAnnotations::classWithoutColor() {
 // it loses nothing: its "aperio" blocks (document and layers) were kept.
 void TestAnnotations::aperioRoundTrip() {
     const QString in = corpus("formats/aperio/CMU-1-Small-Region.one-of-each.xml");
-    if (!QFileInfo::exists(in)) QSKIP("no wsi-annotations corpus");
+    if (!QFileInfo::exists(in)) QSKIP("no wsiannotations corpus");
     const QJsonObject expected = readFile(corpus("formats/aperio/CMU-1-Small-Region.one-of-each.expected.json")).object();
     AnnotationModel m;
     QString err;
@@ -457,7 +457,7 @@ void TestAnnotations::aperioRoundTrip() {
 // slide's geometry, offset included.
 void TestAnnotations::ndpaNeedsSlide() {
     const QString in = corpus("formats/ndpa/CMU-1.one-of-each.ndpa");
-    if (!QFileInfo::exists(in)) QSKIP("no wsi-annotations corpus");
+    if (!QFileInfo::exists(in)) QSKIP("no wsiannotations corpus");
     AnnotationModel m;
     QString err;
     QVERIFY(!m.importFile(in, &err));
@@ -3288,7 +3288,7 @@ void TestAnnotations::aboutDialog() {
         names << name;
         QVERIFY2(!value.isEmpty(), qPrintable(name));
     }
-    for (const char* n : {"Version", "Qt", "libwsireader", "ONNX Runtime", "wsi-annotations", "Graphics", "Settings", "Annotations"})
+    for (const char* n : {"Version", "Qt", "libwsireader", "ONNX Runtime", "wsiannotations", "Graphics", "Settings", "Annotations"})
         QVERIFY2(names.contains(QLatin1String(n)), n);
     const QString text = d.detailsText();
     QVERIFY(text.contains(QStringLiteral("Graphics: D3D11 / Test GPU")));

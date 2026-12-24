@@ -1,4 +1,4 @@
-// Annotation file I/O through wsi-annotations (spec 1.0: its model.md, and
+// Annotation file I/O through wsiannotations (spec 1.0: its model.md, and
 // formats.md for each vendor format). Every format is read into, and written
 // from, the canonical JSON document, which is what AnnotationModel loads
 // (importDocument) and produces (layersJson). The library's own types stay

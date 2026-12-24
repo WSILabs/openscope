@@ -87,7 +87,7 @@ AboutDialog::AboutDialog(const QString& graphics, QWidget* parent) : QDialog(par
         {tr("Qt"), QString::fromLatin1(qVersion())},
         {tr("libwsireader"), wsireaderVersion()},
         {tr("ONNX Runtime"), QString::fromLatin1(OrtGetApiBase()->GetVersionString())},
-        {tr("wsi-annotations"), QStringLiteral(OPENSCOPE_WSIANNOTATIONS_VERSION)},
+        {tr("wsiannotations"), QStringLiteral(OPENSCOPE_WSIANNOTATIONS_VERSION)},
         {tr("Label orientation model"), tr("PP-LCNet_x1_0_doc_ori (built in)")},
         {tr("Smart outline model"), sam::available() ? tr("MobileSAM") : tr("MobileSAM (not installed)")},
         {tr("Graphics"), graphics.isEmpty() ? tr("not started yet") : graphics},

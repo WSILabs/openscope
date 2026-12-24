@@ -1,5 +1,5 @@
 // Help > About OpenScope: the app's icon, version and purpose; the versions
-// of what it's built on (Qt, libwsireader, ONNX Runtime, wsi-annotations) and
+// of what it's built on (Qt, libwsireader, ONNX Runtime, wsiannotations) and
 // of its models; the graphics adapter and OS; where settings and annotations
 // are kept. Copy Details puts that text on the clipboard for bug reports;
 // Third-Party Notices shows THIRD-PARTY-NOTICES.txt from beside the exe

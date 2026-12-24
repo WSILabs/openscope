@@ -24,7 +24,7 @@ endif()
 # libwsireader (wsireader's C API): the pinned release, downloaded.
 include(cmake/libwsireader.cmake)
 
-# wsi-annotations: annotation file I/O, and Clipper2 3.0.0 (Boost license),
+# wsiannotations: annotation file I/O, and Clipper2 3.0.0 (Boost license),
 # the polygon booleans and offsetting our geometry code uses too.
 include(cmake/wsiannotations.cmake)
 
@@ -75,7 +75,7 @@ qt_add_library(openscope_core STATIC
     src/Wand.cpp src/Wand.h
 )
 target_include_directories(openscope_core PUBLIC src)
-# For Help > About: which wsi-annotations this build has.
+# For Help > About: which wsiannotations this build has.
 if(WSIANNOTATIONS_SOURCE_DIR)
     set(_wa_about "local checkout")
 else()
@@ -201,9 +201,9 @@ foreach(_pair
         "${CMAKE_BINARY_DIR}/onnxruntime-licenses/PP-LCNet_x1_0_doc_ori.txt|onnxruntime/PP-LCNet_x1_0_doc_ori.txt"
         "${CMAKE_BINARY_DIR}/onnxruntime-licenses/MobileSAM.txt|onnxruntime/MobileSAM.txt"
         "${CMAKE_BINARY_DIR}/wsiannotations-licenses/clipper2-LICENSE.txt|Clipper2-LICENSE.txt"
-        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/LICENSE|wsi-annotations/LICENSE.txt"
-        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/yyjson-LICENSE.txt|wsi-annotations/yyjson-LICENSE.txt"
-        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/pugixml-LICENSE.txt|wsi-annotations/pugixml-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/LICENSE|wsiannotations/LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/yyjson-LICENSE.txt|wsiannotations/yyjson-LICENSE.txt"
+        "${CMAKE_BINARY_DIR}/wsiannotations-licenses/pugixml-LICENSE.txt|wsiannotations/pugixml-LICENSE.txt"
         "${CMAKE_BINARY_DIR}/libwsireader-licenses/LICENSE|libwsireader/LICENSE"
         "${CMAKE_BINARY_DIR}/libwsireader-licenses/NOTICE|libwsireader/NOTICE"
         "${CMAKE_BINARY_DIR}/wsitools-licenses/LICENSE|wsitools/LICENSE")
