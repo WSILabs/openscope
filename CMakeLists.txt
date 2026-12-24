@@ -80,7 +80,7 @@ if(WSIANNOTATIONS_SOURCE_DIR)
     set(_wa_about "local checkout")
 else()
     string(SUBSTRING "${WSIANNOTATIONS_COMMIT}" 0 7 _wa_about)
-    string(APPEND _wa_about " (spec 1.0)")
+    set(_wa_about "${WSIANNOTATIONS_RELEASE} (${_wa_about}, spec 1.0)")
 endif()
 target_compile_definitions(openscope_core PRIVATE OPENSCOPE_WSIANNOTATIONS_VERSION="${_wa_about}")
 qt_add_shaders(openscope_core "shaders"

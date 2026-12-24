@@ -101,7 +101,7 @@ it includes MSVC, CMake and Ninja), Qt 6.7+ for MSVC 2022 x64
 time: CMake downloads libwsireader, the release of
 [wsireader](https://github.com/WSILabs/wsireader)'s C library pinned in
 `cmake/libwsireader.cmake` (version and SHA-256). Nothing here builds it.
-It also fetches wsiannotations at the commit pinned in
+It also fetches wsiannotations at the release pinned in
 `cmake/wsiannotations.cmake` and builds its C++ library with ours (a public
 repository: no credentials needed). To build against a local checkout, configure
 with `-DWSIANNOTATIONS_SOURCE_DIR=<checkout>`.
