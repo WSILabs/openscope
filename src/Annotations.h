@@ -1,7 +1,7 @@
 // Annotation model: GeoJSON features in level-0 pixel coordinates, grouped
 // in layers, with a uniform-grid spatial index and undoable edits.
 //
-// The document is wsi-annotations' canonical model, spec 1.0 (its model.md):
+// The document is wsiannotations' canonical model, spec 1.0 (its model.md):
 // wsi-viewer's layer list plus a class list, colors "#rrggbb". Files in other
 // formats (GeoJSON, QuPath, Aperio, NDPA, ASAP, ...) are read and written
 // through the library (AnnotationIO). A class's color lives only in the class
@@ -240,7 +240,7 @@ public:
     // Visible features entirely inside r, in drawing order.
     std::vector<FeatureId> visibleWithin(const QRectF& r) const;
 
-    // Files. Import reads any format wsi-annotations knows and adds its
+    // Files. Import reads any format wsiannotations knows and adds its
     // layers and classes (undo stack cleared); returns false + error. What
     // the reader changed or skipped goes to `issues`.
     bool importFile(const QString& path, QString* error, QList<annio::Note>* issues = nullptr);

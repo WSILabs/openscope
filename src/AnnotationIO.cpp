@@ -57,8 +57,8 @@ QList<Note> notesOf(const std::vector<wa::Issue>& issues) {
 
 const QList<FormatInfo>& exportFormats() {
     static const QList<FormatInfo> formats{
-        {Format::Json, tr("&wsi-annotations / wsi-viewer Layers…"), tr("Export wsi-annotations Document"),
-         QStringLiteral("_annotations.json"), tr("wsi-annotations / wsi-viewer layers (*.json)")},
+        {Format::Json, tr("&wsiannotations / wsi-viewer Layers…"), tr("Export wsiannotations Document"),
+         QStringLiteral("_annotations.json"), tr("wsiannotations / wsi-viewer layers (*.json)")},
         {Format::Qupath, tr("GeoJSON (&QuPath)…"), tr("Export QuPath GeoJSON"), QStringLiteral(".geojson"),
          tr("GeoJSON (*.geojson *.json)")},
         {Format::Geojson, tr("&Plain GeoJSON…"), tr("Export Plain GeoJSON"), QStringLiteral(".geojson"),
@@ -82,7 +82,7 @@ const FormatInfo& formatInfo(Format f) {
 
 QString importFilter() {
     return tr("Annotations (*.json *.geojson *.xml *.ndpa *.dcm);;"
-              "wsi-annotations, wsi-viewer, GeoJSON, QuPath, HistomicsTK (*.json *.geojson);;"
+              "wsiannotations, wsi-viewer, GeoJSON, QuPath, HistomicsTK (*.json *.geojson);;"
               "Aperio ImageScope, HALO, ASAP, BioImagene XML (*.xml);;"
               "Hamamatsu NDPA (*.ndpa);;"
               "DICOM bulk annotations (*.dcm);;"
