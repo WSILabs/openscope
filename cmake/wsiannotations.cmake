@@ -10,11 +10,12 @@
 # original) is the one our geometry code uses too: the target
 # `clipper2`. Linking a second static copy would clash.
 
-# master: spec 1.0, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0 (#55, #56, #58).
-set(WSIANNOTATIONS_COMMIT "1547bf8d3cf57e49306512fad81b8ad138875f2a")
+# Release v0.1.3: spec 1.0, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0.
+set(WSIANNOTATIONS_RELEASE "0.1.3")
+set(WSIANNOTATIONS_COMMIT "6a5fdf958bd01c0a929a9bea1a3782f7fdc6a225")
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
-    "Local wsiannotations checkout; empty = fetch commit ${WSIANNOTATIONS_COMMIT}")
+    "Local wsiannotations checkout; empty = fetch ${WSIANNOTATIONS_RELEASE} (${WSIANNOTATIONS_COMMIT})")
 
 if(CMAKE_VERSION VERSION_LESS 3.28)
     message(FATAL_ERROR "wsiannotations: CMake 3.28 or newer is needed (FetchContent's EXCLUDE_FROM_ALL)")
@@ -55,7 +56,7 @@ endforeach()
 if(WSIANNOTATIONS_SOURCE_DIR)
     file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_SOURCE_DIR} (local checkout)\n")
 else()
-    file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_COMMIT} (spec 1.0)\n")
+    file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_RELEASE} (${WSIANNOTATIONS_COMMIT}, spec 1.0)\n")
 endif()
 
 # The library's conformance corpus, for the tests.

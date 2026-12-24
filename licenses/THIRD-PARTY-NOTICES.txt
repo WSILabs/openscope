@@ -35,9 +35,9 @@ terms. The DirectX Shader Compiler is open source
 
 
 wsiannotations
-----------------
+--------------
 Annotation file reading and writing, (c) Toby C. Cornish, the
-maker of OpenScope, commit @WSIANNOTATIONS_VERSION@. Its license is in
+maker of OpenScope, version @WSIANNOTATIONS_VERSION@. Its license is in
 LICENSES\wsiannotations\LICENSE.txt.
 Statically linked, with:
     yyjson (MIT)                LICENSES\wsiannotations\yyjson-LICENSE.txt
