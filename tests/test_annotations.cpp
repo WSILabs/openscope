@@ -47,6 +47,7 @@
 #include <QRadioButton>
 #include "Geometry.h"
 #include "Operations.h"
+#include "RecentTools.h"
 #include "Slide.h"
 #include "SlideGallery.h"
 #include "Tissue.h"
@@ -167,6 +168,7 @@ private slots:
     void drawingOrderAndVisibility();
     void negativeCoordinates();
     void geometryBooleans();
+    void recentTools();
     void geometryOffsetSimplify();
     void operationsCombine();
     void operationsShape();
@@ -642,6 +644,30 @@ void TestAnnotations::negativeCoordinates() {
 
 static geom::MultiPolygon squareMp(double x, double y, double s) {
     return {{QPolygonF{{x, y}, {x + s, y}, {x + s, y + s}, {x, y + s}, {x, y}}}};
+}
+
+// The slide's right-click menu offers the newest tool that is neither
+// Select / Pan nor the current one.
+void TestAnnotations::recentTools() {
+    enum Tool { None, Select, A, B, C };
+    RecentTools<Tool> r(Select);
+    QCOMPARE(r.offer(Select, None), None);  // nothing used yet
+    r.used(A);
+    QCOMPARE(r.offer(A, None), None);  // only the current tool
+    r.used(Select);
+    QCOMPARE(r.offer(Select, None), A);
+    // B, Select, A, Select, A (current): B.
+    RecentTools<Tool> h(Select);
+    for (Tool t : {B, Select, A, Select, A}) h.used(t);
+    QCOMPARE(h.offer(A, None), B);
+    h.used(Select);
+    QCOMPARE(h.offer(Select, None), A);
+    // Each tool once, newest first; only the last few are kept.
+    RecentTools<Tool> k(Select, 2);
+    for (Tool t : {A, B, C}) k.used(t);
+    QCOMPARE(k.offer(C, None), B);
+    k.used(A);
+    QCOMPARE(k.offer(A, None), C);
 }
 
 void TestAnnotations::geometryBooleans() {

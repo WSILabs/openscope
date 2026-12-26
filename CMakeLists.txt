@@ -53,6 +53,7 @@ qt_add_library(openscope_core STATIC
     src/SelectEdit.cpp src/SelectEdit.h
     src/AreaEdit.cpp src/AreaEdit.h
     src/Operations.cpp src/Operations.h
+    src/RecentTools.h
     src/LayerClassPanels.cpp src/LayerClassPanels.h
     src/VisibilityEye.cpp src/VisibilityEye.h
     src/Bench.cpp src/Bench.h

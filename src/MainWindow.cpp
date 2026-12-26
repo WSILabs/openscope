@@ -1249,6 +1249,7 @@ void MainWindow::buildAnnotationUi() {
                 m_tool->setMode(mode);
             });
             m_annActs << a;
+            m_toolKeys.insert(a, keyText.first());  // the letter, as Select / Pan's item shows V
             acts << a;
         }
         QToolButton* button = nullptr;
@@ -1286,6 +1287,9 @@ void MainWindow::buildAnnotationUi() {
             m_selectAct->setChecked(true);
         }
     }
+    // However a tool is picked (toolbar, flyout, key, the slide's menu).
+    m_recentTools = RecentTools<QAction*>(m_selectAct);
+    connect(group, &QActionGroup::triggered, this, [this](QAction* a) { m_recentTools.used(a); });
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});
@@ -1512,8 +1516,9 @@ void MainWindow::buildAnnotationUi() {
     refreshLayers();
 
     // Right-click on the slide: Select / Pan first (to put down a drawing
-    // tool quickly), then edit commands and operations on the selection (a
-    // shape right-clicked outside the selection becomes it).
+    // tool quickly) and the last tool used (to pick it up again), then edit
+    // commands and operations on the selection (a shape right-clicked
+    // outside the selection becomes it).
     auto* viewMenuCtx = new QMenu(this);
     // Its own action, not the toolbar's checkable one, so it shows no check
     // box; the key is only shown (V is handled by the tool slot's action).
@@ -1522,6 +1527,24 @@ void MainWindow::buildAnnotationUi() {
                                               [this] { if (m_selectAct) m_selectAct->trigger(); });
     connect(viewMenuCtx, &QMenu::aboutToShow, handAct,
             [this, handAct] { handAct->setEnabled(m_tool->mode() != AnnotationTool::Select); });
+    // Then the tool used last, other than Select / Pan and the current one:
+    // back to it in one click. Picked through its own toolbar action, so the
+    // flyout, the options bar and the check mark follow.
+    QAction* recentAct = viewMenuCtx->addAction(QString());
+    recentAct->setObjectName(QStringLiteral("recentTool"));
+    connect(recentAct, &QAction::triggered, this, [this, recentAct] {
+        if (auto* a = recentAct->data().value<QAction*>()) a->trigger();
+    });
+    connect(viewMenuCtx, &QMenu::aboutToShow, recentAct, [this, recentAct] {
+        QAction* current = m_selectAct ? m_selectAct->actionGroup()->checkedAction() : nullptr;
+        QAction* a = m_recentTools.offer(current);
+        recentAct->setVisible(a != nullptr);
+        recentAct->setData(QVariant::fromValue(a));
+        if (!a) return;
+        recentAct->setIcon(a->icon());
+        recentAct->setText(a->text() + QLatin1Char('\t') + m_toolKeys.value(a));
+        recentAct->setEnabled(a->isEnabled());
+    });
     viewMenuCtx->addSeparator();
     viewMenuCtx->addActions({cutAct, copyAct, pasteAct, dupAct, delAct});
     viewMenuCtx->addSeparator();
