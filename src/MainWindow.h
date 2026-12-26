@@ -16,6 +16,7 @@
 
 #include "AnnotationIO.h"
 #include "Operations.h"
+#include "RecentTools.h"
 
 class Slide;
 class SlideView;
@@ -173,6 +174,10 @@ private:
 
     QAction* m_delAct = nullptr;
     QAction* m_selectAct = nullptr;  // the Select / Pan tool
+    // Tools picked lately, for the slide's right-click menu; and each tool's
+    // keys, as its menu item shows them.
+    RecentTools<QAction*> m_recentTools{nullptr};
+    QHash<QAction*, QString> m_toolKeys;
     ToolOptionsBar* m_toolOptions = nullptr;
     QAction* m_toolOptionsAct = nullptr;  // View > Tool Options
     // Shows the options bar when it's wanted and the active tool has settings.
