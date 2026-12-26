@@ -4,120 +4,62 @@
 #include <cmath>
 
 #include "Annotations.h"
-#include "clipper2/clipper.h"
+#include "wsiannotations/geometry.hpp"
 
 namespace geom {
 
-namespace C = Clipper2Lib;
+namespace G = wsiannotations::geometry;
+static_assert(G::kScale == kScale, "openscope and wsiannotations must use the same grid");
 
 namespace {
 
-C::Path64 toPath(const QPolygonF& ring, bool closed) {
-    C::Path64 p;
-    qsizetype n = ring.size();
-    if (closed && n > 1 && ring.first() == ring.last()) --n;  // Clipper rings are implicitly closed
-    p.reserve(size_t(n));
-    for (qsizetype i = 0; i < n; ++i)
-        p.emplace_back(std::llround(ring[i].x() * kScale), std::llround(ring[i].y() * kScale));
-    return p;
-}
+// ---- to and from the library's types ----
+// The same points either way: the library takes rings open or closed and
+// returns them closed, as we do.
 
-QPolygonF toRing(const C::Path64& p) {
-    QPolygonF r;
-    r.reserve(qsizetype(p.size()) + 1);
-    for (const C::Point64& q : p) r.append(QPointF(double(q.x) / kScale, double(q.y) / kScale));
-    if (!r.isEmpty()) r.append(r.first());
+G::Ring toLib(const QPolygonF& ring) {
+    G::Ring r;
+    r.reserve(size_t(ring.size()));
+    for (const QPointF& p : ring) r.push_back({p.x(), p.y()});
     return r;
 }
 
-// Each polygon read even-odd on its own (so ring orientation doesn't
-// matter), giving consistently oriented paths: exteriors positive, holes
-// negative. The result is meant for NonZero, which then unions overlapping
-// polygons and keeps holes open.
-C::Paths64 toPaths(const MultiPolygon& mp) {
-    C::Paths64 all;
+G::MultiPolygon toLib(const MultiPolygon& mp) {
+    G::MultiPolygon out;
+    out.reserve(mp.size());
     for (const Polygon& poly : mp) {
-        C::Paths64 rings;
-        for (const QPolygonF& ring : poly)
-            if (ring.size() >= 3) rings.push_back(toPath(ring, true));
-        if (rings.empty()) continue;
-        C::Paths64 norm = C::Union(rings, C::FillRule::EvenOdd);
-        all.insert(all.end(), std::make_move_iterator(norm.begin()), std::make_move_iterator(norm.end()));
-    }
-    return all;
-}
-
-bool contains(const C::Rect64& outer, const C::Rect64& inner) {
-    return outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom;
-}
-
-// Clipper's flat output (exteriors positive, holes negative, no overlaps)
-// as polygons: each hole goes to the smallest exterior around it. (Not
-// Clipper's PolyTree: building it takes seconds once a shape has hundreds
-// of holes, against milliseconds for the flat paths.) Bounding boxes pick
-// the candidates; a point-in-polygon test is needed only when there's more
-// than one.
-MultiPolygon fromPaths(const C::Paths64& paths) {
-    struct Outer {
-        size_t path;
-        double area;
-        C::Rect64 box;
-        size_t poly;  // index in the result
-    };
-    std::vector<Outer> outers;
-    std::vector<size_t> holes;
-    for (size_t i = 0; i < paths.size(); ++i) {
-        if (paths[i].size() < 3) continue;
-        const double a = C::Area(paths[i]);
-        if (a > 0) outers.push_back({i, a, C::GetBounds(paths[i]), 0});
-        else if (a < 0) holes.push_back(i);
-    }
-    MultiPolygon out;
-    out.reserve(outers.size());
-    for (Outer& o : outers) {  // in Clipper's order
-        o.poly = out.size();
-        out.push_back({toRing(paths[o.path])});
-    }
-    std::vector<const Outer*> bySize;
-    for (const Outer& o : outers) bySize.push_back(&o);
-    std::sort(bySize.begin(), bySize.end(), [](const Outer* x, const Outer* y) { return x->area < y->area; });
-    std::vector<const Outer*> cands;
-    for (size_t h : holes) {
-        const C::Path64& hole = paths[h];
-        const C::Rect64 hb = C::GetBounds(hole);
-        cands.clear();
-        for (const Outer* o : bySize)
-            if (contains(o->box, hb)) cands.push_back(o);
-        const Outer* owner = nullptr;
-        for (size_t k = 0; k + 1 < cands.size() && !owner; ++k) {
-            // A hole vertex not on the exterior's border decides it.
-            for (size_t v = 0; v < hole.size() && v < 16; ++v) {
-                const C::PointInPolygonResult r = C::PointInPolygon(hole[v], paths[cands[k]->path]);
-                if (r == C::PointInPolygonResult::IsOn) continue;
-                if (r == C::PointInPolygonResult::IsInside) owner = cands[k];
-                break;
-            }
-        }
-        if (!owner && !cands.empty()) owner = cands.back();
-        if (owner) out[owner->poly].push_back(toRing(hole));
+        G::Polygon p;
+        p.reserve(poly.size());
+        for (const QPolygonF& ring : poly) p.push_back(toLib(ring));
+        out.push_back(std::move(p));
     }
     return out;
 }
 
-MultiPolygon boolean(C::ClipType ct, const MultiPolygon& a, const MultiPolygon& b) {
-    C::Clipper64 c;
-    c.AddSubject(toPaths(a));
-    c.AddClip(toPaths(b));
-    C::Paths64 res;
-    c.Execute(ct, C::FillRule::NonZero, res);
-    return fromPaths(res);
+QPolygonF fromLib(const G::Ring& ring) {
+    QPolygonF r;
+    r.reserve(qsizetype(ring.size()));
+    for (const G::Point& p : ring) r.append(QPointF(p.x, p.y));
+    return r;
 }
 
-C::JoinType joinType(Join j) {
+MultiPolygon fromLib(const G::MultiPolygon& mp) {
+    MultiPolygon out;
+    out.reserve(mp.size());
+    for (const G::Polygon& poly : mp) {
+        Polygon p;
+        p.reserve(poly.size());
+        for (const G::Ring& ring : poly) p.push_back(fromLib(ring));
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+G::Join toLib(Join j) {
     switch (j) {
-    case Join::Square: return C::JoinType::Square;
-    case Join::Miter: return C::JoinType::Miter;
-    default: return C::JoinType::Round;
+    case Join::Square: return G::Join::Square;
+    case Join::Miter: return G::Join::Miter;
+    default: return G::Join::Round;
     }
 }
 
@@ -154,65 +96,47 @@ void dpRun(const QPolygonF& pts, int i0, int i1, double tol2, std::vector<char>&
     }
 }
 
-
-// Round joins: Clipper's default (0) keeps the arc within 0.2% of the offset
-// distance, about 50 segments per full turn at any size.
-constexpr double kArcTolerance = 0;
-
-
 }  // namespace
 
-MultiPolygon unite(const MultiPolygon& a, const MultiPolygon& b) { return boolean(C::ClipType::Union, a, b); }
+MultiPolygon unite(const MultiPolygon& a, const MultiPolygon& b) { return fromLib(G::unite({toLib(a), toLib(b)})); }
 
 MultiPolygon unite(const std::vector<MultiPolygon>& all) {
-    C::Paths64 paths;
-    for (const MultiPolygon& mp : all) {
-        C::Paths64 p = toPaths(mp);
-        paths.insert(paths.end(), std::make_move_iterator(p.begin()), std::make_move_iterator(p.end()));
-    }
-    C::Clipper64 c;
-    c.AddSubject(paths);
-    C::Paths64 res;
-    c.Execute(C::ClipType::Union, C::FillRule::NonZero, res);
-    return fromPaths(res);
+    std::vector<G::MultiPolygon> in;
+    in.reserve(all.size());
+    for (const MultiPolygon& mp : all) in.push_back(toLib(mp));
+    return fromLib(G::unite(in));
 }
 
-MultiPolygon subtract(const MultiPolygon& a, const MultiPolygon& b) { return boolean(C::ClipType::Difference, a, b); }
-MultiPolygon intersect(const MultiPolygon& a, const MultiPolygon& b) { return boolean(C::ClipType::Intersection, a, b); }
-MultiPolygon xorOf(const MultiPolygon& a, const MultiPolygon& b) { return boolean(C::ClipType::Xor, a, b); }
-MultiPolygon normalized(const MultiPolygon& a) { return unite(std::vector<MultiPolygon>{a}); }
+MultiPolygon subtract(const MultiPolygon& a, const MultiPolygon& b) { return fromLib(G::difference(toLib(a), toLib(b))); }
+MultiPolygon intersect(const MultiPolygon& a, const MultiPolygon& b) { return fromLib(G::intersection(toLib(a), toLib(b))); }
+MultiPolygon xorOf(const MultiPolygon& a, const MultiPolygon& b) { return fromLib(G::symmetricDifference(toLib(a), toLib(b))); }
+MultiPolygon normalized(const MultiPolygon& a) { return fromLib(G::unite({toLib(a)})); }
 
 MultiPolygon offset(const MultiPolygon& a, double delta, Join join) {
-    // Union first, so overlapping polygons grow as one shape.
-    C::Paths64 paths = C::Union(toPaths(a), C::FillRule::NonZero);
-    if (delta == 0) return normalized(a);
-    C::ClipperOffset co(2.0, kArcTolerance);
-    co.AddPaths(paths, joinType(join), C::EndType::Polygon);
-    C::Paths64 res;
-    co.Execute(delta * kScale, res);
-    return fromPaths(res);
+    G::OffsetOptions o;
+    o.join = toLib(join);
+    return fromLib(G::offset(toLib(a), delta, o));
 }
 
+// Round joins get round caps, the others flat ones (ending at the line's
+// ends).
 MultiPolygon buffer(const QPolygonF& line, double width, Join join) {
     if (line.size() < 2 || width <= 0) return {};
-    C::ClipperOffset co(2.0, kArcTolerance);
-    co.AddPath(toPath(line, false), joinType(join), join == Join::Round ? C::EndType::Round : C::EndType::Butt);
-    C::Paths64 res;
-    co.Execute(width / 2 * kScale, res);
-    return fromPaths(res);
+    G::BufferOptions o;
+    o.join = toLib(join);
+    o.end = join == Join::Round ? G::End::Round : G::End::Flat;
+    return fromLib(G::buffer(toLib(line), width / 2, o));
 }
 
-MultiPolygon simplify(const MultiPolygon& a, double tol) {
-    C::Paths64 paths = C::Union(toPaths(a), C::FillRule::NonZero);
-    paths = C::SimplifyPaths(paths, tol * kScale, true);
-    // Simplifying rings independently can make them cross; tidy up.
-    C::Clipper64 c;
-    c.AddSubject(paths);
-    C::Paths64 res;
-    c.Execute(C::ClipType::Union, C::FillRule::NonZero, res);
-    return fromPaths(res);
+MultiPolygon simplify(const MultiPolygon& a, double tol) { return fromLib(G::simplify(toLib(a), tol)); }
+
+QPolygonF simplifyLine(const QPolygonF& line, double tol) {
+    if (line.size() < 3) return line;
+    return fromLib(G::simplify(G::Line(toLib(line)), tol));
 }
 
+// Not the library's simplify: that one runs on Clipper's grid and tidies the
+// result into valid rings, which costs too much for drawing every frame.
 // Split at the first point and the point farthest from it, then
 // Douglas-Peucker on each half.
 QPolygonF simplifyRing(const QPolygonF& closedOrNot, double tol) {
@@ -242,69 +166,23 @@ QPolygonF simplifyRing(const QPolygonF& closedOrNot, double tol) {
     return out.size() >= 3 ? out : ring;
 }
 
-QPolygonF simplifyLine(const QPolygonF& line, double tol) {
-    if (line.size() < 3) return line;
-    const C::Path64 path = C::SimplifyPath(toPath(line, false), tol * kScale, false);
-    QPolygonF out;
-    out.reserve(qsizetype(path.size()));
-    for (const C::Point64& q : path) out.append(QPointF(double(q.x) / kScale, double(q.y) / kScale));
-    return out.size() >= 2 ? out : line;
-}
-
 QPolygonF convexHull(std::vector<QPointF> pts) {
-    // Andrew's monotone chain.
-    std::sort(pts.begin(), pts.end(), [](QPointF a, QPointF b) { return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y()); });
-    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
-    if (pts.size() < 3) return {};
-    auto cross = [](QPointF o, QPointF a, QPointF b) { return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x()); };
-    std::vector<QPointF> h(2 * pts.size());
-    size_t k = 0;
-    for (size_t i = 0; i < pts.size(); ++i) {
-        while (k >= 2 && cross(h[k - 2], h[k - 1], pts[i]) <= 0) --k;
-        h[k++] = pts[i];
-    }
-    for (size_t i = pts.size() - 1, t = k + 1; i-- > 0;) {
-        while (k >= t && cross(h[k - 2], h[k - 1], pts[i]) <= 0) --k;
-        h[k++] = pts[i];
-    }
-    h.resize(k);  // the last point repeats the first: a closed ring
+    G::Shape s;
+    s.points.reserve(pts.size());
+    for (const QPointF& p : pts) s.points.push_back({p.x(), p.y()});
+    const G::Ring h = G::convexHull(s);
+    // The library gives 1 or 2 points (not closed) for collinear input.
     if (h.size() < 4) return {};
-    return QPolygonF(h.begin(), h.end());
+    return fromLib(h);
 }
 
-double ringArea(const QPolygonF& ring) {
-    double s = 0;
-    const qsizetype n = ring.size();
-    for (qsizetype i = 0; i < n; ++i) {
-        const QPointF& p = ring[i];
-        const QPointF& q = ring[(i + 1) % n];
-        s += p.x() * q.y() - q.x() * p.y();
-    }
-    return std::abs(s) / 2;
-}
+double ringArea(const QPolygonF& ring) { return std::abs(G::ringArea(toLib(ring))); }
 
-double area(const MultiPolygon& a) {
-    double s = 0;
-    for (const Polygon& poly : a)
-        for (size_t i = 0; i < poly.size(); ++i) s += i == 0 ? ringArea(poly[i]) : -ringArea(poly[i]);
-    return std::max(s, 0.0);
-}
+double area(const MultiPolygon& a) { return std::max(G::area(toLib(a)), 0.0); }
 
-double length(const QPolygonF& line) {
-    double s = 0;
-    for (qsizetype i = 1; i < line.size(); ++i) s += std::hypot(line[i].x() - line[i - 1].x(), line[i].y() - line[i - 1].y());
-    return s;
-}
+double length(const QPolygonF& line) { return G::length(toLib(line)); }
 
-double perimeter(const MultiPolygon& a) {
-    double s = 0;
-    for (const Polygon& poly : a)
-        for (const QPolygonF& ring : poly) {
-            s += length(ring);
-            if (ring.size() > 1 && ring.first() != ring.last()) s += std::hypot(ring.first().x() - ring.last().x(), ring.first().y() - ring.last().y());
-        }
-    return s;
-}
+double perimeter(const MultiPolygon& a) { return G::perimeter(toLib(a)); }
 
 int vertexCount(const MultiPolygon& a) {
     int n = 0;

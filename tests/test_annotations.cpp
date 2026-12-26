@@ -683,6 +683,19 @@ void TestAnnotations::geometryBooleans() {
     // Sub-pixel coordinates survive (1/256 px).
     const MultiPolygon fine = normalized(squareMp(0.25, 0.5, 10.125));
     QCOMPARE(fine[0][0].boundingRect(), QRectF(0.25, 0.5, 10.125, 10.125));
+
+    // Results are valid: a ring touching itself at a vertex comes back split
+    // there (wsiannotations), with the same area. Two squares meeting at a
+    // corner, drawn as one ring:
+    const MultiPolygon eight{{QPolygonF{{0, 0}, {10, 0}, {10, 10}, {20, 10}, {20, 20}, {10, 20}, {10, 10}, {0, 10}, {0, 0}}}};
+    const MultiPolygon split = normalized(eight);
+    QCOMPARE(split.size(), size_t(2));
+    QCOMPARE(area(split), 200.0);
+    QCOMPARE(vertexCount(split), 8);
+    // A cut that leaves two squares touching at a corner: two polygons.
+    const MultiPolygon cut = subtract(squareMp(0, 0, 20), unite(squareMp(10, 0, 10), squareMp(0, 10, 10)));
+    QCOMPARE(area(cut), 200.0);
+    QCOMPARE(cut.size(), size_t(2));
 }
 
 void TestAnnotations::geometryOffsetSimplify() {

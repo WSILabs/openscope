@@ -1,5 +1,12 @@
-// Polygon geometry on Clipper2: boolean operations (with holes), offsetting,
-// simplification and measurements, in level-0 px.
+// Polygon geometry: boolean operations (with holes), offsetting,
+// simplification and measurements, in level-0 px. The operations are
+// wsiannotations' (wsiannotations/geometry.hpp, on Clipper2), the ones its
+// spec's geometry fixtures test; this keeps openscope's Qt types and adds
+// what's ours (shapes, vertex edits).
+//
+// Results are valid (OGC): a ring that would touch itself at a vertex is
+// split there into simple rings, so a figure eight is two polygons and an
+// inward loop is a hole. The area is the same.
 //
 // A MultiPolygon is the same shape as Feature::parts for an area feature: a
 // list of polygons, each an exterior ring followed by its holes. Rings are
@@ -9,7 +16,7 @@
 //
 // Clipper works on integers: coordinates are scaled by kScale (1/256 px
 // resolution), so results are exact to well below a screen pixel at any
-// zoom we allow (kMaxScale 2).
+// zoom we allow (kMaxScale 2). The library uses the same grid.
 #pragma once
 
 #include <QJsonObject>
