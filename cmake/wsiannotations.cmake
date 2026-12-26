@@ -10,9 +10,9 @@
 # original) is the one our geometry code uses too: the target
 # `clipper2`. Linking a second static copy would clash.
 
-# Release v0.1.5: spec 1.0, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0.
-set(WSIANNOTATIONS_RELEASE "0.1.5")
-set(WSIANNOTATIONS_COMMIT "10521fbb895e72a150dd1ddd3a72bb91b7f0ed21")
+# Release v0.1.6: spec 1.0, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0.
+set(WSIANNOTATIONS_RELEASE "0.1.6")
+set(WSIANNOTATIONS_COMMIT "0c1dbd155af87737dedb79c1d4d3f17c7d99e170")
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
     "Local wsiannotations checkout; empty = fetch ${WSIANNOTATIONS_RELEASE} (${WSIANNOTATIONS_COMMIT})")
