@@ -2,8 +2,7 @@
 // simplification and measurements, in level-0 px. The operations are
 // wsiannotations' (wsiannotations/geometry.hpp, on Clipper2), the ones its
 // spec's geometry fixtures test; this keeps openscope's Qt types and adds
-// what's ours (shapes, vertex edits). buffer is still ours, on Clipper2
-// (WSILabs/wsiannotations#78).
+// what's ours (shapes, vertex edits).
 //
 // Results are valid (OGC): a ring that would touch itself at a vertex is
 // split there into simple rings, so a figure eight is two polygons and an
