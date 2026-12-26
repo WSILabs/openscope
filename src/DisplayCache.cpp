@@ -6,6 +6,11 @@
 #include "Geometry.h"
 #include "clipper2/clipper.h"
 
+// Clipper2 directly, not wsiannotations' clipToRect: blocks are cut while
+// drawing, and clipToRect (a general intersection on 1/256 px doubles, so it
+// normalizes each polygon) took 27-37x as long as RectClip on the
+// displayCache test's shape (36 ms against 1 ms per 1024 px block). Here each
+// simplified ring is cut on its own, on 1/16 px integers, and filled even-odd.
 namespace C = Clipper2Lib;
 
 namespace {
