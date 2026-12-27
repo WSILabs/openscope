@@ -33,6 +33,8 @@
 #include <QTreeWidget>
 #include <numeric>
 #include <QLineEdit>
+#include <QTabWidget>
+#include <QTableWidget>
 #include <QStyleHints>
 #include "AnnotationTools.h"
 #include "Annotations.h"
@@ -50,6 +52,7 @@
 #include "RecentTools.h"
 #include "Slide.h"
 #include "SlideGallery.h"
+#include "SlideInfoDialog.h"
 #include "Tissue.h"
 #include "Sam.h"
 #include "Wand.h"
@@ -169,6 +172,7 @@ private slots:
     void negativeCoordinates();
     void geometryBooleans();
     void recentTools();
+    void slideInfo();
     void geometryOffsetSimplify();
     void operationsCombine();
     void operationsShape();
@@ -668,6 +672,52 @@ void TestAnnotations::recentTools() {
     QCOMPARE(k.offer(C, None), B);
     k.used(A);
     QCOMPARE(k.offer(A, None), C);
+}
+
+// Slide Info: what the file says, in the dialog's tabs and as text.
+void TestAnnotations::slideInfo() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    const SlideDetails d = s->details();
+    QVERIFY(!d.format.isEmpty() && d.format != QLatin1String("unknown"));
+    QCOMPARE(d.levelCompression.size(), s->levels().size());
+    QVERIFY(!d.files.isEmpty());
+    for (const QString& f : d.files) QVERIFY2(QFileInfo(f).isFile(), qPrintable(f));
+    if (d.format == QLatin1String("Aperio SVS")) {
+        QCOMPARE(d.manufacturer, QString("Aperio"));
+        QVERIFY(d.description.startsWith(QLatin1String("Aperio")));
+        QVERIFY(std::any_of(d.properties.begin(), d.properties.end(), [](const auto& p) { return p.first == QLatin1String("aperio.AppMag"); }));
+        QVERIFY(std::any_of(d.associated.begin(), d.associated.end(), [](const auto& a) { return a.type == QLatin1String("label"); }));
+        QCOMPARE(d.files.size(), qsizetype(1));
+    }
+
+    SlideInfoDialog dlg(*s);
+    auto* levels = dlg.findChild<QTableWidget*>("levels");
+    QVERIFY(levels);
+    QCOMPARE(levels->rowCount(), int(s->levels().size()));
+    QVERIFY(dlg.text().contains(QStringLiteral("Format: ") + d.format));
+    QVERIFY(dlg.text().contains(QStringLiteral("Compression ratio: ")));
+    auto* tabs = dlg.findChild<QTabWidget*>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 1 + (d.properties.empty() ? 0 : 1) + int(d.associated.size()));
+    if (!d.properties.empty()) {
+        auto* props = dlg.findChild<QTableWidget*>("properties");
+        auto* filter = dlg.findChild<QLineEdit*>("filter");
+        QVERIFY(props && filter);
+        QCOMPARE(props->rowCount(), int(d.properties.size()));
+        const QString key = d.properties.front().first;
+        filter->setText(key);
+        int shown = 0;
+        for (int i = 0; i < props->rowCount(); ++i) shown += !props->isRowHidden(i);
+        QVERIFY(shown >= 1);
+        QVERIFY(!props->isRowHidden(0));
+        filter->clear();
+        for (int i = 0; i < props->rowCount(); ++i) QVERIFY(!props->isRowHidden(i));
+        QVERIFY(dlg.text().contains(key + QLatin1Char('\t')));
+    }
 }
 
 void TestAnnotations::geometryBooleans() {

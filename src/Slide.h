@@ -4,7 +4,9 @@
 #include <QByteArray>
 #include <QColor>
 #include <QImage>
+#include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <atomic>
@@ -62,6 +64,28 @@ struct DicomSeries {
     bool dominant = false;  // the series opening the folder shows
 };
 
+// What the file says about a slide, beyond what drawing it needs: for Slide
+// Info. Read on demand (Slide::details).
+struct SlideDetails {
+    QString format;       // e.g. "Aperio SVS"
+    QString manufacturer, model, serial;  // the scanner's; "" when not given
+    QStringList software;
+    QString acquired;     // when it was scanned, ISO 8601 as reported; "" if unknown
+    QString description;  // the TIFF image description, as stored; "" if none
+    std::vector<std::pair<QString, QString>> properties;  // the vendor's, by key
+    QStringList levelCompression;  // per level, e.g. "JPEG"
+    std::vector<double> focalPlanes;  // each one's offset from the nominal plane, µm
+    int nominalFocalPlane = 0;
+    struct Associated {
+        QString type;  // "label", "overview", "thumbnail", "macro", ...
+        QSize size;
+        QString compression;
+    };
+    std::vector<Associated> associated;
+    QStringList files;  // the files the slide is read from, absolute
+    int samples = 3, bits = 8;  // per pixel of the default plane: 3 x 8 RGB
+};
+
 class Slide {
 public:
     // Opens `path`; returns nullptr and sets `error` on failure.
@@ -104,6 +128,9 @@ public:
         return true;
     }
     const QByteArray& iccProfile() const { return m_icc; }
+    // Format, scanner, description, vendor properties, compression, focal
+    // planes, associated images and files: what Slide Info shows.
+    SlideDetails details() const;
 
     // Decodes tile (x, y) of `level` to RGBA8 at the level's full tile size.
     // For a fluorescence slide, the composite of its channels as they're
@@ -196,6 +223,7 @@ private:
     double m_magnification = 0, m_mppX = 0, m_mppY = 0;
     int m_defaultRotation = 0;
     bool m_mirax = false;  // its label is stored upside down
+    int m_format = 0;  // WR_FORMAT_*
     bool m_hasOffset = false;
     double m_offsetXnm = 0, m_offsetYnm = 0;
     QByteArray m_icc;
