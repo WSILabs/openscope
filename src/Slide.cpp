@@ -3,6 +3,7 @@
 #include <wsireader.h>
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QPainter>
 #include <QTransform>
@@ -100,6 +101,7 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
         if (error) *error = QStringLiteral("slide has no levels");
         return nullptr;
     }
+    s->m_format = si.format;
     s->m_magnification = si.magnification;
     s->m_mppX = si.mpp_x;
     s->m_mppY = si.mpp_y;
@@ -157,6 +159,113 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     // A gray default plane: a fluorescence slide, one plane per channel.
     if (pi.samples == 1 && !s->openChannels(error)) return nullptr;
     return s;
+}
+
+namespace {
+
+QString formatName(int format) {
+    switch (format) {
+    case WR_FORMAT_SVS: return QStringLiteral("Aperio SVS");
+    case WR_FORMAT_NDPI: return QStringLiteral("Hamamatsu NDPI");
+    case WR_FORMAT_PHILIPS_TIFF: return QStringLiteral("Philips TIFF");
+    case WR_FORMAT_OME_TIFF: return QStringLiteral("OME-TIFF");
+    case WR_FORMAT_BIF: return QStringLiteral("Ventana BIF");
+    case WR_FORMAT_IFE: return QStringLiteral("Iris (IFE)");
+    case WR_FORMAT_GENERIC_TIFF: return QStringLiteral("Tiled TIFF");
+    case WR_FORMAT_LEICA_SCN: return QStringLiteral("Leica SCN");
+    case WR_FORMAT_SZI: return QStringLiteral("SZI");
+    case WR_FORMAT_COG_WSI: return QStringLiteral("COG-WSI (GeoTIFF)");
+    case WR_FORMAT_DICOM: return QStringLiteral("DICOM WSI");
+    case WR_FORMAT_DZI: return QStringLiteral("Deep Zoom (DZI)");
+    case WR_FORMAT_MRXS: return QStringLiteral("3DHISTECH MIRAX (MRXS)");
+    default: return QStringLiteral("unknown");
+    }
+}
+
+// The metadata JSON's compression names ("jpeg", "jp2k", ...) as people
+// know them.
+QString compressionName(const QString& c) {
+    static const std::pair<const char*, const char*> names[] = {
+        {"none", "uncompressed"}, {"jpeg", "JPEG"}, {"jp2k", "JPEG 2000"}, {"lzw", "LZW"}, {"avif", "AVIF"},
+        {"iris", "Iris"}, {"deflate", "Deflate"}, {"webp", "WebP"}, {"jpegxl", "JPEG XL"}, {"htj2k", "HTJ2K"},
+        {"png", "PNG"}, {"bmp", "BMP"}};
+    for (const auto& [key, name] : names)
+        if (c == QLatin1String(key)) return QString::fromLatin1(name);
+    return c.isEmpty() ? QStringLiteral("unknown") : c;
+}
+
+QString jsonText(const QJsonValue& v) {
+    if (v.isString()) return v.toString();
+    if (v.isDouble()) return QString::number(v.toDouble(), 'g', 15);
+    if (v.isBool()) return v.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+    if (v.isArray()) return QString::fromUtf8(QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact));
+    if (v.isObject()) return QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact));
+    return {};
+}
+
+}  // namespace
+
+SlideDetails Slide::details() const {
+    SlideDetails d;
+    d.format = formatName(m_format);
+    QJsonObject meta;
+    size_t n = 0;
+    if (wr_metadata_json(m_handle, nullptr, 0, &n) == WR_OK && n > 0) {  // size query
+        QByteArray buf(qsizetype(n) + 1, '\0');
+        if (wr_metadata_json(m_handle, buf.data(), size_t(buf.size()), &n) == WR_OK) {
+            buf.resize(qsizetype(n));
+            meta = QJsonDocument::fromJson(buf).object();
+        }
+    }
+    const QJsonObject scanner = meta.value(QLatin1String("scanner")).toObject();
+    d.manufacturer = scanner.value(QLatin1String("manufacturer")).toString().trimmed();
+    d.model = scanner.value(QLatin1String("model")).toString().trimmed();
+    d.serial = scanner.value(QLatin1String("serial")).toString().trimmed();
+    for (const QJsonValue& v : scanner.value(QLatin1String("software")).toArray())
+        if (!v.toString().trimmed().isEmpty()) d.software << v.toString().trimmed();
+    if (d.software.isEmpty() && !meta.value(QLatin1String("writer")).toString().trimmed().isEmpty())
+        d.software << meta.value(QLatin1String("writer")).toString().trimmed();
+    d.acquired = meta.value(QLatin1String("acquisition_datetime")).toString();
+    d.description = meta.value(QLatin1String("image_description")).toString();
+    const QJsonObject props = meta.value(QLatin1String("properties")).toObject();
+    for (auto it = props.begin(); it != props.end(); ++it) d.properties.push_back({it.key(), jsonText(it.value())});
+    std::sort(d.properties.begin(), d.properties.end());
+
+    const QJsonArray pyramids = meta.value(QLatin1String("pyramids")).toArray();
+    const QJsonObject p0 = pyramids.isEmpty() ? QJsonObject() : pyramids.at(0).toObject();
+    const QJsonArray levels = p0.isEmpty() ? meta.value(QLatin1String("levels")).toArray() : p0.value(QLatin1String("levels")).toArray();
+    for (const QJsonValue& v : levels) d.levelCompression << compressionName(v.toObject().value(QLatin1String("compression")).toString());
+    for (const QJsonValue& v : p0.value(QLatin1String("focal_planes")).toArray())
+        d.focalPlanes.push_back(v.toObject().value(QLatin1String("offset_microns")).toDouble());
+    d.nominalFocalPlane = p0.value(QLatin1String("nominal_focal_plane")).toInt();
+
+    for (const QJsonValue& v : meta.value(QLatin1String("associated_images")).toArray()) {
+        const QJsonObject o = v.toObject();
+        const QJsonArray size = o.value(QLatin1String("size")).toArray();
+        d.associated.push_back({o.value(QLatin1String("type")).toString(), QSize(size.at(0).toInt(), size.at(1).toInt()),
+                                compressionName(o.value(QLatin1String("compression")).toString())});
+    }
+
+    // Source paths are relative to the path opened (its folder, for a file).
+    const QFileInfo opened(m_path);
+    const QDir base(opened.isDir() ? opened.absoluteFilePath() : opened.absolutePath());
+    int32_t count = 0;
+    if (wr_source_count(m_handle, &count) == WR_OK)
+        for (int32_t i = 0; i < count; ++i) {
+            size_t len = 0;
+            if (wr_source_path(m_handle, i, nullptr, 0, &len) != WR_OK) continue;
+            QByteArray buf(qsizetype(len) + 1, '\0');
+            if (wr_source_path(m_handle, i, buf.data(), size_t(buf.size()), &len) != WR_OK) continue;
+            buf.resize(qsizetype(len));
+            d.files << QDir::cleanPath(base.absoluteFilePath(QString::fromUtf8(buf)));
+        }
+    if (d.files.isEmpty() && opened.isFile()) d.files << opened.absoluteFilePath();
+
+    if (isFluorescence()) {
+        d.samples = 1;
+        d.bits = m_channels[0].bits;
+    }
+    return d;
 }
 
 bool Slide::openChannels(QString* error) {

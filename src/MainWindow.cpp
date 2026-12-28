@@ -58,6 +58,7 @@
 #include "LayerClassPanels.h"
 #include "PropertiesPanel.h"
 #include "ToolOptionsBar.h"
+#include "SlideInfoDialog.h"
 #include "Slide.h"
 #include "TissueDialog.h"
 #include "ViewRotation.h"
@@ -976,67 +977,7 @@ void MainWindow::showInfoFor(const QString& path) {
 }
 
 void MainWindow::showInfo(const Slide& slide) {
-    const Slide* s = &slide;
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Slide Info"));
-    auto* form = new QFormLayout;
-    form->addRow(tr("File:"), new QLabel(QDir::toNativeSeparators(s->path())));
-    form->addRow(tr("Reader:"), new QLabel(QStringLiteral("wsireader (libwsireader)")));
-    form->addRow(tr("Size:"), new QLabel(tr("%1 × %2 px").arg(s->size().width()).arg(s->size().height())));
-    form->addRow(tr("Magnification:"), new QLabel(s->magnification() > 0 ? QStringLiteral("%1×").arg(s->magnification()) : tr("unknown")));
-    form->addRow(tr("Resolution:"), new QLabel(s->mppX() > 0 ? tr("%1 × %2 µm/px").arg(s->mppX(), 0, 'f', 4).arg(s->mppY(), 0, 'f', 4) : tr("unknown")));
-    form->addRow(tr("ICC profile:"), new QLabel(s->iccProfile().isEmpty() ? tr("none")
-                                                    : tr("%1 KB%2").arg(s->iccProfile().size() / 1024).arg(s->colorManaged() ? tr(", applied") : QString())));
-    auto* table = new QTableWidget(int(s->levels().size()), 4);
-    table->setHorizontalHeaderLabels({tr("Level"), tr("Size"), tr("Tile"), tr("Downsample")});
-    table->verticalHeader()->hide();
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    for (int i = 0; i < int(s->levels().size()); ++i) {
-        const LevelInfo& l = s->levels()[i];
-        table->setItem(i, 0, new QTableWidgetItem(QString::number(i)));
-        table->setItem(i, 1, new QTableWidgetItem(QStringLiteral("%1 × %2").arg(l.width).arg(l.height)));
-        table->setItem(i, 2, new QTableWidgetItem(QStringLiteral("%1 × %2").arg(l.tileW).arg(l.tileH)));
-        table->setItem(i, 3, new QTableWidgetItem(QString::number(l.downsample, 'f', 2)));
-    }
-    table->resizeColumnsToContents();
-    // A fluorescence slide's channels, with what the file says of each.
-    QTableWidget* channels = nullptr;
-    if (s->isFluorescence()) {
-        const auto& ch = s->channels();
-        channels = new QTableWidget(int(ch.size()), 5);
-        channels->setObjectName("channels");
-        channels->setHorizontalHeaderLabels({tr("Channel"), tr("Name"), tr("Bits"), tr("Color"), tr("Details")});
-        channels->verticalHeader()->hide();
-        channels->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        channels->horizontalHeader()->setStretchLastSection(true);
-        for (int i = 0; i < int(ch.size()); ++i) {
-            const ChannelInfo& c = ch[size_t(i)];
-            channels->setItem(i, 0, new QTableWidgetItem(QString::number(i + 1)));
-            channels->setItem(i, 1, new QTableWidgetItem(c.name));
-            channels->setItem(i, 2, new QTableWidgetItem(c.bitsStored == c.bits ? QString::number(c.bits) : tr("%1 of %2").arg(c.bitsStored).arg(c.bits)));
-            auto* color = new QTableWidgetItem(c.fileColor.isValid() ? c.fileColor.name() : tr("none"));
-            if (c.fileColor.isValid()) {
-                QPixmap pm(12, 12);
-                pm.fill(c.fileColor);
-                color->setIcon(QIcon(pm));
-            }
-            channels->setItem(i, 3, color);
-            QStringList details;
-            for (const auto& [k, v] : c.properties) details << QStringLiteral("%1: %2").arg(k, v);
-            auto* d = new QTableWidgetItem(details.join(QStringLiteral("; ")));
-            d->setToolTip(details.join(QLatin1Char('\n')));
-            channels->setItem(i, 4, d);
-        }
-        channels->resizeColumnsToContents();
-    }
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    auto* layout = new QVBoxLayout(&dlg);
-    layout->addLayout(form);
-    layout->addWidget(table);
-    if (channels) layout->addWidget(channels, 1);
-    layout->addWidget(buttons);
-    dlg.resize(channels ? 760 : 560, channels ? 620 : 420);
+    SlideInfoDialog dlg(slide, this);
     dlg.exec();
 }
 
