@@ -687,13 +687,10 @@ void TestAnnotations::slideInfo() {
     QVERIFY(!d.files.isEmpty());
     for (const QString& f : d.files) QVERIFY2(QFileInfo(f).isFile(), qPrintable(f));
     if (d.format == QLatin1String("Aperio SVS")) {
-        // Not the manufacturer, and either namespace: wsireader leaves a
-        // GT450 DX file's manufacturer empty and names its properties svs.*
-        // (CMU-2's are aperio.*).
+        // The maker, not "Aperio": a GT450 scan is Leica Biosystems.
+        QVERIFY(!d.manufacturer.isEmpty());
         QVERIFY(d.description.startsWith(QLatin1String("Aperio")));
-        QVERIFY(std::any_of(d.properties.begin(), d.properties.end(), [](const auto& p) {
-            return p.first == QLatin1String("aperio.AppMag") || p.first == QLatin1String("svs.AppMag");
-        }));
+        QVERIFY(std::any_of(d.properties.begin(), d.properties.end(), [](const auto& p) { return p.first == QLatin1String("aperio.AppMag"); }));
         QVERIFY(std::any_of(d.associated.begin(), d.associated.end(), [](const auto& a) { return a.type == QLatin1String("label"); }));
         QCOMPARE(d.files.size(), qsizetype(1));
     }
