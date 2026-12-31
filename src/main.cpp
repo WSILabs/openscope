@@ -142,7 +142,10 @@ int main(int argc, char** argv) {
     if (!bench.isEmpty()) w.setAutosave(false);
     if (!slide.isEmpty()) {
         QString err;
-        if (!w.openSlide(slide, bench.isEmpty() ? nullptr : &err)) {
+        // In the background, unless what follows needs the slide at once.
+        const bool now = !bench.isEmpty() || cli.isSet(annOpt) || cli.isSet(chanOpt) || cli.isSet(viewOpt);
+        if (!now) w.openSlide(slide);
+        else if (!w.openSlideNow(slide, bench.isEmpty() ? nullptr : &err)) {
             if (!bench.isEmpty()) {
                 std::fprintf(stderr, "%s\n", qPrintable(err));
                 return 1;

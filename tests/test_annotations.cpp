@@ -52,6 +52,7 @@
 #include "RecentTools.h"
 #include "Slide.h"
 #include "SlideGallery.h"
+#include "MainWindow.h"
 #include "SlideInfoDialog.h"
 #include "Tissue.h"
 #include "Sam.h"
@@ -134,6 +135,7 @@ private slots:
     void slideFolderScan();
     void slideThumbnail();
     void galleryUsesOpenSlide();
+    void openInBackground();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -3938,6 +3940,32 @@ void TestAnnotations::galleryUsesOpenSlide() {
     QTRY_VERIFY_WITH_TIMEOUT(!cardOf(other).isNull(), 30000);
     QCOMPARE(Slide::openCount(), before + 1);
     QCOMPARE(cardOf(other).size(), cardOf(gallery).size());
+}
+
+// File > Open, the recent slides, a drop: the slide opens off the GUI
+// thread, and only the latest open is shown.
+void TestAnnotations::openInBackground() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    TestSettings settings;
+    MainWindow w;
+    w.setAutosave(false);
+
+    // Returns at once; the slide comes with the event loop.
+    w.openSlide(path);
+    QVERIFY(!w.view()->slide());
+    QTRY_VERIFY_WITH_TIMEOUT(w.view()->slide(), 30000);
+    QCOMPARE(QFileInfo(w.view()->slide()->path()), QFileInfo(path));
+
+    // An open that's overtaken isn't shown: here, by an immediate one.
+    const int opens = Slide::openCount();
+    w.openSlide(path);
+    QVERIFY(w.openSlideNow(path));
+    const Slide* shown = w.view()->slide();
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(30000));  // the background one has finished
+    QTest::qWait(50);                                             // and its result been delivered
+    QCOMPARE(Slide::openCount(), opens + 2);
+    QCOMPARE(w.view()->slide(), shown);
 }
 
 void TestAnnotations::channelsPanel() {
