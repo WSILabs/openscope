@@ -48,10 +48,16 @@ public:
 
     SlideView* view() const { return m_view; }
     AnnotationModel* annotations() const { return m_ann; }
-    // Opens a slide; returns false and shows/returns the error on failure.
-    // The slide joins the open slides (the gallery). A folder of slides
-    // just adds its slides there (see openFolder).
-    bool openSlide(const QString& path, QString* error = nullptr);
+    // Opens a slide in the background and shows it when it's ready; the
+    // window stays responsive meanwhile, and the slide on screen stays until
+    // then. A newer open, or closing the slides, drops it. On failure it
+    // says why. The slide joins the open slides (the gallery). A folder of
+    // slides just adds its slides there (see openFolder).
+    void openSlide(const QString& path);
+    // The same, done before it returns: benchmarks and command-line options
+    // that need the slide at once. Returns false and shows/returns the
+    // error on failure.
+    bool openSlideNow(const QString& path, QString* error = nullptr);
     // Adds the folder's slides to the open slides without showing one.
     void openFolder(const QString& dir);
     // Preferences > Slides > Reopen: the slides open at the last exit (and
@@ -113,6 +119,12 @@ private:
     void updateStatus();
     void startThumbnail();
     void stopThumbnail();
+    // Shows a slide just opened (openSlide, openSlideNow).
+    void showSlide(const QString& path, std::shared_ptr<Slide> s);
+    // A background open has finished: shown if it's still the latest.
+    void openFinished(quint64 generation, const QString& path, std::shared_ptr<Slide> s, const QString& error);
+    // Drops a background open still running (it won't be shown).
+    void cancelOpen();
     // Saves the shown slide's channel display if an edit is waiting.
     void flushChannels();
     void buildAnnotationUi();
@@ -195,4 +207,8 @@ private:
     QPointF m_cursor;
     std::thread m_thumbThread;
     std::shared_ptr<std::atomic<bool>> m_thumbCancel;
+    // Background opens: each takes the next generation; only the latest is
+    // shown. m_opening is its path while it runs, else empty.
+    quint64 m_openGeneration = 0;
+    QString m_opening;
 };

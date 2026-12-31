@@ -246,6 +246,7 @@ MainWindow::MainWindow() {
         openSlide(path);
     });
     connect(m_gallery, &SlideGallery::closeRequested, this, [this](const QString& path) {
+        if (!m_opening.isEmpty() && QFileInfo(m_opening) == QFileInfo(path)) cancelOpen();  // closed while it opens
         const Slide* s = m_view->slide();
         if (s && QFileInfo(s->path()) == QFileInfo(path)) closeSlide();
         else m_gallery->removeSlide(path);
@@ -473,22 +474,70 @@ void MainWindow::stepSlide(int step) {
     openSlide(path);
 }
 
-bool MainWindow::openSlide(const QString& path, QString* error) {
+void MainWindow::openSlide(const QString& path) {
     // A folder of slides (not a slide stored as a folder): add them, once
     // they're found (openFolder).
     if (!m_benchLayout && QFileInfo(path).isDir() && !slidefolder::isSlideFolder(path)) {
         openFolder(path);
+        return;
+    }
+    // Opening can take seconds (a DICOM level without an offset table is
+    // indexed by reading every frame's header, and a file that isn't in the
+    // disk cache comes from the drive): off the GUI thread.
+    const quint64 generation = ++m_openGeneration;
+    if (m_opening.isEmpty()) QGuiApplication::setOverrideCursor(Qt::BusyCursor);
+    m_opening = path;
+    statusBar()->showMessage(tr("Opening %1…").arg(QFileInfo(path).fileName()));
+    QPointer<MainWindow> self(this);
+    QThreadPool::globalInstance()->start([self, generation, path] {
+        QString err;
+        std::shared_ptr<Slide> s = Slide::open(path, &err);
+        QMetaObject::invokeMethod(qApp, [self, generation, path, s, err] {
+            if (self) self->openFinished(generation, path, s, err);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::openFinished(quint64 generation, const QString& path, std::shared_ptr<Slide> s, const QString& error) {
+    if (generation != m_openGeneration) return;  // a newer open, or canceled: dropped
+    m_opening.clear();
+    QGuiApplication::restoreOverrideCursor();
+    statusBar()->clearMessage();
+    if (!s) {
+        QMessageBox::warning(this, tr("Couldn't open slide"), QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), error));
+        return;
+    }
+    showSlide(path, std::move(s));
+}
+
+void MainWindow::cancelOpen() {
+    if (m_opening.isEmpty()) return;
+    ++m_openGeneration;
+    m_opening.clear();
+    QGuiApplication::restoreOverrideCursor();
+    statusBar()->clearMessage();
+}
+
+bool MainWindow::openSlideNow(const QString& path, QString* error) {
+    if (!m_benchLayout && QFileInfo(path).isDir() && !slidefolder::isSlideFolder(path)) {
+        openFolder(path);
         return true;
     }
-    flushAutosave();
-    flushChannels();
+    cancelOpen();
     QString err;
-    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    std::shared_ptr<Slide> s = Slide::open(path, &err);
     if (!s) {
         if (error) *error = err;
         else QMessageBox::warning(this, tr("Couldn't open slide"), QStringLiteral("%1\n\n%2").arg(QDir::toNativeSeparators(path), err));
         return false;
     }
+    showSlide(path, std::move(s));
+    return true;
+}
+
+void MainWindow::showSlide(const QString& path, std::shared_ptr<Slide> s) {
+    flushAutosave();
+    flushChannels();
     stopThumbnail();
     rememberView();
     if (m_colorAct->isChecked()) s->setColorManagement(true);
@@ -544,7 +593,6 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     if (!m_benchLayout) addRecentSlide(path);
     startThumbnail();
     updateStatus();
-    return true;
 }
 
 // ---- recent slides ------------------------------------------------------------
@@ -614,6 +662,7 @@ void MainWindow::closeSlide() {
 }
 
 void MainWindow::closeShownSlide(bool showNext) {
+    cancelOpen();  // one still opening isn't shown in its place
     // The slide after it in the gallery takes its place (or the one before,
     // for the last), as closing a browser tab does.
     QString next;
