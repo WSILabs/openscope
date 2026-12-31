@@ -90,6 +90,8 @@ class Slide {
 public:
     // Opens `path`; returns nullptr and sets `error` on failure.
     static std::unique_ptr<Slide> open(const QString& path, QString* error);
+    // How many times open() has been called (tests: a slide opened once).
+    static int openCount();
     // The DICOM whole-slide series among the files directly in folder `path`
     // (found by their DICM preamble, whatever their names), or, for one
     // DICOM file, its own series. Empty if there are none or `path` isn't

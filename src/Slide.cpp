@@ -78,7 +78,14 @@ void Slide::readSlideCenterOffset() {
     m_hasOffset = hasX && hasY;
 }
 
+namespace {
+std::atomic<int> g_openCount{0};
+}
+
+int Slide::openCount() { return g_openCount.load(); }
+
 std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
+    ++g_openCount;
     std::unique_ptr<Slide> s(new Slide);
     QByteArray p = path.toUtf8();
     wr_slide h = 0;

@@ -129,7 +129,7 @@ SlideView::~SlideView() {
 
 // ---- slide and view state -------------------------------------------------
 
-void SlideView::setSlide(std::unique_ptr<Slide> slide) {
+void SlideView::setSlide(std::shared_ptr<Slide> slide) {
     emit slideAboutToChange();
     stopMotion();
     m_atFit = false;
