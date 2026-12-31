@@ -25,6 +25,7 @@ class QLineEdit;
 class QListView;
 class QMainWindow;
 class QSortFilterProxyModel;
+class Slide;
 class QStackedWidget;
 class QStandardItemModel;
 class QStandardItem;
@@ -56,8 +57,9 @@ public:
     ~SlideGallery() override;
 
     // Adds slides to the end of the list (ones already listed are skipped);
-    // returns how many were new.
-    int addSlides(const QStringList& paths);
+    // returns how many were new. `open`, a slide already open (the one on
+    // screen), gives its card without opening the file again.
+    int addSlides(const QStringList& paths, std::shared_ptr<const Slide> open = {});
     void removeSlide(const QString& path);
     void clear();
     QStringList slides() const;  // in list order
@@ -97,7 +99,7 @@ protected:
     bool eventFilter(QObject* o, QEvent* e) override;
 
 private:
-    void load(const QString& path);
+    void load(const QString& path, std::shared_ptr<const Slide> open = {});
     void updateTitle();
     void updateToolTip(QStandardItem* item);  // path, saved annotations, ICC profile
     void refreshHover();  // the card now under the mouse, without waiting for a move

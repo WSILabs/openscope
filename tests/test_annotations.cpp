@@ -133,6 +133,7 @@ private slots:
     void snapshotDialog();
     void slideFolderScan();
     void slideThumbnail();
+    void galleryUsesOpenSlide();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -3909,6 +3910,34 @@ void TestAnnotations::galleryChannelThumbnails() {
     gallery.setThumbnail(path, blue);
     QCOMPARE(thumb(), blue);
     gallery.setThumbnail(QStringLiteral("C:/not/in/the/gallery.svs"), blue);  // ignored
+}
+
+// The slide on screen gives its Gallery card without being opened again;
+// any other slide is opened for its card.
+void TestAnnotations::galleryUsesOpenSlide() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    QString err;
+    std::shared_ptr<Slide> shown = Slide::open(path, &err);
+    QVERIFY2(shown, qPrintable(err));
+    const int thumbRole = Qt::UserRole + 2;  // SlideGallery's ThumbRole
+    auto cardOf = [&](SlideGallery& g) {
+        auto* list = g.findChild<QAbstractItemView*>();
+        return list && list->model()->rowCount() ? list->model()->index(0, 0).data(thumbRole).value<QImage>() : QImage();
+    };
+
+    const int before = Slide::openCount();
+    SlideGallery gallery;
+    QCOMPARE(gallery.addSlides({path}, shown), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!cardOf(gallery).isNull(), 30000);
+    QCOMPARE(Slide::openCount(), before);
+
+    // Without one, the card's slide is opened for it, once.
+    SlideGallery other;
+    QCOMPARE(other.addSlides({path}, std::shared_ptr<const Slide>()), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(!cardOf(other).isNull(), 30000);
+    QCOMPARE(Slide::openCount(), before + 1);
+    QCOMPARE(cardOf(other).size(), cardOf(gallery).size());
 }
 
 void TestAnnotations::channelsPanel() {

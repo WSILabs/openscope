@@ -412,7 +412,7 @@ void SlideGallery::updateTitle() {
                              : tr("No slides open. Open slides (Ctrl+O) or a folder of them (Ctrl+Shift+O), or drop them on the window."));
 }
 
-int SlideGallery::addSlides(const QStringList& paths) {
+int SlideGallery::addSlides(const QStringList& paths, std::shared_ptr<const Slide> open) {
     int added = 0;
     for (const QString& p : paths) {
         const QString path = normPath(p);
@@ -429,7 +429,7 @@ int SlideGallery::addSlides(const QStringList& paths) {
         item->setToolTip(QDir::toNativeSeparators(path));
         m_model->appendRow(item);
         m_items.insert(path.toLower(), item);
-        load(path);
+        load(path, open && normPath(open->path()).compare(path, Qt::CaseInsensitive) == 0 ? open : nullptr);
         ++added;
     }
     if (added) updateTitle();
@@ -490,25 +490,33 @@ void SlideGallery::reload(const QString& slidePath) {
     if (m_items.contains(normPath(slidePath).toLower())) load(normPath(slidePath));
 }
 
-void SlideGallery::load(const QString& path) {
+void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) {
     auto cancel = m_cancel;
     QPointer<SlideGallery> self(this);
     const bool colorManaged = m_colorManaged;
-    m_pool->start([self, cancel, path, colorManaged] {
+    m_pool->start([self, cancel, path, colorManaged, open] {
         if (*cancel) return;
         QString err;
         QImage label, thumb;
         bool ok = false;
         bool icc = false;
         const QString key = autosave::slideKey(path);
-        if (std::unique_ptr<Slide> s = Slide::open(path, &err)) {
+        // The slide on screen is read as it is: its color management and
+        // channels are already the view's. Any other is opened here.
+        std::shared_ptr<const Slide> s = open;
+        if (!s) {
+            if (std::unique_ptr<Slide> mine = Slide::open(path, &err)) {
+                mine->setColorManagement(colorManaged);
+                // A fluorescence slide: its channels as last shown (saved
+                // per slide), else wsireader's defaults.
+                if (mine->isFluorescence()) channelsettings::restore(key, *mine);
+                s = std::move(mine);
+            }
+        }
+        if (s) {
             ok = true;
             icc = !s->iccProfile().isEmpty();
-            s->setColorManagement(colorManaged);
             if (!*cancel) label = uprightLabel(*s, kReadLabel);
-            // A fluorescence slide: its channels as last shown (saved per
-            // slide), else wsireader's defaults.
-            if (s->isFluorescence()) channelsettings::restore(key, *s);
             if (!*cancel) thumb = s->isFluorescence() ? s->compositeImage(kReadThumb) : s->thumbnailImage(kReadThumb, cancel.get());
             // Turned as the slide is shown (View > Rotate).
             const int rot = viewrotation::forSlide(key, s->defaultRotation());

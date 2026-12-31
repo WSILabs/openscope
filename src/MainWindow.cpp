@@ -538,7 +538,7 @@ bool MainWindow::openSlide(const QString& path, QString* error) {
     // Nothing saved for it yet: the annotations a vendor's app left beside it.
     if (!saved && !m_benchLayout && m_sidecarAct->isChecked()) loadSidecars(path);
     setWindowTitle(tr("OpenScope — %1").arg(QFileInfo(path).fileName()));
-    if (!m_benchLayout) m_gallery->addSlides({path});
+    if (!m_benchLayout) m_gallery->addSlides({path}, m_view->sharedSlide());
     m_gallery->setCurrent(path);
     setWindowTitle(tr("OpenScope — %1").arg(m_gallery->displayName(path)));
     if (!m_benchLayout) addRecentSlide(path);

@@ -75,8 +75,11 @@ public:
     ~SlideView() override;
 
     // Takes ownership; nullptr closes the current slide.
-    void setSlide(std::unique_ptr<Slide> slide);
+    void setSlide(std::shared_ptr<Slide> slide);
     Slide* slide() const { return m_slide.get(); }
+    // Shared, so a Gallery card can be read from it without opening the
+    // file again; it stays open until that's done.
+    std::shared_ptr<Slide> sharedSlide() const { return m_slide; }
 
     Viewport viewport() const { return m_view; }
     bool atFit() const { return m_atFit; }  // fitted, and refits as the window resizes
@@ -263,7 +266,7 @@ private:
     bool appendChannelDraws(const TileKey& k, const float rect[4], const float uv[2], std::vector<Draw>* draws);
     QRhiShaderResourceBindings* channelBindings(const TileKey& pos, int batch, const std::array<QRhiTexture*, 4>& tex);
 
-    std::unique_ptr<Slide> m_slide;
+    std::shared_ptr<Slide> m_slide;
     std::unique_ptr<TileLoader> m_loader;
     Viewport m_view;
     std::optional<int> m_lastTarget;
