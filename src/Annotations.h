@@ -1,7 +1,7 @@
 // Annotation model: GeoJSON features in level-0 pixel coordinates, grouped
 // in layers, with a uniform-grid spatial index and undoable edits.
 //
-// The document is wsiannotations' canonical model, spec 1.0 (its model.md):
+// The document is wsiannotations' canonical model, spec 1.1 (its model.md):
 // wsi-viewer's layer list plus a class list, colors "#rrggbb". Files in other
 // formats (GeoJSON, QuPath, Aperio, NDPA, ASAP, ...) are read and written
 // through the library (AnnotationIO). A class's color lives only in the class
@@ -250,7 +250,7 @@ public:
     // Writes the document as `format`; what the format couldn't hold goes
     // to `drops`.
     bool exportFile(const QString& path, annio::Format format, QString* error, QList<annio::Note>* drops = nullptr) const;
-    // The canonical document (spec 1.0): everything we model and everything
+    // The canonical document (spec 1.1): everything we model and everything
     // we kept, so autosave uses it too.
     QJsonObject layersJson() const;
 

@@ -1,4 +1,4 @@
-# wsiannotations: annotation file I/O (the canonical model, spec 1.0, and the
+# wsiannotations: annotation file I/O (the canonical model, spec 1.1, and the
 # vendor formats), linked as its C++ library, wsiannotations_core
 # (https://github.com/WSILabs/wsiannotations). Configure fetches the pinned
 # commit with git; the repository is public, so no credentials are needed.
@@ -10,9 +10,10 @@
 # original) is the one our geometry code uses too: the target
 # `clipper2`. Linking a second static copy would clash.
 
-# Release v0.1.6: spec 1.0, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0.
-set(WSIANNOTATIONS_RELEASE "0.1.6")
-set(WSIANNOTATIONS_COMMIT "0c1dbd155af87737dedb79c1d4d3f17c7d99e170")
+# Release v0.1.8: spec 1.1, PolyForm Noncommercial 1.0.0, Clipper2 3.0.0.
+set(WSIANNOTATIONS_RELEASE "0.1.8")
+set(WSIANNOTATIONS_COMMIT "ce6498bc0d3566b8f94ac1969664c5022540f154")
+set(WSIANNOTATIONS_SPEC "1.1")  # the spec version it writes (kSpecVersion)
 
 set(WSIANNOTATIONS_SOURCE_DIR "" CACHE PATH
     "Local wsiannotations checkout; empty = fetch ${WSIANNOTATIONS_RELEASE} (${WSIANNOTATIONS_COMMIT})")
@@ -56,7 +57,7 @@ endforeach()
 if(WSIANNOTATIONS_SOURCE_DIR)
     file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_SOURCE_DIR} (local checkout)\n")
 else()
-    file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_RELEASE} (${WSIANNOTATIONS_COMMIT}, spec 1.0)\n")
+    file(WRITE "${_wa_lic}/VERSION" "${WSIANNOTATIONS_RELEASE} (${WSIANNOTATIONS_COMMIT}, spec ${WSIANNOTATIONS_SPEC})\n")
 endif()
 
 # The library's conformance corpus, for the tests.
