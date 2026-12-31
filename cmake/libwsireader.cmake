@@ -10,18 +10,18 @@
 # library to ship: .dll, .dylib or .so), and stages the archive's LICENSE, NOTICE and licenses/ in
 # <build>/libwsireader-licenses, with its version in VERSION, for package.sh.
 
-set(LIBWSIREADER_VERSION "v0.102.0")
+set(LIBWSIREADER_VERSION "v0.103.0")
 if(WIN32)
     set(_wr_asset "windows-x86_64.zip")
-    set(LIBWSIREADER_SHA256 "910d6d36dc26205c7af8ce71ca1f3af6620e008ec5062c601877ec688f5676b8")
+    set(LIBWSIREADER_SHA256 "638d98638ed1f983c54df77dbe5902f2c77df7a5934dda32634cdb7e7585706e")
     set(_wr_lib "bin/libwsireader.dll")
 elseif(APPLE)
     set(_wr_asset "macos-arm64.tar.gz")
-    set(LIBWSIREADER_SHA256 "8d6814139323d74bf4c8d0ccb0ad4649239daf53da5f99c4cf73bc74a380cf6e")
+    set(LIBWSIREADER_SHA256 "5e3c487677be2071a5ff0a73ce8c9569de6879863c2608e6e7fb0d66ad317914")
     set(_wr_lib "lib/libwsireader.dylib")
 else()
     set(_wr_asset "linux-x86_64.tar.gz")
-    set(LIBWSIREADER_SHA256 "7a440b3294660cdb14102a1739c2526fb3167d9482039bcd4b015b40d3cc907d")
+    set(LIBWSIREADER_SHA256 "d3acad865b4118e6fcfa59a37413915f064be5b0274b1f05256493eb2e1c0027")
     set(_wr_lib "lib/libwsireader.so")
 endif()
 
