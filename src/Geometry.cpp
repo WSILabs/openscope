@@ -299,6 +299,7 @@ QPolygonF rectRing(const QRectF& r) { return {r.topLeft(), r.topRight(), r.botto
 void dropShapeHints(QJsonObject& props) {
     props.remove(QStringLiteral("radius"));
     props.remove(QStringLiteral("shape"));
+    props.remove(QStringLiteral("angle"));  // spec 1.1: a turned shape's
 }
 
 }  // namespace geom

@@ -109,7 +109,8 @@ QPolygonF ellipseRing(QPointF c, double rx, double ry);
 // The box of the ellipse an ellipseRing stands for (center +- rx, ry).
 QRectF ellipseBox(const QPolygonF& ring);
 QPolygonF rectRing(const QRectF& r);
-// Shape hints: "radius" marks a circle; "shape" is "square" or "ellipse".
+// Shape hints: "radius" marks a circle; "shape" is "square" or "ellipse";
+// "angle" (spec 1.1) says how far an ellipse, rectangle or square is turned.
 // They're checked against the geometry when read, and dropped when an edit
 // makes the shape a plain polygon.
 void dropShapeHints(QJsonObject& props);

@@ -17,7 +17,7 @@ Goals: maximum viewing performance, and annotations that don't fight us.
 - **Annotations** (`Annotations`, `AnnotationTools`): GeoJSON features in
   level-0 pixels, in layers, with a uniform-grid spatial index and undo
   (QUndoStack). The document is the canonical model of
-  [wsiannotations](https://github.com/WSILabs/wsiannotations) (spec 1.0:
+  [wsiannotations](https://github.com/WSILabs/wsiannotations) (spec 1.1:
   wsi-viewer's layer file plus a class list), and files go through that
   library (`AnnotationIO`): it reads canonical JSON, GeoJSON, QuPath, Aperio
   ImageScope, HALO, ASAP, BioImagene, HistomicsTK, Hamamatsu NDPA and DICOM

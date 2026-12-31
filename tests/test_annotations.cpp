@@ -160,6 +160,7 @@ private slots:
     void wsiViewerRoundTrip();
     void rejectsNonGeoJson();
     void keepsUnknownKeys();
+    void turnedShapeHint();
     void classWithoutColor();
     void aperioRoundTrip();
     void ndpaNeedsSlide();
@@ -401,7 +402,7 @@ void TestAnnotations::keepsUnknownKeys() {
         QCOMPARE(l["labNotes"].toString(), QString("kept"));
     };
     check(m.layersJson());  // what autosave writes
-    QCOMPARE(m.layersJson()["wsiAnnotations"].toObject()["version"].toString(), QString("1.0"));
+    QCOMPARE(m.layersJson()["wsiAnnotations"].toObject()["version"].toString(), QString("1.1"));
     QList<annio::Note> drops;
     QVERIFY2(m.exportFile(dir.filePath("out.json"), annio::Format::Json, &err, &drops), qPrintable(err));
     QVERIFY2(drops.isEmpty(), qPrintable(annio::details(drops)));
@@ -412,6 +413,52 @@ void TestAnnotations::keepsUnknownKeys() {
     check(m.layersJson());
     m.clear();
     QVERIFY(!m.layersJson().contains("project"));
+}
+
+// Spec 1.1's angle hint: a turned rectangle keeps it through import and
+// export (HistomicsTK writes it turned), and loses it with the other hints
+// when an edit makes it a plain polygon.
+void TestAnnotations::turnedShapeHint() {
+    // 200 x 100, centered on (1000, 1000), turned 30 degrees; its first side along the angle.
+    const double t = 30 * 3.14159265358979323846 / 180, c = std::cos(t), s = std::sin(t);
+    QJsonArray ring;
+    for (const auto& [a, b] : {std::pair{-100.0, -50.0}, {100.0, -50.0}, {100.0, 50.0}, {-100.0, 50.0}, {-100.0, -50.0}})
+        ring.append(QJsonArray{1000 + a * c - b * s, 1000 + a * s + b * c});
+    const QJsonObject feature{{"type", "Feature"},
+                              {"geometry", QJsonObject{{"type", "Polygon"}, {"coordinates", wrap(ring)}}},
+                              {"properties", QJsonObject{{"angle", 30}}}};
+    const QJsonObject doc{{"wsiAnnotations", QJsonObject{{"version", "1.1"}}},
+                          {"layers", QJsonArray{QJsonObject{{"id", "a"}, {"name", "A"},
+                                                            {"features", QJsonObject{{"type", "FeatureCollection"},
+                                                                                     {"features", QJsonArray{feature}}}}}}}};
+    QTemporaryDir dir;
+    AnnotationModel m;
+    QString err;
+    QVERIFY2(m.importFile(writeFile(dir, "in.json", QJsonDocument(doc)), &err), qPrintable(err));
+    QCOMPARE(m.layers()[0].features.size(), size_t(1));
+    const FeatureId id = m.layers()[0].features[0];
+    const Feature f = *m.feature(id);
+    QCOMPARE(f.properties["angle"].toDouble(), 30.0);
+    QCOMPARE(m.layersJson()["wsiAnnotations"].toObject()["version"].toString(), QString("1.1"));
+
+    // HistomicsTK has turned rectangles: written as one, turned.
+    auto histomicsElement = [&](const QString& name) {
+        QList<annio::Note> drops;
+        if (!m.exportFile(dir.filePath(name), annio::Format::Histomicstk, &err, &drops)) return QJsonObject();
+        const QJsonDocument d = readFile(dir.filePath(name));
+        const QJsonArray els = d.array()[0].toObject()["elements"].toArray();  // one annotation per layer
+        return els.isEmpty() ? QJsonObject() : els[0].toObject();
+    };
+    const QJsonObject turned = histomicsElement("turned.json");
+    QCOMPARE(turned["type"].toString(), QString("rectangle"));
+    QVERIFY2(qAbs(turned["rotation"].toDouble() - t) < 1e-6, qPrintable(QJsonDocument(turned).toJson(QJsonDocument::Compact)));
+
+    // Made a plain polygon, it loses the angle and is written as a polygon.
+    Feature plain = f;
+    geom::dropShapeHints(plain.properties);
+    QVERIFY(!plain.properties.contains("angle"));
+    m.modify(id, plain, "plain");
+    QCOMPARE(histomicsElement("plain.json")["type"].toString(), QString("polyline"));
 }
 
 // A class may have no color: its shapes take their layer's, and it's

@@ -14,6 +14,8 @@
 #include <cmath>
 #include <random>
 
+#include "wsiannotations/document.hpp"
+
 // ---- Feature --------------------------------------------------------------
 
 Feature::Kind Feature::kind() const {
@@ -1220,7 +1222,7 @@ QJsonObject AnnotationModel::layersJson() const {
     }
 
     QJsonObject doc = m_docExtra;
-    doc[QStringLiteral("wsiAnnotations")] = QJsonObject{{QStringLiteral("version"), QStringLiteral("1.0")}};
+    doc[QStringLiteral("wsiAnnotations")] = QJsonObject{{QStringLiteral("version"), QString::fromLatin1(wsiannotations::kSpecVersion)}};
     doc[QStringLiteral("layers")] = layers;
     // The slide's class list (order, colors, hidden ones), when it has one.
     if (!m_classes.empty()) {
