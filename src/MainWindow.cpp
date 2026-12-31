@@ -355,6 +355,7 @@ MainWindow::MainWindow() {
 
 MainWindow::~MainWindow() {
     stopThumbnail();
+    stopIndexing();
     // The view goes after the probe and the panel (children are deleted in
     // order) and announces it: let go of the slide now, and stop listening.
     disconnect(m_view, &SlideView::slideAboutToChange, this, nullptr);
@@ -549,6 +550,7 @@ void MainWindow::showSlide(const QString& path, std::shared_ptr<Slide> s) {
     flushAutosave();
     flushChannels();
     stopThumbnail();
+    stopIndexing();
     rememberView();
     if (m_colorAct->isChecked()) s->setColorManagement(true);
     m_ann->clear();
@@ -602,6 +604,8 @@ void MainWindow::showSlide(const QString& path, std::shared_ptr<Slide> s) {
     setWindowTitle(tr("OpenScope — %1").arg(m_gallery->displayName(path)));
     if (!m_benchLayout) addRecentSlide(path);
     startThumbnail();
+    // Not in benchmarks: their timings stay comparable with earlier runs.
+    if (!m_benchLayout) startIndexing();
     updateStatus();
 }
 
@@ -673,6 +677,7 @@ void MainWindow::closeSlide() {
 
 void MainWindow::closeShownSlide(bool showNext) {
     cancelOpen();  // one still opening isn't shown in its place
+    stopIndexing();
     // The slide after it in the gallery takes its place (or the one before,
     // for the last), as closing a browser tab does.
     QString next;
@@ -1098,6 +1103,22 @@ void MainWindow::flushChannels() {
     if (!m_channelsTimer || !m_channelsTimer->isActive()) return;
     m_channelsTimer->stop();
     if (const Slide* s = m_view->slide()) channelsettings::save(m_slideKey, *s);
+}
+
+void MainWindow::startIndexing() {
+    stopIndexing();
+    const std::shared_ptr<Slide> slide = m_view->sharedSlide();
+    if (!slide) return;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_indexCancel = cancel;
+    // Holds the slide only while it runs; a slide closed meanwhile is let go
+    // after the level being indexed.
+    QThreadPool::globalInstance()->start([slide, cancel] { slide->indexLevels(cancel.get()); });
+}
+
+void MainWindow::stopIndexing() {
+    if (m_indexCancel) *m_indexCancel = true;
+    m_indexCancel.reset();
 }
 
 void MainWindow::stopThumbnail() {

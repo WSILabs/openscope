@@ -146,6 +146,17 @@ public:
     // shown. Thread-safe. Null (and `error` set) on failure.
     QImage readRegion(int level, const QRect& rect, QString* error = nullptr) const;
 
+    // Finds where every level's tiles are in the file now, coarsest level
+    // first, so that zooming in never waits for it. Only DICOM levels with
+    // no offset table need this; wsireader otherwise does it on the level's
+    // first tile read (0.6 s for 116,000 frames, longer from a slow disk).
+    // It does each level once, also when a tile read does it at the same
+    // time. Stops between levels once `cancel` is set. Thread-safe; slow, so
+    // call it off the GUI thread.
+    void indexLevels(const std::atomic<bool>* cancel = nullptr) const;
+    // indexLevels has finished (tests).
+    bool levelsIndexed() const { return m_indexed; }
+
     // ---- fluorescence channels ----
     // A fluorescence slide: its pyramid's planes are gray channels (8- or
     // 16-bit) rather than one RGB plane. Brightfield slides have none.
@@ -233,6 +244,7 @@ private:
     bool m_cmAvailable = false;              // ... and a profile in the slide
     bool m_cmChecked = false;                // wr_srgb_check has run (on first use)
     std::atomic<bool> m_colorManaged{false};  // pyramid decodes; read by decode threads
+    mutable std::atomic<bool> m_indexed{false};  // indexLevels has finished
     std::atomic<bool> m_cmWanted{false};      // associated images (their own profiles)
 };
 

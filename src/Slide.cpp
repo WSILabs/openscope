@@ -482,6 +482,27 @@ Slide::~Slide() {
     if (m_handle) wr_close(m_handle);
 }
 
+void Slide::indexLevels(const std::atomic<bool>* cancel) const {
+    if (m_format == WR_FORMAT_DICOM) {
+        // Asking for a level's tile bound makes wsireader index it.
+        const auto index = [cancel](uint64_t level) {
+            if (cancel && cancel->load()) return false;
+            uint64_t bound = 0;
+            wr_level_tile_max_bytes(level, &bound);
+            return true;
+        };
+        for (int i = int(m_levels.size()) - 1; i >= 0; --i) {
+            if (isFluorescence()) {
+                for (const std::vector<uint64_t>& channel : m_channelLevels)
+                    if (size_t(i) < channel.size() && !index(channel[size_t(i)])) return;
+            } else if (!index(m_levels[i].handle)) {
+                return;
+            }
+        }
+    }
+    m_indexed = true;
+}
+
 QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
     const LevelInfo& l = m_levels[level];
     if (isFluorescence()) {
