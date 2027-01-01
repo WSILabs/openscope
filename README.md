@@ -384,10 +384,9 @@ and holes under "Fill holes" filled ("All" keeps only outer borders). Fat is
 the glass's color inside its cells, so it's found by its septa, with the cells
 filled as holes; large fat lobules need a larger hole size or "All". A preview
 shows the result as the settings change.
-Extract Region (File menu, Ctrl+Shift+E, or the crop tool, X) writes part of
-the slide as a new slide file, as Aperio ImageScope's Extract Region does:
-drag a rectangle (with shapes selected, the menu uses their bounds instead),
-then pick the size (100% down to 6.25%), the format (SVS, TIFF,
+Extract Region (the crop tool on the main toolbar, X) writes part of the
+slide as a new slide file, as Aperio ImageScope's Extract Region does: drag a
+rectangle, then pick the size (100% down to 6.25%), the format (SVS, TIFF,
 OME-TIFF, COG-WSI, DICOM, DZI/SZI, BIF, IFE, or a flat JPEG, PNG or TIFF
 image) and its compression, quality and tile size. Where the target can hold
 the slide's own tiles, they're copied untouched (lossless) and the region
@@ -407,6 +406,8 @@ choices come from its `capabilities --json`, and it runs with JSON progress
 and can be canceled, leaving nothing behind. Waiting on wsitools: scaling a
 slide by any percent (#136) and turning a MIRAX slide's pixels (#138;
 OpenScope remembers to show its extract turned).
+File → Convert Slide is the same dialog for the whole slide: no rectangle, no
+flat images; another format, compression or size, with the same options.
 Snapshot (File menu, Ctrl+Shift+S, or the camera on the main toolbar) saves
 a picture of the view, as on screen, or of the whole slide at a size you
 pick (each size listed with its pixels and magnification), as PNG, JPEG or

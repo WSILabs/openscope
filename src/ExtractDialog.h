@@ -1,4 +1,4 @@
-// File > Extract Region (issue #9): the dialog, laid out like Aperio
+// Extract Region (issue #9) and File > Convert Slide: the dialog, laid out like Aperio
 // ImageScope's Extract Image Region. It stays open (modeless) while the
 // slide's rectangle is shown on the view, and runs the job itself, with
 // progress and Cancel. The work is wsitools' (Extract.h).
@@ -40,13 +40,23 @@ public:
     };
     static Source sourceOf(const Slide& s, int viewRotation);
 
-    // `annotations`: the slide's, read when Extract is pressed.
-    ExtractDialog(const Source& src, QRect region, const AnnotationModel* annotations, QWidget* parent = nullptr);
+    // Region: Extract Region, a rectangle of the slide (the toolbar's tool).
+    // WholeSlide: File > Convert Slide, the same without the rectangle: the
+    // whole slide into another format or size, with no region to set or
+    // outline on the view, and no flat images (a whole slide rarely fits in
+    // one).
+    enum class Mode { Region, WholeSlide };
+    // `annotations`: the slide's, read when Extract is pressed. `region` is
+    // ignored for WholeSlide.
+    ExtractDialog(const Source& src, QRect region, const AnnotationModel* annotations, QWidget* parent = nullptr,
+                  Mode mode = Mode::Region);
     ~ExtractDialog() override;
 
     const QString& slidePath() const { return m_src.path; }
+    Mode mode() const { return m_mode; }
     bool running() const;
-    // A new rectangle from the view (the tool, or the menu with a selection).
+    // A new rectangle from the view (the tool). WholeSlide keeps the whole
+    // slide.
     void setRegion(QRect r);
     // The view moved on to another slide: its annotations aren't this one's.
     void forgetAnnotations() {
@@ -81,6 +91,7 @@ private:
     void setRunning(bool on);
 
     Source m_src;
+    Mode m_mode;
     const AnnotationModel* m_annotations;
     extract::Capabilities m_caps;
     extract::SourceInfo m_info;
