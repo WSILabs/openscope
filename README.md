@@ -387,15 +387,17 @@ OME-TIFF, COG-WSI, DICOM, DZI/SZI, BIF, IFE) and its compression, quality and
 tile size. Where the target can hold the slide's own tiles, they're copied
 untouched (lossless) and the region grows to the tile grid, outlined on the
 slide. Shapes in the region can go along, moved and scaled, and appear when
-the new slide opens; the label, macro and thumbnail can be left out. The new
+the new slide opens. The slide's label, macro and thumbnail, whichever it
+has, can each be left out (an SVS always gets a thumbnail, made from the
+region). The new
 slide joins the Gallery. The work is done by wsitools (WSILabs/wsitools),
 whose pinned release CMake downloads and puts beside the exe (set
 WSITOOLS_ROOT to use another build); the dialog's choices come from its
 `capabilities --json`, and it runs with JSON progress and can be canceled,
-leaving nothing behind. Not yet (waiting on wsitools #132-#138): scaling by
-any percent, choosing the label, macro and thumbnail one by one, a size
-estimate, ICC and description choices, flat JPEG/TIFF images, and turning a
-MIRAX slide's pixels (OpenScope remembers to show its extract turned).
+leaving nothing behind. Not yet in the dialog, though wsitools has them: a
+size estimate, ICC and description choices, and flat JPEG/TIFF images.
+Waiting on wsitools: scaling by any percent (#136) and turning a MIRAX
+slide's pixels (#138; OpenScope remembers to show its extract turned).
 Snapshot (File menu, Ctrl+Shift+S, or the camera on the main toolbar) saves
 a picture of the view, as on screen, or of the whole slide at a size you
 pick (each size listed with its pixels and magnification), as PNG, JPEG or

@@ -99,18 +99,17 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     auto* whole = new QPushButton(tr("Whole Slide"));
     connect(whole, &QPushButton::clicked, this, [this] { setRegion(QRect(QPoint(0, 0), m_src.size)); });
     auto* regionBox = new QGroupBox(tr("Region (slide pixels)"));
-    // One column, as ImageScope has them: Left, Top, Width, Height.
+    // The corner in the first column, the size in the second.
     auto* rg = new QGridLayout(regionBox);
     rg->addWidget(new QLabel(tr("Left:")), 0, 0);
     rg->addWidget(m_x, 0, 1);
     rg->addWidget(new QLabel(tr("Top:")), 1, 0);
     rg->addWidget(m_y, 1, 1);
-    rg->addWidget(new QLabel(tr("Width:")), 2, 0);
-    rg->addWidget(m_w, 2, 1);
-    rg->addWidget(new QLabel(tr("Height:")), 3, 0);
-    rg->addWidget(m_h, 3, 1);
-    rg->addWidget(whole, 0, 2, Qt::AlignTop);
-    rg->setColumnStretch(3, 1);
+    rg->addWidget(new QLabel(tr("Width:")), 0, 2);
+    rg->addWidget(m_w, 0, 3);
+    rg->addWidget(new QLabel(tr("Height:")), 1, 2);
+    rg->addWidget(m_h, 1, 3);
+    rg->addWidget(whole, 0, 4);
 
     // Size. Powers of 2 only until wsitools scales by any factor (wsitools#136).
     m_scale = new QComboBox;
@@ -154,17 +153,17 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     ff->addRow(tr("Tile size:"), m_tile);
 
     // What goes with it.
-    m_associated = new QCheckBox(tr("Label, macro and thumbnail"));
-    m_associated->setChecked(QSettings().value("extract/associated", true).toBool());
-    m_associated->setToolTip(tr("The slide's other images. They go together for now; choosing each one will come "
-                                "when wsitools supports it."));
+    m_assocNote = new QLabel(tr("Reading the slide's other images…"));
+    m_assocNote->setEnabled(false);
     m_withAnnotations = new QCheckBox;
     m_withAnnotations->setChecked(QSettings().value("extract/annotations", true).toBool());
     m_withAnnotations->setToolTip(tr("Shapes in the region go to the new slide, moved and scaled to match; areas are "
                                      "cut at the edge, lines crossing it are left out. They appear when it opens in OpenScope."));
     auto* withBox = new QGroupBox(tr("Include"));
     auto* wl = new QVBoxLayout(withBox);
-    wl->addWidget(m_associated);
+    m_assocLayout = new QVBoxLayout;
+    m_assocLayout->addWidget(m_assocNote);
+    wl->addLayout(m_assocLayout);
     wl->addWidget(m_withAnnotations);
 
     m_note = new QLabel;
@@ -309,6 +308,7 @@ void ExtractDialog::ready() {
         m_format->setCurrentIndex(i >= 0 ? i : 0);
     }
     fillCodecs();
+    fillAssociated();
     if (m_format->count()) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
     // Lossless by default when it's possible: nothing is re-encoded.
     m_lossless->setChecked(losslessPossible());
@@ -332,6 +332,30 @@ void ExtractDialog::fillCodecs() {
     }
 }
 
+void ExtractDialog::fillAssociated() {
+    // Those the last extract left out stay unchecked.
+    const QStringList dropped = QSettings().value("extract/dropAssociated").toStringList();
+    for (const extract::SourceInfo::Associated& a : m_info.associated) {
+        if (std::any_of(m_assoc.begin(), m_assoc.end(), [&](const auto& p) { return p.first == a.type; })) continue;
+        QString text = extract::associatedLabel(a.type);
+        if (!a.size.isEmpty()) text += tr(" (%1 × %2)").arg(QLocale().toString(a.size.width()), QLocale().toString(a.size.height()));
+        auto* box = new QCheckBox(text);
+        box->setChecked(!dropped.contains(a.type));
+        connect(box, &QCheckBox::toggled, this, &ExtractDialog::updateState);
+        m_assocLayout->addWidget(box);
+        m_assoc.emplace_back(a.type, box);
+    }
+    m_assocNote->setText(tr("The slide has no label, macro or thumbnail."));
+    m_assocNote->setVisible(m_assoc.empty());
+}
+
+QStringList ExtractDialog::dropAssociated() const {
+    QStringList drop;
+    for (const auto& [type, box] : m_assoc)
+        if (box->isEnabled() && !box->isChecked()) drop << type;
+    return drop;
+}
+
 int ExtractDialog::factor() const { return std::max(1, m_scale->currentData().toInt()); }
 
 QRect ExtractDialog::requested() const { return QRect(m_x->value(), m_y->value(), m_w->value(), m_h->value()); }
@@ -350,6 +374,11 @@ void ExtractDialog::setRegion(QRect r) {
     r = r.intersected(QRect(QPoint(0, 0), m_src.size));
     if (r.isEmpty()) r = QRect(QPoint(0, 0), m_src.size);
     for (QSpinBox* s : {m_x, m_y, m_w, m_h}) s->blockSignals(true);
+    // Width and height are kept within the slide from the left and top
+    // (updateState): set for this region first, else the old region's
+    // limits cut the new size (Whole Slide after a region to the right).
+    m_w->setMaximum(std::max(1, m_src.size.width() - r.x()));
+    m_h->setMaximum(std::max(1, m_src.size.height() - r.y()));
     m_x->setValue(r.x());
     m_y->setValue(r.y());
     m_w->setValue(r.width());
@@ -390,6 +419,25 @@ void ExtractDialog::updateState() {
     if (m_annotations) inRegion = int(m_annotations->visibleIn(QRectF(w)).size());
     m_withAnnotations->setText(inRegion ? tr("Annotations (%n in the region)", nullptr, inRegion) : tr("Annotations (none in the region)"));
     m_withAnnotations->setEnabled(inRegion > 0 && !busy);
+
+    // The associated images the format can leave out can be unchecked; the
+    // others go along whatever the box says, so it shows them checked.
+    const extract::Container* target = m_caps.find(m_format->currentData().toString());
+    const QString targetName = m_format->currentText();
+    for (const auto& [type, box] : m_assoc) {
+        // SVS readers take the image after level 0 as the thumbnail, so
+        // wsitools always writes one into SVS, made from the region.
+        const bool svsThumb = target && target->name == QLatin1String("svs") && type == QLatin1String("thumbnail");
+        const bool droppable = target && target->dropAssociated.contains(type) && !svsThumb;
+        box->setEnabled(droppable && !busy);
+        if (!droppable) {
+            const QSignalBlocker block(box);
+            box->setChecked(true);
+        }
+        box->setToolTip(svsThumb ? tr("An SVS always has a thumbnail; wsitools makes it from the region.")
+                        : droppable ? QString()
+                                    : tr("%1 can't leave this image out.").arg(targetName));
+    }
 
     // Notes: what can't be done, or won't come out as shown.
     QStringList notes;
@@ -461,7 +509,7 @@ void ExtractDialog::start() {
     j.codec = m_codec->currentData().toString();
     j.quality = m_quality->isEnabled() ? m_quality->value() : 0;
     j.tileSize = m_tile->currentData().toInt();
-    j.associated = m_associated->isChecked();
+    j.dropAssociated = dropAssociated();
 
     // The annotations as they are now (the view may show another slide by
     // the time this one is written).
@@ -476,7 +524,16 @@ void ExtractDialog::start() {
     st.setValue("extract/format", j.container);
     if (!j.lossless) st.setValue("extract/codec", j.codec);
     st.setValue("extract/quality", m_quality->value());
-    st.setValue("extract/associated", j.associated);
+    {
+        // What was left out, by type, kept for slides that lack some of them.
+        QStringList dropped = st.value("extract/dropAssociated").toStringList();
+        for (const auto& [type, box] : m_assoc) {
+            if (!box->isEnabled()) continue;
+            dropped.removeAll(type);
+            if (!box->isChecked()) dropped << type;
+        }
+        st.setValue("extract/dropAssociated", dropped);
+    }
     st.setValue("extract/annotations", m_withAnnotations->isChecked());
 
     m_lastOutput.clear();
@@ -525,7 +582,7 @@ void ExtractDialog::setRunning(bool on) {
     m_progress->setRange(0, 0);
     m_extract->setVisible(!on);
     m_cancel->setVisible(on);
-    for (QWidget* w : std::initializer_list<QWidget*>{m_output, m_x, m_y, m_w, m_h, m_scale, m_format, m_associated}) w->setEnabled(!on);
+    for (QWidget* w : std::initializer_list<QWidget*>{m_output, m_x, m_y, m_w, m_h, m_scale, m_format}) w->setEnabled(!on);
     updateState();
 }
 
