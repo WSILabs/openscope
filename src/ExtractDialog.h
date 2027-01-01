@@ -85,6 +85,16 @@ private:
     QRect written() const;
     int factor() const;
     bool losslessPossible() const;
+    // Why a lossless copy can't be made (for its tooltip); "" when it can,
+    // or when there's nothing to say.
+    QString losslessBlocked() const;
+    // Level 0's tiles as wsitools reads them (what a lossless crop copies
+    // and snaps to); the slide's own until wsitools' info arrives.
+    QSize sourceTile() const;
+    // A format with one tile size (Iris): the Tile Size choice is set to it
+    // and locked, and given back when another format is picked.
+    bool m_tileForced = false;
+    int m_tileBefore = 0;
     void browse();
     void start();
     void finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code);

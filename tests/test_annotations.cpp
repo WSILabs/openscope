@@ -4622,12 +4622,23 @@ void TestAnnotations::extractParse() {
     QVERIFY(c.find("svs")->description && !c.find("tiff")->description);
     QVERIFY(c.iccApply && c.commands.contains("region"));
     QVERIFY(!extract::parseCapabilities(R"J({"schema":2})J", &c, &err));
+    // Iris: a lossless crop only from 256 px tiles, and only 256 px tiles
+    // written (listed by wsitools, or known when it isn't).
+    QVERIFY2(extract::parseCapabilities(R"J({"schema":1,"codecs":{"jpeg":{"encode":true,"decode":true}},
+        "containers":{"ife":{"codecs":{"conformant":["jpeg"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg"],"tile_size":256}},
+                      "tiff":{"codecs":{"conformant":["jpeg"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg"]}}}})J", &c, &err),
+             qPrintable(err));
+    QCOMPARE(c.find("ife")->losslessTileSize, 256);
+    QCOMPARE(c.find("ife")->fixedTileSize, 256);
+    QCOMPARE(c.find("tiff")->losslessTileSize, 0);
+    QCOMPARE(c.find("tiff")->fixedTileSize, 0);
 
     extract::SourceInfo info;
-    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg"}],"metadata":{"icc_profile_bytes":141992},
+    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg","tile_width":240,"tile_height":240}],"metadata":{"icc_profile_bytes":141992},
         "associated_images":[{"type":"label","width":387,"height":463},{"type":"overview","width":1280,"height":431}]})J", &info, &err));
     QCOMPARE(info.format, QString("svs"));
     QCOMPARE(info.codec, QString("jpeg"));
+    QCOMPARE(info.tile, QSize(240, 240));
     QCOMPARE(int(info.associated.size()), 2);
     QCOMPARE(info.associated[1].type, QString("overview"));
     QCOMPARE(info.associated[0].size, QSize(387, 463));
@@ -4916,6 +4927,32 @@ void TestAnnotations::extractDialog() {
             QVERIFY(!apply->isEnabled());
             lossless->setChecked(false);
             QVERIFY(apply->isEnabled());
+        }
+    }
+
+    // Iris: 256 px tiles only. The tile size is set to it and locked, and
+    // the slide's tiles (240 px for CMU-2) can't be copied; another format
+    // gives the choice back.
+    {
+        QComboBox* tile = nullptr;
+        for (QComboBox* c : d->findChildren<QComboBox*>())
+            if (c->findData(1024) >= 0) tile = c;
+        QVERIFY(tile);
+        const int tw = s->levels()[0].tileW;
+        QCOMPARE(tile->itemText(0), QString("Same as the slide's (%1)").arg(tw));
+        const int svs = format->findData("svs"), ife = format->findData("ife");
+        if (ife >= 0) {
+            format->setCurrentIndex(ife);
+            QVERIFY(!tile->isEnabled());
+            QCOMPARE(tile->currentData().toInt(), 256);
+            if (tw != 256) {
+                QVERIFY(!lossless->isEnabled());
+                QVERIFY2(lossless->toolTip().contains("256 px"), qPrintable(lossless->toolTip()));
+            }
+            format->setCurrentIndex(svs);
+            QCOMPARE(tile->currentData().toInt(), 0);
+            QVERIFY(tile->isEnabled() || lossless->isChecked());
+            QVERIFY(lossless->isEnabled());
         }
     }
 
