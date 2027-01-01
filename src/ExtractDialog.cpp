@@ -99,16 +99,18 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     auto* whole = new QPushButton(tr("Whole Slide"));
     connect(whole, &QPushButton::clicked, this, [this] { setRegion(QRect(QPoint(0, 0), m_src.size)); });
     auto* regionBox = new QGroupBox(tr("Region (slide pixels)"));
+    // One column, as ImageScope has them: Left, Top, Width, Height.
     auto* rg = new QGridLayout(regionBox);
     rg->addWidget(new QLabel(tr("Left:")), 0, 0);
     rg->addWidget(m_x, 0, 1);
-    rg->addWidget(new QLabel(tr("Top:")), 0, 2);
-    rg->addWidget(m_y, 0, 3);
-    rg->addWidget(new QLabel(tr("Width:")), 1, 0);
-    rg->addWidget(m_w, 1, 1);
-    rg->addWidget(new QLabel(tr("Height:")), 1, 2);
-    rg->addWidget(m_h, 1, 3);
-    rg->addWidget(whole, 0, 4);
+    rg->addWidget(new QLabel(tr("Top:")), 1, 0);
+    rg->addWidget(m_y, 1, 1);
+    rg->addWidget(new QLabel(tr("Width:")), 2, 0);
+    rg->addWidget(m_w, 2, 1);
+    rg->addWidget(new QLabel(tr("Height:")), 3, 0);
+    rg->addWidget(m_h, 3, 1);
+    rg->addWidget(whole, 0, 2, Qt::AlignTop);
+    rg->setColumnStretch(3, 1);
 
     // Size. Powers of 2 only until wsitools scales by any factor (wsitools#136).
     m_scale = new QComboBox;
@@ -236,7 +238,17 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     queryWsitools();
 }
 
-ExtractDialog::~ExtractDialog() = default;
+ExtractDialog::~ExtractDialog() {
+    // A wsitools query still running reports when QWidget deletes it, which
+    // is before QObject would disconnect it, and the controls its handler
+    // fills are gone by then (closing the dialog, or quitting, just after
+    // it opened).
+    for (QProcess* p : findChildren<QProcess*>(Qt::FindDirectChildrenOnly)) {
+        p->disconnect(this);
+        p->kill();
+        p->waitForFinished(1000);
+    }
+}
 
 bool ExtractDialog::running() const { return m_runner->running(); }
 

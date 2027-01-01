@@ -47,6 +47,7 @@ public:
     bool restoreLayout();
 
     SlideView* view() const { return m_view; }
+    AnnotationTool* tool() const { return m_tool; }
     AnnotationModel* annotations() const { return m_ann; }
     // Opens a slide in the background and shows it when it's ready; the
     // window stays responsive meanwhile, and the slide on screen stays until
@@ -174,6 +175,7 @@ private:
     QTimer* m_autosaveTimer;
     QToolBar* m_mainBar = nullptr;
     QAction* m_slideToolsEnd = nullptr;  // main toolbar: Extract Region (and later Snapshot) go before it
+    QAction* m_extractToolAct = nullptr;  // the Extract Region tool (drag a rectangle)
     QString m_slideKey;  // autosave identity of the open slide
     // Where each slide opened this session was left (by slide key), so
     // going back to it in the gallery returns there instead of fitting.

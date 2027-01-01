@@ -381,8 +381,8 @@ filled as holes; large fat lobules need a larger hole size or "All". A preview
 shows the result as the settings change.
 Extract Region (File menu, Ctrl+Shift+E, or the crop tool, X) writes part of
 the slide as a new slide file, as Aperio ImageScope's Extract Region does:
-drag a rectangle (the menu starts from the selected shapes' bounds, else the
-view), then pick the size (100% down to 6.25%), the format (SVS, TIFF,
+drag a rectangle (with shapes selected, the menu uses their bounds instead),
+then pick the size (100% down to 6.25%), the format (SVS, TIFF,
 OME-TIFF, COG-WSI, DICOM, DZI/SZI, BIF, IFE) and its compression, quality and
 tile size. Where the target can hold the slide's own tiles, they're copied
 untouched (lossless) and the region grows to the tile grid, outlined on the

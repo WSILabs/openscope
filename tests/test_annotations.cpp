@@ -136,6 +136,7 @@ private slots:
     void slideThumbnail();
     void galleryUsesOpenSlide();
     void openInBackground();
+    void extractFromMenu();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -4013,6 +4014,32 @@ void TestAnnotations::openInBackground() {
     QTest::qWait(50);                                             // and its result been delivered
     QCOMPARE(Slide::openCount(), opens + 2);
     QCOMPARE(w.view()->slide(), shown);
+}
+
+// File > Extract Region picks the tool (drag the region), as ImageScope's
+// does; with shapes selected, the dialog opens on their bounds.
+void TestAnnotations::extractFromMenu() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    TestSettings settings;
+    MainWindow w;
+    w.setAutosave(false);
+    QVERIFY(w.openSlideNow(path));
+    QAction* menuAct = nullptr;
+    for (QAction* a : w.findChildren<QAction*>())
+        if (a->text() == QStringLiteral("&Extract Region") && a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)) menuAct = a;
+    QVERIFY(menuAct);
+
+    menuAct->trigger();
+    QCOMPARE(w.tool()->mode(), AnnotationTool::Extract);
+    QVERIFY(!w.findChild<ExtractDialog*>());
+
+    const FeatureId id = w.annotations()->add(makeSquare(100, 100, 500), "a");
+    w.annotations()->setSelection({id});
+    menuAct->trigger();
+    auto* d = w.findChild<ExtractDialog*>();
+    QVERIFY(d);
+    d->close();  // while its wsitools queries run: no crash, no stray process
 }
 
 void TestAnnotations::channelsPanel() {
