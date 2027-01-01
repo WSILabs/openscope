@@ -9,18 +9,18 @@
 # Defines WSITOOLS_EXE and stages the archive's LICENSE and licenses/ in
 # <build>/wsitools-licenses, with its version in VERSION, for package.sh.
 
-set(WSITOOLS_VERSION "v0.39.0")
+set(WSITOOLS_VERSION "v0.52.0")
 if(WIN32)
     set(_wt_asset "windows-amd64.zip")
-    set(WSITOOLS_SHA256 "7c9681bed09ed0dd489e0fbedd4bf1c48dd5e24b55f8264ea2008ea94354e29e")
+    set(WSITOOLS_SHA256 "01c324d7e1b350fef4942b83c8468a417aaf225877afca8d8530a6a4f920a3cb")
     set(_wt_exe "wsitools.exe")
 elseif(APPLE)
     set(_wt_asset "darwin-arm64.tar.gz")
-    set(WSITOOLS_SHA256 "5084406b049c5447d0eb49a29a01107a8a2ce9d21e01809906d32c982265aa52")
+    set(WSITOOLS_SHA256 "0ea854c8fbce4cc241c4daf4f00b3b4e9cdbcfba4a6b01dfb21dc0230fa9447c")
     set(_wt_exe "wsitools")
 else()
     set(_wt_asset "linux-amd64.tar.gz")
-    set(WSITOOLS_SHA256 "2dcd76d6ee0ae2e4da57bd144650725f626af2ede8f1417c9789f2f751076919")
+    set(WSITOOLS_SHA256 "dcff4ffced759fccfdde51e560d9a83dc45bbcd7c1a16f830cd51ff45ac6cad8")
     set(_wt_exe "wsitools")
 endif()
 
