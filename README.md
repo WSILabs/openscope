@@ -388,8 +388,8 @@ tile size. Where the target can hold the slide's own tiles, they're copied
 untouched (lossless) and the region grows to the tile grid, outlined on the
 slide. Shapes in the region can go along, moved and scaled, and appear when
 the new slide opens. The slide's label, macro and thumbnail, whichever it
-has, can each be left out (an SVS always gets a thumbnail, made from the
-region). The new
+has, can each be left out (except an SVS's thumbnail for now: wsitools
+writes one into every SVS, wsitools#264). The new
 slide joins the Gallery. The work is done by wsitools (WSILabs/wsitools),
 whose pinned release CMake downloads and puts beside the exe (set
 WSITOOLS_ROOT to use another build); the dialog's choices come from its

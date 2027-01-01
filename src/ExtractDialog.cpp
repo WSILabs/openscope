@@ -425,8 +425,10 @@ void ExtractDialog::updateState() {
     const extract::Container* target = m_caps.find(m_format->currentData().toString());
     const QString targetName = m_format->currentText();
     for (const auto& [type, box] : m_assoc) {
-        // SVS readers take the image after level 0 as the thumbnail, so
-        // wsitools always writes one into SVS, made from the region.
+        // An SVS needn't have a thumbnail, but wsitools (since v0.47.1)
+        // writes one into every SVS, whatever it's asked, though its
+        // capabilities say it can leave it out (wsitools#264). Unlock it
+        // when that's fixed.
         const bool svsThumb = target && target->name == QLatin1String("svs") && type == QLatin1String("thumbnail");
         const bool droppable = target && target->dropAssociated.contains(type) && !svsThumb;
         box->setEnabled(droppable && !busy);
@@ -434,7 +436,7 @@ void ExtractDialog::updateState() {
             const QSignalBlocker block(box);
             box->setChecked(true);
         }
-        box->setToolTip(svsThumb ? tr("An SVS always has a thumbnail; wsitools makes it from the region.")
+        box->setToolTip(svsThumb ? tr("wsitools can't leave the thumbnail out of an SVS yet (wsitools#264); it writes one made from the region.")
                         : droppable ? QString()
                                     : tr("%1 can't leave this image out.").arg(targetName));
     }
