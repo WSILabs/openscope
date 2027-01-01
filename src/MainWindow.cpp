@@ -122,20 +122,11 @@ MainWindow::MainWindow() {
     m_closeAct->setShortcut(QKeySequence::Close);
     file->addAction(tr("Close A&ll"), this, &MainWindow::closeAllSlides)->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
     file->addSeparator();
-    // As in ImageScope: pick the tool, then drag the region; the dialog comes
-    // when the mouse is released. With shapes selected, their bounds are the
-    // region at once.
-    QAction* extractAct = file->addAction(faIcon(QStringLiteral("crop-simple")), tr("&Extract Region"), this, [this] {
-        if (!m_ann->selection().empty()) {
-            extractRegion(QRect());
-        } else if (m_extractToolAct) {
-            m_extractToolAct->trigger();
-            statusBar()->showMessage(tr("Drag a rectangle around the region to extract"), 5000);
-        }
-    });
-    extractAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
-    extractAct->setStatusTip(tr("Crop, scale or convert a region of the slide into a new slide file: drag a rectangle, or use the selected shapes' bounds"));
-    m_annActs << extractAct;
+    // The whole slide into another format or size. A region of it is the
+    // toolbar's Extract Region tool (X), as in ImageScope.
+    QAction* convertAct = file->addAction(faIcon(QStringLiteral("file-export")), tr("Con&vert Slide…"), this, &MainWindow::convertSlide);
+    convertAct->setStatusTip(tr("Write the whole slide as a new slide file: another format, compression or size"));
+    m_annActs << convertAct;
     QAction* snapshotAct = file->addAction(faIcon(QStringLiteral("camera")), tr("Snaps&hot…"), this, &MainWindow::showSnapshot);
     snapshotAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
     snapshotAct->setStatusTip(tr("Save the view or the whole slide as a picture (PNG, JPEG), with or without the annotations"));
@@ -765,21 +756,32 @@ void MainWindow::extractRegion(QRect region) {
         }
         region = b.toAlignedRect();
     }
+    openExtractDialog(false, region);
+}
+
+void MainWindow::convertSlide() { openExtractDialog(true, QRect()); }
+
+void MainWindow::openExtractDialog(bool wholeSlide, QRect region) {
+    const Slide* s = m_view->slide();
+    if (!s) return;
+    const ExtractDialog::Mode mode = wholeSlide ? ExtractDialog::Mode::WholeSlide : ExtractDialog::Mode::Region;
+    // One at a time: a waiting one for this slide and kind takes the new
+    // rectangle; any other waiting one goes; a running one stays.
     if (m_extract) {
-        if (m_extract->slidePath() == s->path()) {
+        if (m_extract->slidePath() == s->path() && m_extract->mode() == mode) {
             m_extract->setRegion(region);
             m_extract->raise();
             m_extract->activateWindow();
             return;
         }
         if (m_extract->running()) {
-            QMessageBox::information(this, tr("Extract Region"), tr("A region of another slide is still being extracted."));
+            QMessageBox::information(this, windowTitle(), tr("A slide is still being written (%1).").arg(m_extract->windowTitle()));
             m_extract->raise();
             return;
         }
         m_extract->close();
     }
-    auto* d = new ExtractDialog(ExtractDialog::sourceOf(*s, m_view->rotation()), region, m_ann, this);
+    auto* d = new ExtractDialog(ExtractDialog::sourceOf(*s, m_view->rotation()), region, m_ann, this, mode);
     m_extract = d;
     connect(d, &ExtractDialog::regionChanged, this, [this, d](QRect asked, QRect written) {
         const bool here = m_view->slide() && m_view->slide()->path() == d->slidePath();
@@ -1418,7 +1420,6 @@ void MainWindow::buildAnnotationUi() {
             // A tool (it takes a drag, and unpicks the others), but not an
             // annotation one: on the main toolbar.
             m_mainBar->insertAction(m_slideToolsEnd, acts[0]);
-            m_extractToolAct = acts[0];
         } else if (acts.size() == 1) {
             bar->addAction(acts[0]);
         } else {

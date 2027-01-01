@@ -8,6 +8,7 @@
 #include <cmath>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QGroupBox>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -138,7 +139,7 @@ private slots:
     void slideThumbnail();
     void galleryUsesOpenSlide();
     void openInBackground();
-    void extractFromMenu();
+    void convertSlide();
     void indexInBackground();
     void indexCacheOnDisk();
     void galleryPreIndex();
@@ -4175,30 +4176,56 @@ void TestAnnotations::openInBackground() {
     QCOMPARE(w.view()->slide(), shown);
 }
 
-// File > Extract Region picks the tool (drag the region), as ImageScope's
-// does; with shapes selected, the dialog opens on their bounds.
-void TestAnnotations::extractFromMenu() {
+// File > Convert Slide: the Extract Region dialog for the whole slide, with
+// no region to set and no flat images. The toolbar's tool then replaces it
+// with the region one.
+void TestAnnotations::convertSlide() {
     const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
     if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    if (extract::toolPath().isEmpty()) QSKIP("no wsitools.exe beside the tests");
     TestSettings settings;
     MainWindow w;
     w.setAutosave(false);
     QVERIFY(w.openSlideNow(path));
-    QAction* menuAct = nullptr;
-    for (QAction* a : w.findChildren<QAction*>())
-        if (a->text() == QStringLiteral("&Extract Region") && a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)) menuAct = a;
-    QVERIFY(menuAct);
+    QAction* convert = nullptr;
+    for (QAction* a : w.findChildren<QAction*>()) {
+        QVERIFY(a->text() != QStringLiteral("&Extract Region"));  // not in the File menu any more
+        if (a->text() == QStringLiteral("Con&vert Slide…")) convert = a;
+    }
+    QVERIFY(convert);
 
-    menuAct->trigger();
-    QCOMPARE(w.tool()->mode(), AnnotationTool::Extract);
-    QVERIFY(!w.findChild<ExtractDialog*>());
-
-    const FeatureId id = w.annotations()->add(makeSquare(100, 100, 500), "a");
-    w.annotations()->setSelection({id});
-    menuAct->trigger();
-    auto* d = w.findChild<ExtractDialog*>();
+    convert->trigger();
+    QPointer<ExtractDialog> d = w.findChild<ExtractDialog*>();
     QVERIFY(d);
-    d->close();  // while its wsitools queries run: no crash, no stray process
+    QCOMPARE(d->mode(), ExtractDialog::Mode::WholeSlide);
+    QVERIFY(d->windowTitle().startsWith("Convert Slide"));
+    for (QGroupBox* g : d->findChildren<QGroupBox*>())
+        if (g->title().startsWith("Region")) QVERIFY(!g->isVisibleTo(d));
+    QPushButton* extractBtn = nullptr;
+    for (QPushButton* b : d->findChildren<QPushButton*>())
+        if (b->text() == "Convert") extractBtn = b;
+    QVERIFY(extractBtn);
+    QTRY_VERIFY_WITH_TIMEOUT(extractBtn->isEnabled(), 30000);
+    for (QComboBox* c : d->findChildren<QComboBox*>()) QCOMPARE(c->findData("flat-jpeg"), -1);
+    // A region it's asked for is ignored: all of it, always.
+    d->setRegion(QRect(100, 100, 10, 10));
+    QLabel* out = nullptr;
+    const QSize size = w.view()->slide()->size().toSize();
+    for (QLabel* l : d->findChildren<QLabel*>())
+        if (l->text().startsWith(QLocale().toString(size.width()) + " × ")) out = l;
+    QVERIFY2(out, "the output size is the whole slide's");
+    if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP")) {
+        QTest::qWait(3000);  // the estimate
+        QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-convert.png")));
+    }
+
+    // The Extract Region tool: the region dialog replaces the waiting one.
+    emit w.tool()->extractRegionDrawn(QRectF(1000, 1000, 500, 400));
+    QTRY_VERIFY(d.isNull());
+    auto* r = w.findChild<ExtractDialog*>();
+    QVERIFY(r);
+    QCOMPARE(r->mode(), ExtractDialog::Mode::Region);
+    r->close();  // while its wsitools queries run: no crash, no stray process
 }
 
 void TestAnnotations::channelsPanel() {

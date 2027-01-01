@@ -71,9 +71,9 @@ ExtractDialog::Source ExtractDialog::sourceOf(const Slide& s, int viewRotation) 
     return src;
 }
 
-ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationModel* annotations, QWidget* parent)
-    : QDialog(parent), m_src(src), m_annotations(annotations), m_runner(new extract::Runner(this)) {
-    setWindowTitle(tr("Extract Region — %1").arg(QFileInfo(src.path).fileName()));
+ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationModel* annotations, QWidget* parent, Mode mode)
+    : QDialog(parent), m_src(src), m_mode(mode), m_annotations(annotations), m_runner(new extract::Runner(this)) {
+    setWindowTitle((mode == Mode::WholeSlide ? tr("Convert Slide — %1") : tr("Extract Region — %1")).arg(QFileInfo(src.path).fileName()));
     setAttribute(Qt::WA_DeleteOnClose);
 
     // Output file.
@@ -86,7 +86,8 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     outRow->addWidget(m_output, 1);
     // Description, under the output as in ImageScope.
     m_description = new QLineEdit;
-    m_description->setPlaceholderText(tr("Your title for the extracted region (optional)"));
+    m_description->setPlaceholderText(mode == Mode::WholeSlide ? tr("Your title for the new slide (optional)")
+                                                               : tr("Your title for the extracted region (optional)"));
     auto* descRow = new QHBoxLayout;
     auto* descLabel = new QLabel(tr("Description:"));
     descLabel->setMinimumWidth(browseBtn->sizeHint().width());
@@ -121,6 +122,7 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     rg->addWidget(new QLabel(tr("Height:")), 1, 2);
     rg->addWidget(m_h, 1, 3);
     rg->addWidget(whole, 0, 4);
+    regionBox->setVisible(mode == Mode::Region);  // Convert Slide: always all of it
 
     // Size. Powers of 2 only until wsitools scales by any factor (wsitools#136).
     m_scale = new QComboBox;
@@ -208,7 +210,7 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    m_extract = new QPushButton(tr("Extract"));
+    m_extract = new QPushButton(mode == Mode::WholeSlide ? tr("Convert") : tr("Extract"));
     m_extract->setDefault(true);
     m_cancel = new QPushButton(tr("Cancel"));
     m_open = new QPushButton(tr("Open"));
@@ -233,10 +235,21 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     buttons->addWidget(m_close);
 
     auto* grid = new QGridLayout;
-    grid->addWidget(regionBox, 0, 0);
-    grid->addWidget(formatBox, 0, 1, 2, 1);
-    grid->addWidget(sizeBox, 1, 0);
-    grid->addWidget(m_withBox, 2, 0);
+    if (mode == Mode::Region) {
+        grid->addWidget(regionBox, 0, 0);
+        grid->addWidget(formatBox, 0, 1, 2, 1);
+        grid->addWidget(sizeBox, 1, 0);
+        grid->addWidget(m_withBox, 2, 0);
+    } else {
+        // No region: the size and what goes with it on the left. The region
+        // box stays, hidden, holding the whole slide's rectangle.
+        regionBox->setParent(this);
+        regionBox->hide();
+        grid->addWidget(sizeBox, 0, 0);
+        grid->addWidget(formatBox, 0, 1, 2, 1);
+        grid->addWidget(m_withBox, 1, 0);
+        grid->setRowStretch(2, 1);
+    }
     auto* top = new QVBoxLayout(this);
     top->addLayout(outRow);
     top->addLayout(descRow);
@@ -295,7 +308,7 @@ bool ExtractDialog::running() const { return m_runner->running(); }
 void ExtractDialog::queryWsitools() {
     const QString exe = extract::toolPath();
     if (exe.isEmpty()) {
-        m_queryError = tr("wsitools didn't come with this OpenScope, so regions can't be extracted.");
+        m_queryError = tr("wsitools didn't come with this OpenScope, so slides can't be written.");
         m_queriesLeft = 0;
         ready();
         return;
@@ -343,7 +356,7 @@ void ExtractDialog::ready() {
         m_format->clear();
         for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
         // Flat images, after the slide formats: one picture, no pyramid.
-        if (m_format->count() && m_caps.commands.contains(QLatin1String("region"))) {
+        if (m_mode == Mode::Region && m_format->count() && m_caps.commands.contains(QLatin1String("region"))) {
             m_format->insertSeparator(m_format->count());
             for (const QString& f : extract::flatFormats()) m_format->addItem(extract::containerLabel(f), f);
         }
@@ -492,6 +505,7 @@ bool ExtractDialog::losslessPossible() const {
 }
 
 void ExtractDialog::setRegion(QRect r) {
+    if (m_mode == Mode::WholeSlide) r = QRect(QPoint(0, 0), m_src.size);
     r = r.intersected(QRect(QPoint(0, 0), m_src.size));
     if (r.isEmpty()) r = QRect(QPoint(0, 0), m_src.size);
     for (QSpinBox* s : {m_x, m_y, m_w, m_h}) s->blockSignals(true);
@@ -562,7 +576,10 @@ void ExtractDialog::updateState() {
 
     int inRegion = 0;
     if (m_annotations) inRegion = int(m_annotations->visibleIn(QRectF(w)).size());
-    m_withAnnotations->setText(inRegion ? tr("Annotations (%n in the region)", nullptr, inRegion) : tr("Annotations (none in the region)"));
+    if (m_mode == Mode::WholeSlide)
+        m_withAnnotations->setText(inRegion ? tr("Annotations (%n)", nullptr, inRegion) : tr("Annotations (none)"));
+    else
+        m_withAnnotations->setText(inRegion ? tr("Annotations (%n in the region)", nullptr, inRegion) : tr("Annotations (none in the region)"));
     m_withAnnotations->setEnabled(inRegion > 0 && !busy && !isFlat);
     m_withAnnotations->setToolTip(isFlat ? tr("A flat image can't carry shapes. Snapshot (Ctrl+Shift+S) draws them into a picture.")
                                          : tr("Shapes in the region go to the new slide, moved and scaled to match; areas are "
@@ -662,7 +679,8 @@ void ExtractDialog::updateState() {
     // already shown for them).
     if (!busy && m_queriesLeft == 0) m_estimateTimer->start();
 
-    emit regionChanged(requested(), w);
+    // Convert Slide has no rectangle to outline on the view.
+    if (m_mode == Mode::Region) emit regionChanged(requested(), w);
 }
 
 void ExtractDialog::browse() {
@@ -789,7 +807,7 @@ void ExtractDialog::setRunning(bool on) {
 // Not QDialog's closeEvent, which calls reject(), which closes.
 void ExtractDialog::closeEvent(QCloseEvent* e) {
     if (running()) {
-        if (QMessageBox::question(this, windowTitle(), tr("Stop extracting? Nothing will be written.")) != QMessageBox::Yes) {
+        if (QMessageBox::question(this, windowTitle(), tr("Stop writing the slide? Nothing will be written.")) != QMessageBox::Yes) {
             e->ignore();
             return;
         }

@@ -102,10 +102,12 @@ private:
     void openDialog();
     void openFolderDialog();
     void stepSlide(int step);
-    // File > Extract Region (and the toolbar's tool): the dialog for
-    // `region` (level 0 px); empty: the selected shapes' bounds, else the
-    // view.
+    // The Extract Region tool's dialog for `region` (level 0 px); empty: the
+    // selected shapes' bounds, else the view.
     void extractRegion(QRect region);
+    // File > Convert Slide: the Extract Region dialog for the whole slide.
+    void convertSlide();
+    void openExtractDialog(bool wholeSlide, QRect region);
     void showSnapshot();
     QPointer<ExtractDialog> m_extract;
     void findTissue();  // Annotations > Find Tissue  // next (+1) / previous (-1) slide in the gallery
@@ -190,7 +192,6 @@ private:
     QTimer* m_autosaveTimer;
     QToolBar* m_mainBar = nullptr;
     QAction* m_slideToolsEnd = nullptr;  // main toolbar: Extract Region (and later Snapshot) go before it
-    QAction* m_extractToolAct = nullptr;  // the Extract Region tool (drag a rectangle)
     QString m_slideKey;  // autosave identity of the open slide
     // Where each slide opened this session was left (by slide key), so
     // going back to it in the gallery returns there instead of fitting.
