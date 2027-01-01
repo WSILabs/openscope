@@ -482,25 +482,50 @@ Slide::~Slide() {
     if (m_handle) wr_close(m_handle);
 }
 
-void Slide::indexLevels(const std::atomic<bool>* cancel) const {
-    if (m_format == WR_FORMAT_DICOM) {
-        // Asking for a level's tile bound makes wsireader index it.
-        const auto index = [cancel](uint64_t level) {
-            if (cancel && cancel->load()) return false;
-            uint64_t bound = 0;
-            wr_level_tile_max_bytes(level, &bound);
-            return true;
-        };
-        for (int i = int(m_levels.size()) - 1; i >= 0; --i) {
-            if (isFluorescence()) {
-                for (const std::vector<uint64_t>& channel : m_channelLevels)
-                    if (size_t(i) < channel.size() && !index(channel[size_t(i)])) return;
-            } else if (!index(m_levels[i].handle)) {
-                return;
-            }
+// wsireader reads the flag as a plain int32 (an atomic store from another
+// thread); std::atomic<int32_t> is that int32 here.
+static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t) && std::atomic<int32_t>::is_always_lock_free);
+
+std::vector<uint64_t> Slide::allLevelHandles() const {
+    // Coarsest first: the levels a user zooms through first.
+    std::vector<uint64_t> out;
+    for (int i = int(m_levels.size()) - 1; i >= 0; --i) {
+        if (isFluorescence()) {
+            for (const std::vector<uint64_t>& channel : m_channelLevels)
+                if (size_t(i) < channel.size()) out.push_back(channel[size_t(i)]);
+        } else {
+            out.push_back(m_levels[i].handle);
         }
     }
+    return out;
+}
+
+bool Slide::indexLevels(const std::atomic<int32_t>* cancel) const {
+    const auto* flag = reinterpret_cast<const volatile int32_t*>(cancel);
+    for (uint64_t level : allLevelHandles()) {
+        // Returns at once for a level that needs nothing (every format but
+        // DICOM, and DICOM with an offset table). A failed level stays failed
+        // (indexFailed); the others still get done.
+        if (wr_level_index(level, flag) == WR_ERR_CANCELLED) return false;
+    }
     m_indexed = true;
+    return true;
+}
+
+bool Slide::needsIndexing() const {
+    for (uint64_t level : allLevelHandles()) {
+        int32_t state = WR_INDEX_NOT_NEEDED;
+        if (wr_level_index_state(level, &state) == WR_OK && state == WR_INDEX_NEEDED) return true;
+    }
+    return false;
+}
+
+bool Slide::indexFailed() const {
+    for (uint64_t level : allLevelHandles()) {
+        int32_t state = WR_INDEX_NOT_NEEDED;
+        if (wr_level_index_state(level, &state) == WR_OK && state == WR_INDEX_FAILED) return true;
+    }
+    return false;
 }
 
 QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
