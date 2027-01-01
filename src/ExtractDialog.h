@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QProcess>
 #include <QRect>
@@ -68,8 +69,7 @@ signals:
     // The rectangle as asked for, and as it will be written (a lossless crop
     // snaps to the tile grid), in level 0 px; empty when the dialog closes.
     void regionChanged(QRect requested, QRect written);
-    // A slide was written (add it to the Gallery).
-    void extracted(const QString& path);
+    // Open the slide written: the Open button, or Open When Done.
     void openRequested(const QString& path);
 
 protected:
@@ -140,5 +140,21 @@ private:
     QLabel* m_note;
     QProgressBar* m_progress;
     QLabel* m_status;
+    // Open When Done (kept in the settings); off for the flat images, which
+    // OpenScope can't open.
+    QCheckBox* m_openWhenDone;
+    // The job's progress as it runs: what wsitools is doing, how far, the
+    // time so far and (once it can tell) what's left; and the Details log:
+    // the command, its phases and messages, with the time of each.
+    QElapsedTimer m_clock, m_phaseClock;
+    class QTimer* m_tick;  // refreshes the times each second
+    bool m_started = false;
+    QString m_phase, m_unit;
+    qint64 m_done = 0, m_total = 0;
+    qint64 m_uncompressed = 0;  // the estimate's, if it was for this job
+    class QToolButton* m_details;
+    class QPlainTextEdit* m_log;
+    void showProgress();
+    void log(const QString& line);
     QPushButton *m_extract, *m_cancel, *m_open, *m_show, *m_close;
 };
