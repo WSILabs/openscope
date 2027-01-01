@@ -88,7 +88,19 @@ public:
     // menu's color management sets; redraws the cards when it changes.
     void setColorManagement(bool on);
 
+    // Finding where a slide's tiles are (Slide::indexLevels): only DICOM
+    // slides without an offset table need it. A card learns it when it's
+    // read (indexNeeded); whoever indexes the slide then sets Done or
+    // Failed, and a failed card shows a warning.
+    enum IndexState { IndexNotNeeded, IndexNeeded, IndexDone, IndexFailed };
+    IndexState indexState(const QString& slidePath) const;
+    void setIndexState(const QString& slidePath, IndexState state);
+    // The slides still IndexNeeded, nearest the shown card first.
+    QStringList slidesToIndex() const;
+
 signals:
+    // A card has been read and its slide needs indexing.
+    void indexNeeded(const QString& slidePath);
     void openRequested(const QString& slidePath);
     void closeRequested(const QString& slidePath);
     void closeAllRequested();
