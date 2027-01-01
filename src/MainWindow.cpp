@@ -258,14 +258,22 @@ MainWindow::MainWindow() {
         if (s && QFileInfo(s->path()) == QFileInfo(path)) return;
         openSlide(path);
     });
+    // A card that needs indexing: the Gallery's job picks it up (batched).
+    connect(m_gallery, &SlideGallery::indexNeeded, this, [this] {
+        QTimer::singleShot(0, this, &MainWindow::schedulePreIndex);
+    });
     connect(m_gallery, &SlideGallery::closeRequested, this, [this](const QString& path) {
         if (!m_opening.isEmpty() && QFileInfo(m_opening) == QFileInfo(path)) cancelOpen();  // closed while it opens
+        if (!m_preIndexing.isEmpty() && QFileInfo(m_preIndexing) == QFileInfo(path)) stopPreIndex();
+        QTimer::singleShot(0, this, &MainWindow::schedulePreIndex);  // the next one, or the count without it
         const Slide* s = m_view->slide();
         if (s && QFileInfo(s->path()) == QFileInfo(path)) closeSlide();
         else m_gallery->removeSlide(path);
     });
     connect(m_gallery, &SlideGallery::closeAllRequested, this, &MainWindow::closeAllSlides);
     connect(m_gallery, &SlideGallery::closeOthersRequested, this, [this](const QString& keep) {
+        if (!m_preIndexing.isEmpty() && QFileInfo(m_preIndexing) != QFileInfo(keep)) stopPreIndex();
+        QTimer::singleShot(0, this, &MainWindow::schedulePreIndex);
         for (const QString& p : m_gallery->slides()) {
             if (QFileInfo(p) == QFileInfo(keep)) continue;
             const Slide* s = m_view->slide();
@@ -324,6 +332,11 @@ MainWindow::MainWindow() {
     m_iccLabel = new QLabel;
     m_channelLabel = new QLabel;
     for (QLabel* l : {m_fileLabel, m_zoomLabel, m_levelLabel, m_posLabel, m_channelLabel, m_loadLabel}) statusBar()->addWidget(l);
+    m_indexLabel = new QLabel;
+    m_indexLabel->setToolTip(tr("Finding where the tiles are in DICOM slides stored without an offset table, so they "
+                                "show without waiting. Kept on disk (Preferences > Performance)."));
+    m_indexLabel->hide();
+    statusBar()->addPermanentWidget(m_indexLabel);
     statusBar()->addPermanentWidget(m_iccLabel);
 
     connect(m_view, &SlideView::viewChanged, this, &MainWindow::updateStatus);
@@ -359,6 +372,7 @@ MainWindow::MainWindow() {
 MainWindow::~MainWindow() {
     stopThumbnail();
     stopIndexing();
+    stopPreIndex();
     // The view goes after the probe and the panel (children are deleted in
     // order) and announces it: let go of the slide now, and stop listening.
     disconnect(m_view, &SlideView::slideAboutToChange, this, nullptr);
@@ -450,8 +464,10 @@ void MainWindow::openFolder(const QString& dir) {
 }
 
 void MainWindow::closeAllSlides() {
+    stopPreIndex();
     closeShownSlide(false);
     m_gallery->clear();
+    updateIndexStatus();
 }
 
 void MainWindow::saveSession() {
@@ -681,6 +697,7 @@ void MainWindow::closeSlide() {
 void MainWindow::closeShownSlide(bool showNext) {
     cancelOpen();  // one still opening isn't shown in its place
     stopIndexing();
+    QTimer::singleShot(0, this, &MainWindow::schedulePreIndex);  // no longer waiting for the shown slide's
     // The slide after it in the gallery takes its place (or the one before,
     // for the last), as closing a browser tab does.
     QString next;
@@ -1152,15 +1169,96 @@ void MainWindow::startIndexing() {
     stopIndexing();
     const std::shared_ptr<Slide> slide = m_view->sharedSlide();
     if (!slide) return;
+    // The Gallery's job on this same slide would walk it a second time (each
+    // open slide has its own index): this one takes over.
+    if (!m_preIndexing.isEmpty() && QFileInfo(m_preIndexing) == QFileInfo(slide->path())) stopPreIndex();
     auto cancel = std::make_shared<std::atomic<int32_t>>(0);
     m_indexCancel = cancel;
+    const QString path = slide->path();
+    QPointer<MainWindow> self(this);
     // Holds the slide while it runs; stopIndexing ends it within milliseconds.
-    QThreadPool::globalInstance()->start([slide, cancel] { slide->indexLevels(cancel.get()); });
+    QThreadPool::globalInstance()->start([self, slide, cancel, path] {
+        const bool done = slide->indexLevels(cancel.get());
+        const bool failed = done && slide->indexFailed();
+        QMetaObject::invokeMethod(qApp, [self, cancel, path, done, failed] {
+            if (!self || self->m_indexCancel != cancel) return;  // stopped, or another slide's since
+            self->m_indexCancel.reset();
+            if (done) self->indexFinished(path, failed);
+            self->schedulePreIndex();
+        }, Qt::QueuedConnection);
+    });
 }
 
 void MainWindow::stopIndexing() {
     if (m_indexCancel) *m_indexCancel = 1;
     m_indexCancel.reset();
+}
+
+void MainWindow::schedulePreIndex() {
+    updateIndexStatus();
+    if (m_benchLayout || !m_preIndexing.isEmpty() || m_indexCancel) return;  // one at a time; the shown slide first
+    const Slide* shown = m_view->slide();
+    QString next;
+    for (const QString& p : m_gallery->slidesToIndex()) {
+        if (shown && QFileInfo(p) == QFileInfo(shown->path())) continue;  // startIndexing's
+        next = p;
+        break;
+    }
+    if (next.isEmpty()) return;
+    auto cancel = std::make_shared<std::atomic<int32_t>>(0);
+    m_preCancel = cancel;
+    m_preIndexing = next;
+    QPointer<MainWindow> self(this);
+    QThreadPool::globalInstance()->start([self, cancel, next] {
+        bool done = false, failed = false;
+        QString err;
+        if (*cancel == 0) {
+            if (const std::unique_ptr<Slide> s = Slide::open(next, &err)) {
+                done = s->indexLevels(cancel.get());
+                failed = done && s->indexFailed();
+            } else {
+                done = failed = true;  // its card says why it won't open
+            }
+        }
+        QMetaObject::invokeMethod(qApp, [self, cancel, next, done, failed] {
+            if (!self || self->m_preCancel != cancel) return;  // stopped
+            self->m_preCancel.reset();
+            self->m_preIndexing.clear();
+            if (done) self->indexFinished(next, failed);
+            self->schedulePreIndex();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::stopPreIndex() {
+    if (m_preCancel) *m_preCancel = 1;
+    m_preCancel.reset();
+    m_preIndexing.clear();
+    // What's left starts again from the Gallery's events (or the shown
+    // slide's indexing finishing); not here, where the card may be going.
+}
+
+void MainWindow::indexFinished(const QString& path, bool failed) {
+    if (m_gallery->indexState(path) == SlideGallery::IndexNeeded) ++m_indexDone;
+    m_gallery->setIndexState(path, failed ? SlideGallery::IndexFailed : SlideGallery::IndexDone);
+    const Slide* shown = m_view->slide();
+    if (failed && shown && QFileInfo(shown->path()) == QFileInfo(path))
+        statusBar()->showMessage(tr("Couldn't find where all of this slide's tiles are: the file may be damaged, or "
+                                    "couldn't be read. Some tiles may not load; close and reopen it to try again."),
+                                 15000);
+}
+
+void MainWindow::updateIndexStatus() {
+    if (!m_indexLabel) return;
+    const int left = int(m_gallery->slidesToIndex().size());
+    if (left == 0) {
+        m_indexDone = 0;
+        m_indexLabel->hide();
+        return;
+    }
+    m_indexLabel->setText(tr("Indexing slide %1 of %2…").arg(m_indexDone + 1).arg(m_indexDone + left));
+    m_indexLabel->setMinimumWidth(m_indexLabel->sizeHint().width());  // not cut short by the other labels
+    m_indexLabel->show();
 }
 
 void MainWindow::stopThumbnail() {

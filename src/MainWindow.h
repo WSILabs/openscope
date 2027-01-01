@@ -48,6 +48,7 @@ public:
 
     SlideView* view() const { return m_view; }
     AnnotationTool* tool() const { return m_tool; }
+    SlideGallery* gallery() const { return m_gallery; }
     AnnotationModel* annotations() const { return m_ann; }
     // Opens a slide in the background and shows it when it's ready; the
     // window stays responsive meanwhile, and the slide on screen stays until
@@ -131,6 +132,15 @@ private:
     // milliseconds, without waiting.
     void startIndexing();
     void stopIndexing();
+    // The Gallery's other slides that need indexing, one at a time, nearest
+    // the shown one first, once the shown slide's own is done; wsireader's
+    // disk cache keeps the result, so they open ready. It keeps running while
+    // a slide is viewed; closing that card (or all) stops it.
+    void schedulePreIndex();
+    void stopPreIndex();
+    // Either kind has finished with `path` (not when stopped).
+    void indexFinished(const QString& path, bool failed);
+    void updateIndexStatus();  // "Indexing slide 2 of 5…"
     // Saves the shown slide's channel display if an edit is waiting.
     void flushChannels();
     void buildAnnotationUi();
@@ -214,7 +224,11 @@ private:
     QPointF m_cursor;
     std::thread m_thumbThread;
     std::shared_ptr<std::atomic<bool>> m_thumbCancel;
-    std::shared_ptr<std::atomic<int32_t>> m_indexCancel;
+    std::shared_ptr<std::atomic<int32_t>> m_indexCancel;  // the shown slide's indexing, while it runs
+    std::shared_ptr<std::atomic<int32_t>> m_preCancel;    // the Gallery slide's (m_preIndexing)
+    QString m_preIndexing;
+    int m_indexDone = 0;  // slides indexed since the count last started
+    QLabel* m_indexLabel = nullptr;
     // Background opens: each takes the next generation; only the latest is
     // shown. m_opening is its path while it runs, else empty.
     quint64 m_openGeneration = 0;

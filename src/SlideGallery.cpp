@@ -168,7 +168,8 @@ enum Role {
     CountRole,   // int: saved annotations (-1: none saved)
     CurrentRole, // bool: the slide shown
     NameRole,    // QString: a DICOM series' own name, before telling duplicates apart
-    IccRole      // bool: the slide has an ICC profile
+    IccRole,     // bool: the slide has an ICC profile
+    IndexRole    // SlideGallery::IndexState: finding where its tiles are
 };
 enum State { Pending, Loaded, Failed };
 
@@ -253,6 +254,13 @@ public:
             p->setPen(pal.color(QPalette::Text));
             p->drawText(pill.adjusted(21, 0, -5, 0), Qt::AlignLeft | Qt::AlignVCenter, n);
             nameBox.setRight(pill.left() - 4);
+        }
+        // Its tiles couldn't all be found (the file is damaged, or couldn't
+        // be read then): a warning, and the tooltip says more.
+        if (idx.data(IndexRole).toInt() == SlideGallery::IndexFailed) {
+            const QRectF icon(nameBox.right() - 14, nameBox.center().y() - 7, 14, 14);
+            paintFaIcon(p, icon, QStringLiteral("triangle-exclamation"), QColor(220, 140, 20));
+            nameBox.setRight(icon.left() - 4);
         }
         // An ICC profile: the palette in full color when it's applied
         // (Color Management on), gray when it isn't.
@@ -500,6 +508,7 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
         QImage label, thumb;
         bool ok = false;
         bool icc = false;
+        bool needsIndex = false;
         const QString key = autosave::slideKey(path);
         // The slide on screen is read as it is: its color management and
         // channels are already the view's. Any other is opened here.
@@ -516,6 +525,7 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
         if (s) {
             ok = true;
             icc = !s->iccProfile().isEmpty();
+            needsIndex = s->needsIndexing();  // reads nothing
             if (!*cancel) label = uprightLabel(*s, kReadLabel);
             if (!*cancel) thumb = s->isFluorescence() ? s->compositeImage(kReadThumb) : s->thumbnailImage(kReadThumb, cancel.get());
             // Turned as the slide is shown (View > Rotate).
@@ -535,7 +545,7 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
                                                   : QString();
             }
         }
-        QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name, icc] {
+        QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name, icc, needsIndex] {
             if (!self || *cancel) return;
             QStandardItem* item = self->m_items.value(path.toLower());
             if (!item) return;  // closed meanwhile
@@ -543,6 +553,14 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
             item->setData(label, LabelRole);
             item->setData(thumb, ThumbRole);
             item->setData(icc, IccRole);
+            // A reload doesn't undo what indexing has found since.
+            const int was = item->data(IndexRole).toInt();
+            if (needsIndex && was != IndexDone && was != IndexFailed) {
+                item->setData(IndexNeeded, IndexRole);
+                emit self->indexNeeded(path);
+            } else if (!needsIndex && was == IndexNeeded) {
+                item->setData(IndexDone, IndexRole);
+            }
             if (!name.isEmpty()) {
                 // Identifiers aren't always unique (converters write
                 // placeholders): tell same-named cards apart by file.
@@ -615,7 +633,53 @@ void SlideGallery::updateToolTip(QStandardItem* item) {
     if (count > 0) lines << tr("%n annotation(s) saved", nullptr, count);
     if (item->data(IccRole).toBool())
         lines << (m_colorManaged ? tr("ICC profile: applied") : tr("ICC profile: not applied (View > Color Management is off)"));
+    if (item->data(IndexRole).toInt() == IndexFailed)
+        lines << tr("Couldn't find where all its tiles are: the file may be damaged, or couldn't be read then. "
+                    "Some tiles may not load; close and reopen it to try again.");
     item->setToolTip(lines.join(QLatin1Char('\n')));
+}
+
+SlideGallery::IndexState SlideGallery::indexState(const QString& slidePath) const {
+    const QStandardItem* item = m_items.value(normPath(slidePath).toLower());
+    return item ? IndexState(item->data(IndexRole).toInt()) : IndexNotNeeded;
+}
+
+void SlideGallery::setIndexState(const QString& slidePath, IndexState state) {
+    QStandardItem* item = m_items.value(normPath(slidePath).toLower());
+    if (!item || item->data(IndexRole).toInt() == state) return;
+    item->setData(state, IndexRole);
+    updateToolTip(item);
+}
+
+QStringList SlideGallery::slidesToIndex() const {
+    // Outward from the shown card in the listed order: the next, the one
+    // before, the one after that, ...
+    QStringList listed;
+    int at = -1;
+    for (int r = 0; r < m_proxy->rowCount(); ++r) {
+        const QModelIndex i = m_proxy->index(r, 0);
+        if (i.data(CurrentRole).toBool()) at = int(listed.size());
+        listed << i.data(PathRole).toString();
+    }
+    // Cards the filter hides come last.
+    for (int r = 0; r < m_model->rowCount(); ++r) {
+        const QString p = m_model->item(r)->data(PathRole).toString();
+        if (!listed.contains(p)) listed << p;
+    }
+    QStringList order;
+    if (at < 0) {
+        order = listed;
+    } else {
+        order << listed[at];
+        for (int d = 1; d < listed.size(); ++d) {
+            if (at + d < listed.size()) order << listed[at + d];
+            if (at - d >= 0) order << listed[at - d];
+        }
+    }
+    QStringList out;
+    for (const QString& p : order)
+        if (indexState(p) == IndexNeeded) out << p;
+    return out;
 }
 
 // ---- GalleryDock -----------------------------------------------------------

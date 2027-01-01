@@ -141,6 +141,7 @@ private slots:
     void extractFromMenu();
     void indexInBackground();
     void indexCacheOnDisk();
+    void galleryPreIndex();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -4113,6 +4114,41 @@ void TestAnnotations::indexCacheOnDisk() {
         QVERIFY(d->indexLevels());
     }
     QCOMPARE(Slide::indexCacheBytes(), 0);  // still off: nothing written
+}
+
+// A Gallery slide that needs indexing is indexed in the background while
+// another is shown, and opens ready afterward (from wsireader's memory
+// cache here: the disk cache stays off in tests).
+void TestAnnotations::galleryPreIndex() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    const QString dicom = qEnvironmentVariable("OPENSCOPE_TEST_DICOM");
+    if (path.isEmpty() || dicom.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE and OPENSCOPE_TEST_DICOM");
+    QCOMPARE(wr_dicom_index_cache_dir_set(""), WR_OK);
+    // Empty this process's memory cache, so the slide needs indexing again.
+    QCOMPARE(wr_dicom_index_cache_memory_set(0), WR_OK);
+    QCOMPARE(wr_dicom_index_cache_memory_set(-1), WR_OK);
+    TestSettings settings;
+    MainWindow w;
+    w.setAutosave(false);
+    QVERIFY(w.openSlideNow(path));
+    SlideGallery* g = w.gallery();
+    g->addSlides({dicom});
+    // Its card finds it needs indexing; the job then indexes it.
+    QTRY_VERIFY_WITH_TIMEOUT(g->indexState(dicom) == SlideGallery::IndexDone, 60000);
+    QVERIFY(g->slidesToIndex().isEmpty());
+    QString err;
+    const std::unique_ptr<Slide> again = Slide::open(dicom, &err);
+    QVERIFY2(again, qPrintable(err));
+    QVERIFY(!again->needsIndexing());  // kept after the job closed it
+
+    // Shown, it needs nothing more, and closing its card is clean.
+    QVERIFY(w.openSlideNow(dicom));
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(30000));
+    QTest::qWait(50);
+    QCOMPARE(g->indexState(dicom), SlideGallery::IndexDone);
+    emit g->closeRequested(dicom);
+    QTest::qWait(50);
+    QVERIFY(!g->contains(dicom));
 }
 
 void TestAnnotations::openInBackground() {
