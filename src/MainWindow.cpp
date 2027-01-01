@@ -787,7 +787,6 @@ void MainWindow::openExtractDialog(bool wholeSlide, QRect region) {
         const bool here = m_view->slide() && m_view->slide()->path() == d->slidePath();
         m_tool->setExtractRegion(here ? QRectF(asked) : QRectF(), here ? QRectF(written) : QRectF());
     });
-    connect(d, &ExtractDialog::extracted, this, [this](const QString& p) { m_gallery->addSlides({p}); });
     connect(d, &ExtractDialog::openRequested, this, [this](const QString& p) { openSlide(p); });
     d->show();
     d->setRegion(region);  // shows the outline, now that it's connected

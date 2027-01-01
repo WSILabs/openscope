@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFontDatabase>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -15,6 +16,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QButtonGroup>
 #include <QProgressBar>
@@ -22,7 +24,9 @@
 #include <QRadioButton>
 #include <QSettings>
 #include <QSpinBox>
+#include <QTime>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -78,6 +82,7 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
 
     // Output file.
     m_output = new QLineEdit;
+    m_output->setObjectName("output");
     auto* browseBtn = new QPushButton(tr("Output File…"));
     connect(browseBtn, &QPushButton::clicked, this, &ExtractDialog::browse);
     connect(m_output, &QLineEdit::textEdited, this, [this] { m_outputEdited = true; });
@@ -209,11 +214,43 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     m_status = new QLabel;
     m_status->setWordWrap(true);
     m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_status->setObjectName("status");
+    m_log = new QPlainTextEdit;
+    m_log->setObjectName("log");
+    m_log->setReadOnly(true);
+    m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_log->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_log->setMaximumHeight(m_log->fontMetrics().lineSpacing() * 8 + 12);
+    m_log->setPlaceholderText(tr("What wsitools is asked to do, and what it reports, appear here."));
+    m_details = new QToolButton;
+    m_details->setText(tr("Details"));
+    m_details->setCheckable(true);
+    m_details->setAutoRaise(true);
+    m_details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_details->setToolTip(tr("The wsitools command, and what it reported, with the time of each step"));
+    const bool detailsShown = QSettings().value("extract/details", false).toBool();
+    m_details->setChecked(detailsShown);
+    m_details->setArrowType(detailsShown ? Qt::DownArrow : Qt::RightArrow);
+    m_log->setVisible(detailsShown);
+    connect(m_details, &QToolButton::toggled, this, [this](bool on) {
+        m_details->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+        m_log->setVisible(on);
+        QSettings().setValue("extract/details", on);
+    });
+    m_tick = new QTimer(this);
+    m_tick->setInterval(1000);
+    connect(m_tick, &QTimer::timeout, this, &ExtractDialog::showProgress);
+    m_openWhenDone = new QCheckBox(tr("Open when done"));
+    m_openWhenDone->setObjectName("openWhenDone");
+    m_openWhenDone->setChecked(QSettings().value("extract/openWhenDone", true).toBool());
+    m_openWhenDone->setToolTip(tr("Show the new slide once it's written. Otherwise it's left as it is: Open shows it."));
+    connect(m_openWhenDone, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("extract/openWhenDone", on); });
 
     m_extract = new QPushButton(mode == Mode::WholeSlide ? tr("Convert") : tr("Extract"));
     m_extract->setDefault(true);
     m_cancel = new QPushButton(tr("Cancel"));
     m_open = new QPushButton(tr("Open"));
+    m_open->setObjectName("open");
     m_show = new QPushButton(tr("Show in Folder"));
     m_close = new QPushButton(tr("Close"));
     m_cancel->setVisible(false);
@@ -229,7 +266,9 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     auto* buttons = new QHBoxLayout;
     buttons->addWidget(m_extract);
     buttons->addWidget(m_cancel);
+    buttons->addWidget(m_openWhenDone);
     buttons->addStretch();
+    buttons->addWidget(m_details);
     buttons->addWidget(m_open);
     buttons->addWidget(m_show);
     buttons->addWidget(m_close);
@@ -257,6 +296,7 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     top->addWidget(m_note);
     top->addWidget(m_progress);
     top->addWidget(m_status);
+    top->addWidget(m_log);
     top->addLayout(buttons);
 
     for (QSpinBox* s : {m_x, m_y, m_w, m_h}) connect(s, &QSpinBox::valueChanged, this, &ExtractDialog::updateState);
@@ -277,10 +317,34 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
         else if (!m_output->text().isEmpty()) m_output->setText(QDir::toNativeSeparators(extract::withSuffix(m_output->text(), m_format->currentData().toString())));
         updateState();
     });
+    connect(m_runner, &extract::Runner::started, this, [this] {
+        m_started = true;
+        log(tr("wsitools started"));
+        showProgress();
+    });
+    connect(m_runner, &extract::Runner::phaseStarted, this, [this](const QString& phase, qint64 total, const QString& unit) {
+        m_phase = phase;
+        m_unit = unit;
+        m_done = 0;
+        m_total = total;
+        m_phaseClock.start();
+        const QString name = phase.isEmpty() ? tr("Working") : phase.left(1).toUpper() + phase.mid(1);
+        log(total > 0 ? tr("%1: %L2 %3").arg(name).arg(total).arg(unit.isEmpty() ? tr("steps") : unit) : name);
+        showProgress();
+    });
     connect(m_runner, &extract::Runner::progress, this, [this](const QString& phase, qint64 done, qint64 total) {
         m_progress->setRange(0, total > 0 ? 1000 : 0);
         if (total > 0) m_progress->setValue(int(1000 * done / total));
-        m_status->setText(phase.isEmpty() ? tr("Working…") : tr("%1…").arg(phase.left(1).toUpper() + phase.mid(1)));
+        if (phase != m_phase) {  // a progress without its phase event
+            m_phase = phase;
+            m_phaseClock.start();
+        }
+        m_done = done;
+        m_total = total;
+        showProgress();
+    });
+    connect(m_runner, &extract::Runner::message, this, [this](const QString& line) {
+        if (!line.isEmpty()) log(line);
     });
     connect(m_runner, &extract::Runner::finished, this, &ExtractDialog::finished);
 
@@ -587,6 +651,11 @@ void ExtractDialog::updateState() {
 
     // A flat image has no associated images and carries no shapes.
     m_withBox->setVisible(!isFlat);
+    // Only slides: OpenScope doesn't read plain JPEG, PNG or TIFF images.
+    m_openWhenDone->setEnabled(!isFlat);
+    m_openWhenDone->setToolTip(isFlat ? tr("OpenScope opens whole-slide images; it can't open a flat %1 yet.")
+                                            .arg(m_format->currentText())
+                                      : tr("Show the new slide once it's written. Otherwise it's left as it is: Open shows it."));
     // The associated images the format can leave out can be unchecked; the
     // others go along whatever the box says, so it shows them checked.
     for (const auto& [type, box] : m_assoc) {
@@ -630,6 +699,8 @@ void ExtractDialog::updateState() {
         m_estimate->setText(tr("can't estimate"));
     } else if (m_queriesLeft == 0 && m_queryError.isEmpty() && m_format->count() && wantEstimate.isEmpty()) {
         m_estimate->setText(isFlat || !extract::descriptionFits(container, m_description->text()) ? tr("—") : tr("none for this format"));
+    } else if (busy) {
+        m_estimate->setText(tr("—"));  // estimated once this job is done
     } else {
         m_estimate->setText(m_queriesLeft ? QString() : tr("estimating…"));
     }
@@ -749,24 +820,84 @@ void ExtractDialog::start() {
     m_lastOutput.clear();
     m_open->setVisible(false);
     m_show->setVisible(false);
+    // The estimate's uncompressed size, when it was for this job: the
+    // compression achieved, once it's written.
+    m_uncompressed = m_estimateError.isEmpty() && !m_estimateArgs.isEmpty() && m_estimateArgs == estimateArgs() ? m_estimated.uncompressed : 0;
+    m_started = false;
+    m_phase.clear();
+    m_unit.clear();
+    m_done = m_total = 0;
+    m_log->clear();
+    log(extract::commandLine(j));
+    m_clock.start();
+    m_phaseClock.start();
     setRunning(true);
-    m_status->setText(tr("Starting wsitools…"));
+    m_tick->start();
+    showProgress();
     m_runner->start(j);
+    updateState();  // running now: what depends on it (setRunning came before it started)
+}
+
+void ExtractDialog::log(const QString& line) {
+    m_log->appendPlainText(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")) + QLatin1String("  ") + line);
+}
+
+void ExtractDialog::showProgress() {
+    if (!running()) return;
+    QString what;
+    if (!m_started) {
+        what = tr("Starting wsitools…");
+    } else if (m_phase.isEmpty()) {
+        what = tr("Reading the slide…");
+    } else {
+        const QString name = m_phase.left(1).toUpper() + m_phase.mid(1);
+        what = m_total > 0 ? tr("%1: %L2 of %L3 %4 (%5%)")
+                                 .arg(name)
+                                 .arg(m_done)
+                                 .arg(m_total)
+                                 .arg(m_unit.isEmpty() ? tr("steps") : m_unit)
+                                 .arg(int(100 * m_done / m_total))
+                           : tr("%1…").arg(name);
+    }
+    QString text = what + QStringLiteral(" · ") + tr("%1 so far").arg(extract::durationText(m_clock.elapsed()));
+    // What's left, from this phase's pace, once there's enough to go by.
+    const qint64 t = m_phaseClock.elapsed();
+    if (m_total > 0 && m_done > 0 && m_done < m_total && t >= 3000 && m_done * 50 >= m_total) {
+        const qint64 left = qint64(double(t) * double(m_total - m_done) / double(m_done));
+        text += QStringLiteral(" · ") + tr("about %1 left").arg(extract::durationText(left));
+    }
+    m_status->setText(text);
 }
 
 void ExtractDialog::finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code) {
+    const qint64 ms = m_clock.elapsed();
+    m_tick->stop();
     setRunning(false);
+    const QString took = extract::durationText(ms);
     if (!ok) {
         m_carried.reset();
-        m_status->setText(code == QLatin1String("canceled") ? tr("Canceled; nothing was written.") : tr("Failed: %1").arg(error));
+        const bool canceled = code == QLatin1String("canceled");
+        m_status->setText(canceled ? tr("Canceled after %1; nothing was written.").arg(took) : tr("Failed after %1: %2").arg(took, error));
+        log(canceled ? tr("Canceled after %1; wsitools removed what it had written.").arg(took)
+                     : tr("Failed after %1: %2").arg(took, error) + (code.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(code)));
         return;
     }
     m_lastOutput = output;
-    QString text = tr("Wrote %1 (%2).").arg(QDir::toNativeSeparators(output), QLocale().formattedDataSize(bytes));
+    const QLocale loc;
+    QString size = loc.formattedDataSize(bytes);
+    if (m_uncompressed > 0 && bytes > 0) size += QLatin1String(", ") + tr("%1:1").arg(loc.toString(double(m_uncompressed) / double(bytes), 'f', 1));
+    QString text = tr("Wrote %1 (%2) in %3.").arg(QDir::toNativeSeparators(output), size, took);
+    log(tr("Done in %1: %2 written, %3/s.").arg(took, loc.formattedDataSize(bytes), loc.formattedDataSize(ms > 0 ? bytes * 1000 / ms : bytes)));
     if (flat()) {
-        // A picture, not a slide: nothing to open, annotate or turn here.
+        // A picture, not a slide: nothing to annotate or turn here, and
+        // OpenScope can't open it, unless its reader can after all.
         m_carried.reset();
         m_status->setText(text);
+        QString err;
+        const bool readable = Slide::open(output, &err) != nullptr;
+        m_open->setEnabled(readable);
+        m_open->setToolTip(readable ? QString() : tr("OpenScope opens whole-slide images; it can't open this one yet."));
+        m_open->setVisible(true);
         m_show->setVisible(true);
         if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
         return;
@@ -788,11 +919,13 @@ void ExtractDialog::finished(bool ok, const QString& output, qint64 bytes, const
     // upright: wsitools doesn't turn the pixels (wsitools#138).
     viewrotation::save(key, m_src.viewRotation, 0);
     m_status->setText(text);
+    m_open->setEnabled(true);
+    m_open->setToolTip(QString());
     m_open->setVisible(true);
     m_show->setVisible(true);
     // The next one gets a new name.
     if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
-    emit extracted(output);
+    if (m_openWhenDone->isChecked()) emit openRequested(output);
 }
 
 void ExtractDialog::setRunning(bool on) {

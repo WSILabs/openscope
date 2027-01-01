@@ -106,6 +106,13 @@ QStringList arguments(const Job& j);
 // write, without --progress or --cancel-on-stdin, and --force so an existing
 // output doesn't stop it (a dry run writes nothing).
 QStringList dryRunArguments(const Job& j);
+// The job as one would type it: "wsitools convert ...", without the options
+// that are for OpenScope (progress, errors as JSON, cancel), quoted where
+// needed. For the dialog's details.
+QString commandLine(const Job& j);
+// A length of time, as the dialog shows it: "0.8 s", "12 s", "1 min 05 s",
+// "1 h 02 min".
+QString durationText(qint64 ms);
 // What the dry run reports.
 struct Estimate {
     qint64 bytes = 0;         // the output's estimated size
@@ -129,6 +136,7 @@ struct Event {
     enum Kind { Other, Start, Phase, Progress, Done, Error } kind = Other;
     QString label;        // phase, progress
     qint64 done = 0, total = 0;
+    QString unit;         // phase: what total counts ("tiles"); may be empty
     QString output;       // done
     qint64 bytes = 0;     // done
     QString code;         // error: "output_exists", "canceled", ...
@@ -148,8 +156,14 @@ public:
     void cancel();
 
 signals:
+    // wsitools is under way (its start event).
+    void started();
+    // A phase begins: `total` of `unit` ("tiles") to do; 0: not known.
+    void phaseStarted(const QString& phase, qint64 total, const QString& unit);
     // `total` 0: the length isn't known.
     void progress(const QString& phase, qint64 done, qint64 total);
+    // A line wsitools logged that isn't an event ("wrote x.tif (165.5 MB)").
+    void message(const QString& line);
     // ok: `output` was written (`bytes`). Else `error` says why ("" when
     // canceled); `code` is wsitools' error code.
     void finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code);

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QLocale>
 
 #include <algorithm>
 #include <cmath>
@@ -242,6 +243,26 @@ QStringList arguments(const Job& j) {
            commandArguments(j);
 }
 
+QString commandLine(const Job& j) {
+    QStringList parts{QStringLiteral("wsitools")};
+    for (const QString& a : commandArguments(j)) {
+        const bool quote = a.isEmpty() || a.contains(QLatin1Char(' ')) || a.contains(QLatin1Char('"'));
+        QString s = a;
+        s.replace(QLatin1Char('"'), QLatin1String("\\\""));
+        parts << (quote ? QLatin1Char('"') + s + QLatin1Char('"') : s);
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
+QString durationText(qint64 ms) {
+    if (ms < 0) ms = 0;
+    if (ms < 10000) return QCoreApplication::translate("extract", "%1 s").arg(QLocale().toString(ms / 1000.0, 'f', 1));
+    const qint64 s = (ms + 500) / 1000;
+    if (s < 60) return QCoreApplication::translate("extract", "%1 s").arg(s);
+    if (s < 3600) return QCoreApplication::translate("extract", "%1 min %2 s").arg(s / 60).arg(s % 60, 2, 10, QLatin1Char('0'));
+    return QCoreApplication::translate("extract", "%1 h %2 min").arg(s / 3600).arg((s % 3600) / 60, 2, 10, QLatin1Char('0'));
+}
+
 QStringList dryRunArguments(const Job& j) {
     Job d = j;
     d.force = true;  // an existing output would stop it; a dry run writes nothing
@@ -308,6 +329,7 @@ Event parseEvent(const QByteArray& line) {
     e.label = o.value(QLatin1String("label")).toString();
     e.done = o.value(QLatin1String("done")).toInteger();
     e.total = o.value(QLatin1String("total")).toInteger();
+    e.unit = o.value(QLatin1String("unit")).toString();
     if (ev == QLatin1String("start")) e.kind = Event::Start;
     else if (ev == QLatin1String("phase")) e.kind = Event::Phase;
     else if (ev == QLatin1String("progress")) e.kind = Event::Progress;
@@ -376,7 +398,10 @@ void Runner::readErr() {
         if (line.trimmed().isEmpty()) continue;
         const Event e = parseEvent(line);
         switch (e.kind) {
-        case Event::Phase: emit progress(e.label, 0, e.total); break;
+        case Event::Phase:
+            emit phaseStarted(e.label, e.total, e.unit);
+            emit progress(e.label, 0, e.total);
+            break;
         case Event::Progress: emit progress(e.label, e.done, e.total); break;
         case Event::Done:
             m_gotDone = true;
@@ -387,8 +412,11 @@ void Runner::readErr() {
             m_error = e.message;
             m_code = e.code;
             break;
-        case Event::Other: m_lastLine = e.message; break;
-        case Event::Start: break;
+        case Event::Other:
+            m_lastLine = e.message;
+            emit message(e.message.trimmed());
+            break;
+        case Event::Start: emit started(); break;
         }
     }
 }

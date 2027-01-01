@@ -399,7 +399,12 @@ what wsitools would refuse before anything runs. Shapes in the region can go
 along, moved and scaled, and appear when the new slide opens. The slide's
 label, macro and thumbnail, whichever it has, can each be left out (except an
 SVS's thumbnail for now: wsitools writes one into every SVS, wsitools#264).
-The new slide joins the Gallery; a flat image is just written. The work is
+While it runs, the dialog shows how far it is, the time so far and, once it
+can tell, the time left; the finished line gives the size and how long it
+took, and Details lists the wsitools command and each step with its time.
+With Open When Done checked (the default, remembered), the new slide opens
+once it's written; otherwise it's left alone and Open opens it. A flat image
+is just written: OpenScope can't open JPEG, PNG or flat TIFF images. The work is
 done by wsitools (WSILabs/wsitools), whose pinned release CMake downloads and
 puts beside the exe (set WSITOOLS_ROOT to use another build); the dialog's
 choices come from its `capabilities --json`, and it runs with JSON progress

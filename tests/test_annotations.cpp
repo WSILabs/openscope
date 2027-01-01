@@ -11,6 +11,7 @@
 #include <QGroupBox>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QPlainTextEdit>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QSet>
@@ -4184,6 +4185,7 @@ void TestAnnotations::convertSlide() {
     if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
     if (extract::toolPath().isEmpty()) QSKIP("no wsitools.exe beside the tests");
     TestSettings settings;
+    QSettings().remove("extract");
     MainWindow w;
     w.setAutosave(false);
     QVERIFY(w.openSlideNow(path));
@@ -4225,7 +4227,89 @@ void TestAnnotations::convertSlide() {
     auto* r = w.findChild<ExtractDialog*>();
     QVERIFY(r);
     QCOMPARE(r->mode(), ExtractDialog::Mode::Region);
-    r->close();  // while its wsitools queries run: no crash, no stray process
+
+    // Written, with the time it took and the steps in Details; Open When
+    // Done off: the slide on screen stays, and Open shows the new one (the
+    // dialog goes with the slide it was for).
+    QTemporaryDir dir;
+    const auto runIn = [&](ExtractDialog* dlg, const QString& file, bool open) -> bool {
+        auto* output = dlg->findChild<QLineEdit*>("output");
+        auto* openWhenDone = dlg->findChild<QCheckBox*>("openWhenDone");
+        QPushButton* go = nullptr;
+        for (QPushButton* b : dlg->findChildren<QPushButton*>())
+            if (b->text() == "Extract") go = b;
+        if (!output || !openWhenDone || !go) return false;
+        if (!QTest::qWaitFor([&] { return go->isEnabled(); }, 30000)) return false;
+        openWhenDone->setChecked(open);
+        output->setText(QDir::toNativeSeparators(file));
+        go->click();
+        return true;
+    };
+    QVERIFY(r->findChild<QCheckBox*>("openWhenDone")->isChecked());  // the default
+    const QString first = dir.filePath("first.svs");
+    QVERIFY(runIn(r, first, false));
+    auto* openBtn = r->findChild<QPushButton*>("open");
+    QTRY_VERIFY_WITH_TIMEOUT(openBtn->isVisible(), 60000);
+    const QString status = r->findChild<QLabel*>("status")->text();
+    QVERIFY2(status.startsWith("Wrote ") && status.contains(") in "), qPrintable(status));
+    const QString log = r->findChild<QPlainTextEdit*>("log")->toPlainText();
+    QVERIFY2(log.contains("wsitools convert") && log.contains("Done in "), qPrintable(log));
+    QCOMPARE(w.view()->slide()->path(), path);
+    QVERIFY(!w.gallery()->contains(first));
+    QVERIFY(!QSettings().value("extract/openWhenDone").toBool());
+    if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP")) {
+        for (QToolButton* b : r->findChildren<QToolButton*>())
+            if (b->text() == "Details") b->setChecked(true);
+        QTest::qWait(300);
+        QVERIFY(r->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-done.png")));
+    }
+    QVERIFY(openBtn->isEnabled());
+    QPointer<ExtractDialog> rp = r;
+    openBtn->click();
+    QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(w.view()->slide()->path()).absoluteFilePath(), QFileInfo(first).absoluteFilePath(), 30000);
+    QTRY_VERIFY(rp.isNull());
+
+    // On: shown once it's written.
+    emit w.tool()->extractRegionDrawn(QRectF(10, 10, 200, 100));
+    auto* r2 = w.findChild<ExtractDialog*>();
+    QVERIFY(r2);
+    QVERIFY(!r2->findChild<QCheckBox*>("openWhenDone")->isChecked());  // as it was left
+    const QString second = dir.filePath("second.svs");
+    QVERIFY(runIn(r2, second, true));
+    QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(w.view()->slide()->path()).absoluteFilePath(), QFileInfo(second).absoluteFilePath(), 60000);
+    QVERIFY(w.gallery()->contains(second));
+    QVERIFY(QSettings().value("extract/openWhenDone").toBool());
+
+    // Closed while its wsitools queries run: no crash, no stray process.
+    QTRY_VERIFY(!w.findChild<ExtractDialog*>());
+    convert->trigger();
+    auto* c = w.findChild<ExtractDialog*>();
+    QVERIFY(c);
+    if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP")) {
+        // Under way: how far, the time so far and what's left. Canceled.
+        QVERIFY(w.openSlideNow(path));  // the big one again; the waiting dialog goes
+        QTRY_VERIFY(!w.findChild<ExtractDialog*>());
+        convert->trigger();
+        c = w.findChild<ExtractDialog*>();
+        QPushButton *go = nullptr, *cancel = nullptr;
+        for (QPushButton* b : c->findChildren<QPushButton*>()) {
+            if (b->text() == "Convert") go = b;
+            if (b->text() == "Cancel") cancel = b;
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(go->isEnabled(), 30000);
+        QComboBox* format = nullptr;
+        for (QComboBox* cb : c->findChildren<QComboBox*>())
+            if (cb->findData("tiff") >= 0) format = cb;
+        format->setCurrentIndex(format->findData("tiff"));
+        c->findChild<QLineEdit*>("output")->setText(QDir::toNativeSeparators(dir.filePath("whole.tif")));
+        go->click();
+        auto* st = c->findChild<QLabel*>("status");
+        QTRY_VERIFY_WITH_TIMEOUT(st->text().contains("left"), 60000);
+        QVERIFY(c->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-running.png")));
+        cancel->click();
+        QTRY_VERIFY_WITH_TIMEOUT(st->text().startsWith("Canceled"), 60000);
+    }
+    c->close();
 }
 
 void TestAnnotations::channelsPanel() {
@@ -4494,6 +4578,30 @@ void TestAnnotations::extractParse() {
     QCOMPARE(e.message, QString("wrote a.svs (1.1 MB) in 410ms"));
     e = extract::parseEvent(R"J({"time":"t","level":"INFO","msg":"x"})J");  // a JSON log record
     QCOMPARE(e.kind, E::Other);
+    e = extract::parseEvent(R"J({"event":"phase","label":"encoding","total":206,"unit":"tiles"})J");
+    QCOMPARE(e.kind, E::Phase);
+    QCOMPARE(e.total, 206);
+    QCOMPARE(e.unit, QString("tiles"));
+
+    // The times the dialog shows.
+    QCOMPARE(extract::durationText(800), QString("0.8 s"));
+    QCOMPARE(extract::durationText(12345), QString("12 s"));
+    QCOMPARE(extract::durationText(65000), QString("1 min 05 s"));
+    QCOMPARE(extract::durationText(3720000), QString("1 h 02 min"));
+    {
+        // The command as typed: without OpenScope's own options, quoted.
+        extract::Job j;
+        j.input = "C:/slides/a.svs";
+        j.output = "C:/my slides/b.tif";
+        j.rect = QRect(1, 2, 30, 40);
+        j.factor = 2;
+        j.container = "tiff";
+        j.codec = "jpeg";
+        const QString c = extract::commandLine(j);
+        QVERIFY2(c.startsWith("wsitools convert --to tiff --rect 1,2,30,40"), qPrintable(c));
+        QVERIFY2(c.endsWith(QDir::toNativeSeparators(R"( -o "C:/my slides/b.tif" C:/slides/a.svs)")), qPrintable(c));
+        QVERIFY(!c.contains("--progress") && !c.contains("--cancel-on-stdin"));
+    }
 
     extract::Capabilities c;
     QString err;
