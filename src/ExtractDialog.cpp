@@ -16,10 +16,13 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QProcess>
+#include <QButtonGroup>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QSettings>
 #include <QSpinBox>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -81,6 +84,14 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     auto* outRow = new QHBoxLayout;
     outRow->addWidget(browseBtn);
     outRow->addWidget(m_output, 1);
+    // Description, under the output as in ImageScope.
+    m_description = new QLineEdit;
+    m_description->setPlaceholderText(tr("Your title for the extracted region (optional)"));
+    auto* descRow = new QHBoxLayout;
+    auto* descLabel = new QLabel(tr("Description:"));
+    descLabel->setMinimumWidth(browseBtn->sizeHint().width());
+    descRow->addWidget(descLabel);
+    descRow->addWidget(m_description, 1);
 
     // Region, in level 0 px.
     auto spin = [](int max) {
@@ -131,6 +142,9 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     sf->addRow(tr("Scale:"), m_scale);
     sf->addRow(tr("Output:"), m_outSize);
     sf->addRow(tr("Uncompressed:"), m_rawSize);
+    m_estimate = new QLabel;
+    m_estimate->setToolTip(tr("wsitools' estimate (a dry run that samples the region's tiles); nothing is written"));
+    sf->addRow(tr("Estimated file:"), m_estimate);
 
     // Format.
     m_format = new QComboBox;
@@ -151,6 +165,25 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     ff->addRow(tr("Compression:"), m_codec);
     ff->addRow(tr("Quality:"), m_quality);
     ff->addRow(tr("Tile size:"), m_tile);
+    // The slide's ICC profile, as ImageScope offers it.
+    m_iccEmbed = new QRadioButton(tr("Embed"));
+    m_iccApply = new QRadioButton(tr("Apply"));
+    m_iccIgnore = new QRadioButton(tr("Ignore"));
+    m_iccEmbed->setToolTip(tr("Keep the pixels and write the slide's profile with them"));
+    m_iccApply->setToolTip(tr("Convert the pixels to sRGB with the profile, and write no profile (re-encodes)"));
+    m_iccIgnore->setToolTip(tr("Keep the pixels and write no profile"));
+    auto* iccGroup = new QButtonGroup(this);
+    auto* iccRow = new QHBoxLayout;
+    iccRow->setContentsMargins(0, 0, 0, 0);
+    for (QRadioButton* b : {m_iccEmbed, m_iccApply, m_iccIgnore}) {
+        iccGroup->addButton(b);
+        iccRow->addWidget(b);
+    }
+    iccRow->addStretch();
+    const QString iccWas = QSettings().value("extract/icc", QStringLiteral("embed")).toString();
+    (iccWas == QLatin1String("apply") ? m_iccApply : iccWas == QLatin1String("ignore") ? m_iccIgnore : m_iccEmbed)->setChecked(true);
+    // Connected once the rest of the dialog exists (below).
+    ff->addRow(tr("ICC profile:"), iccRow);
 
     // What goes with it.
     m_assocNote = new QLabel(tr("Reading the slide's other images…"));
@@ -159,8 +192,8 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     m_withAnnotations->setChecked(QSettings().value("extract/annotations", true).toBool());
     m_withAnnotations->setToolTip(tr("Shapes in the region go to the new slide, moved and scaled to match; areas are "
                                      "cut at the edge, lines crossing it are left out. They appear when it opens in OpenScope."));
-    auto* withBox = new QGroupBox(tr("Include"));
-    auto* wl = new QVBoxLayout(withBox);
+    m_withBox = new QGroupBox(tr("Include"));
+    auto* wl = new QVBoxLayout(m_withBox);
     m_assocLayout = new QVBoxLayout;
     m_assocLayout->addWidget(m_assocNote);
     wl->addLayout(m_assocLayout);
@@ -203,9 +236,10 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     grid->addWidget(regionBox, 0, 0);
     grid->addWidget(formatBox, 0, 1, 2, 1);
     grid->addWidget(sizeBox, 1, 0);
-    grid->addWidget(withBox, 2, 0);
+    grid->addWidget(m_withBox, 2, 0);
     auto* top = new QVBoxLayout(this);
     top->addLayout(outRow);
+    top->addLayout(descRow);
     top->addLayout(grid);
     top->addWidget(m_note);
     top->addWidget(m_progress);
@@ -217,6 +251,13 @@ ExtractDialog::ExtractDialog(const Source& src, QRect region, const AnnotationMo
     connect(m_lossless, &QCheckBox::toggled, this, &ExtractDialog::updateState);
     connect(m_codec, &QComboBox::currentIndexChanged, this, &ExtractDialog::updateState);
     connect(m_tile, &QComboBox::currentIndexChanged, this, &ExtractDialog::updateState);
+    connect(m_quality, &QSpinBox::valueChanged, this, &ExtractDialog::updateState);
+    for (QRadioButton* b : {m_iccEmbed, m_iccApply, m_iccIgnore}) connect(b, &QRadioButton::toggled, this, &ExtractDialog::updateState);
+    connect(m_description, &QLineEdit::textChanged, this, &ExtractDialog::updateState);
+    m_estimateTimer = new QTimer(this);
+    m_estimateTimer->setSingleShot(true);
+    m_estimateTimer->setInterval(400);
+    connect(m_estimateTimer, &QTimer::timeout, this, &ExtractDialog::runEstimate);
     connect(m_format, &QComboBox::currentIndexChanged, this, [this] {
         fillCodecs();
         if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
@@ -301,6 +342,11 @@ void ExtractDialog::ready() {
         const QSignalBlocker block(m_format);
         m_format->clear();
         for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
+        // Flat images, after the slide formats: one picture, no pyramid.
+        if (m_format->count() && m_caps.commands.contains(QLatin1String("region"))) {
+            m_format->insertSeparator(m_format->count());
+            for (const QString& f : extract::flatFormats()) m_format->addItem(extract::containerLabel(f), f);
+        }
         // The slide's own kind when wsitools writes it, else the last one used, else SVS.
         QString want = extract::sameFormatTarget(m_info.format);
         if (want.isEmpty() || !m_caps.find(want)) want = QSettings().value("extract/format", QStringLiteral("svs")).toString();
@@ -356,6 +402,81 @@ QStringList ExtractDialog::dropAssociated() const {
     return drop;
 }
 
+bool ExtractDialog::flat() const { return extract::isFlat(m_format->currentData().toString()); }
+
+QString ExtractDialog::icc() const {
+    return m_iccApply->isChecked() ? QStringLiteral("apply") : m_iccIgnore->isChecked() ? QStringLiteral("ignore") : QStringLiteral("embed");
+}
+
+extract::Job ExtractDialog::job() const {
+    extract::Job j;
+    j.input = m_src.path;
+    j.output = QDir::fromNativeSeparators(m_output->text().trimmed());
+    j.rect = requested();
+    j.factor = factor();
+    j.container = m_format->currentData().toString();
+    j.lossless = m_lossless->isEnabled() && m_lossless->isChecked();
+    j.codec = m_codec->isEnabled() ? m_codec->currentData().toString() : QString();
+    j.quality = m_quality->isEnabled() ? m_quality->value() : 0;
+    j.tileSize = m_tile->isEnabled() ? m_tile->currentData().toInt() : 0;
+    j.dropAssociated = dropAssociated();
+    j.icc = m_iccEmbed->isEnabled() ? icc() : QString();
+    j.description = m_description->isEnabled() ? m_description->text().trimmed() : QString();
+    return j;
+}
+
+QStringList ExtractDialog::estimateArgs() const {
+    if (m_queriesLeft != 0 || !m_queryError.isEmpty() || m_format->count() == 0) return {};
+    extract::Job j = job();
+    if (!extract::hasDryRun(j) || !extract::descriptionFits(j.container, j.description)) return {};
+    // Where it would go doesn't change the estimate: a fixed name, so typing
+    // one doesn't ask again (a dry run writes nothing).
+    j.output = extract::withSuffix(QDir::temp().filePath(QStringLiteral("openscope-estimate")), j.container);
+    return extract::dryRunArguments(j);
+}
+
+void ExtractDialog::runEstimate() {
+    if (running()) return;
+    const QStringList args = estimateArgs();
+    if (args == m_estimateArgs) return;  // shown already, or on its way
+    if (m_estimateProc) {
+        m_estimateProc->disconnect(this);
+        m_estimateProc->kill();
+        m_estimateProc->deleteLater();
+    }
+    m_estimateArgs = args;
+    m_estimated = {};
+    m_estimateError.clear();
+    m_estimateCode.clear();
+    if (args.isEmpty()) {
+        updateState();
+        return;
+    }
+    auto* p = new QProcess(this);
+    m_estimateProc = p;
+    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus) {
+        if (code == 0) {
+            QString err;
+            if (!extract::parseEstimate(p->readAllStandardOutput(), &m_estimated, &err)) m_estimateError = err;
+        } else {
+            for (const QByteArray& line : p->readAllStandardError().split('\n')) {
+                const extract::Event e = extract::parseEvent(line);
+                if (e.kind == extract::Event::Error) {
+                    m_estimateError = e.message;
+                    m_estimateCode = e.code;
+                }
+            }
+            if (m_estimateError.isEmpty()) m_estimateError = tr("wsitools failed (exit code %1)").arg(code);
+        }
+        p->deleteLater();
+        m_estimateProc = nullptr;
+        updateState();
+    });
+    p->start(extract::toolPath(), args);
+    p->closeWriteChannel();
+    updateState();  // "estimating…"
+}
+
 int ExtractDialog::factor() const { return std::max(1, m_scale->currentData().toInt()); }
 
 QRect ExtractDialog::requested() const { return QRect(m_x->value(), m_y->value(), m_w->value(), m_h->value()); }
@@ -397,34 +518,66 @@ void ExtractDialog::updateState() {
     m_h->blockSignals(false);
 
     const bool busy = running();
+    const bool isFlat = flat();
+    const QString container = m_format->currentData().toString();
+    const extract::Container* target = m_caps.find(container);
+    const QString targetName = m_format->currentText();
     const bool losslessOk = losslessPossible();
     m_lossless->setEnabled(losslessOk && !busy);
     const bool lossless = losslessOk && m_lossless->isChecked();
-    m_codec->setEnabled(!lossless && !busy);
-    m_quality->setEnabled(!lossless && !busy && hasQuality(m_codec->currentData().toString()));
-    m_tile->setEnabled(!lossless && !busy);
+    // A flat image has no codec or tiles to choose; JPEG has a quality.
+    m_codec->setEnabled(!isFlat && !lossless && !busy);
+    m_quality->setEnabled(!busy && (isFlat ? container == QLatin1String("flat-jpeg") : !lossless && hasQuality(m_codec->currentData().toString())));
+    m_tile->setEnabled(!isFlat && !lossless && !busy);
+
+    // ICC: only for a slide with a profile. Applying it converts the
+    // pixels, which a copy of the tiles can't.
+    const bool hasIcc = m_info.iccBytes > 0;
+    if (lossless && m_iccApply->isChecked()) {
+        const QSignalBlocker b1(m_iccEmbed), b2(m_iccApply);
+        m_iccEmbed->setChecked(true);
+    }
+    for (QRadioButton* b : {m_iccEmbed, m_iccIgnore}) b->setEnabled(hasIcc && !busy);
+    m_iccApply->setEnabled(hasIcc && !busy && !lossless && m_caps.iccApply);
+    const QString noIcc = m_queriesLeft ? QString() : tr("The slide has no ICC profile.");
+    m_iccEmbed->setToolTip(hasIcc ? tr("Keep the pixels and write the slide's profile with them") : noIcc);
+    m_iccIgnore->setToolTip(hasIcc ? tr("Keep the pixels and write no profile") : noIcc);
+    m_iccApply->setToolTip(!hasIcc         ? noIcc
+                           : !m_caps.iccApply ? tr("This wsitools can't convert colors (it was built without lcms2).")
+                           : lossless         ? tr("Applying the profile converts the pixels, so the tiles can't be copied: uncheck lossless first.")
+                                              : tr("Convert the pixels to sRGB with the profile, and write no profile (re-encodes)"));
+
+    // Description: where the format keeps one.
+    const bool descOk = target && target->description;
+    m_description->setEnabled(descOk && !busy);
+    m_description->setToolTip(descOk || m_queriesLeft ? QString() : tr("%1 doesn't keep a description.").arg(targetName));
 
     const QRect w = written();
-    const QSize out = extract::outputSize(w.size(), factor());
+    const QSize out = extract::outputSize(w.size(), factor(), isFlat);
     QString outText = tr("%1 × %2 px").arg(QLocale().toString(out.width()), QLocale().toString(out.height()));
     if (m_src.mag > 0) outText += tr(", %1×").arg(QLocale().toString(m_src.mag / factor(), 'g', 3));
     if (m_src.mpp > 0) outText += tr(" (%1 µm/px)").arg(QLocale().toString(m_src.mpp * factor(), 'g', 3));
     if (lossless && w != requested()) outText += tr(" — grown to the tile grid");
     m_outSize->setText(outText);
-    // Level 0 and the smaller levels (a third more), 3 bytes a pixel.
-    const double raw = double(out.width()) * out.height() * 3 * 4 / 3;
-    m_rawSize->setText(QLocale().formattedDataSize(qint64(raw)));
 
     int inRegion = 0;
     if (m_annotations) inRegion = int(m_annotations->visibleIn(QRectF(w)).size());
     m_withAnnotations->setText(inRegion ? tr("Annotations (%n in the region)", nullptr, inRegion) : tr("Annotations (none in the region)"));
-    m_withAnnotations->setEnabled(inRegion > 0 && !busy);
+    m_withAnnotations->setEnabled(inRegion > 0 && !busy && !isFlat);
+    m_withAnnotations->setToolTip(isFlat ? tr("A flat image can't carry shapes. Snapshot (Ctrl+Shift+S) draws them into a picture.")
+                                         : tr("Shapes in the region go to the new slide, moved and scaled to match; areas are "
+                                              "cut at the edge, lines crossing it are left out. They appear when it opens in OpenScope."));
 
+    // A flat image has no associated images and carries no shapes.
+    m_withBox->setVisible(!isFlat);
     // The associated images the format can leave out can be unchecked; the
     // others go along whatever the box says, so it shows them checked.
-    const extract::Container* target = m_caps.find(m_format->currentData().toString());
-    const QString targetName = m_format->currentText();
     for (const auto& [type, box] : m_assoc) {
+        if (isFlat) {
+            box->setEnabled(false);
+            box->setToolTip(tr("A flat image has no label, macro or thumbnail."));
+            continue;
+        }
         // An SVS needn't have a thumbnail, but wsitools (since v0.47.1)
         // writes one into every SVS, whatever it's asked, though its
         // capabilities say it can leave it out (wsitools#264). Unlock it
@@ -441,6 +594,29 @@ void ExtractDialog::updateState() {
                                     : tr("%1 can't leave this image out.").arg(targetName));
     }
 
+    // 3 bytes a pixel; a slide's smaller levels add a third. wsitools' dry
+    // run, when it has answered for these choices, knows exactly. The
+    // estimate shown is only ever for the choices as they are now.
+    double raw = double(out.width()) * out.height() * 3 * (isFlat ? 1.0 : 4.0 / 3);
+    const QStringList wantEstimate = estimateArgs();
+    const bool current = !wantEstimate.isEmpty() && wantEstimate == m_estimateArgs && m_estimateProc.isNull();
+    const bool estimated = current && m_estimated.bytes > 0;
+    const bool estimateFailed = current && !m_estimateError.isEmpty();
+    if (estimated && m_estimated.uncompressed > 0) raw = double(m_estimated.uncompressed);
+    m_rawSize->setText(QLocale().formattedDataSize(qint64(raw)));
+    if (estimated) {
+        QString text = QLocale().formattedDataSize(m_estimated.bytes);
+        if (m_estimated.uncompressed > 0)
+            text += tr(" (%1:1)").arg(QLocale().toString(double(m_estimated.uncompressed) / double(m_estimated.bytes), 'f', 1));
+        m_estimate->setText(text);
+    } else if (estimateFailed) {
+        m_estimate->setText(tr("can't estimate"));
+    } else if (m_queriesLeft == 0 && m_queryError.isEmpty() && m_format->count() && wantEstimate.isEmpty()) {
+        m_estimate->setText(isFlat || !extract::descriptionFits(container, m_description->text()) ? tr("—") : tr("none for this format"));
+    } else {
+        m_estimate->setText(m_queriesLeft ? QString() : tr("estimating…"));
+    }
+
     // Notes: what can't be done, or won't come out as shown.
     QStringList notes;
     bool blocked = false;
@@ -454,6 +630,25 @@ void ExtractDialog::updateState() {
         notes << tr("This wsitools can't write any slide format.");
         blocked = true;
     }
+    if (!blocked && m_description->isEnabled() && !extract::descriptionFits(container, m_description->text())) {
+        notes << tr("%1 keeps the description as plain ASCII, so it can't have accented letters or other symbols "
+                    "(other viewers would show them garbled). OME-TIFF and DICOM take any text.").arg(targetName);
+        blocked = true;
+    }
+    // JPEG can't be wider or taller than 65,535 px.
+    if (!blocked && container == QLatin1String("flat-jpeg") && std::max(out.width(), out.height()) > 65535) {
+        notes << tr("A JPEG can be at most 65,535 pixels wide or tall: choose a smaller scale, or PNG or TIFF.");
+        blocked = true;
+    }
+    if (!blocked && isFlat && raw > 4.0 * (1 << 30))
+        notes << tr("A flat image this large (%1 decoded) is built in memory; wsitools will refuse it if it doesn't fit.")
+                     .arg(QLocale().formattedDataSize(qint64(raw)));
+    // What the dry run found wsitools would refuse, before anything is written.
+    if (!blocked && estimateFailed) {
+        const bool refused = m_estimateCode == QLatin1String("usage") || m_estimateCode == QLatin1String("unsupported_operation");
+        notes << (refused ? tr("wsitools won't do this: %1").arg(m_estimateError) : tr("No size estimate: %1").arg(m_estimateError));
+        blocked = refused;
+    }
     if (!blocked && m_src.storedTurn != 0)
         notes << tr("This slide is stored turned %1° from how it's shown. wsitools can't turn it yet "
                     "(WSILabs/wsitools#138), so other viewers will show the new slide turned; OpenScope "
@@ -462,6 +657,10 @@ void ExtractDialog::updateState() {
     m_note->setVisible(!notes.isEmpty());
     m_note->setStyleSheet(blocked ? QStringLiteral("color: #c0392b;") : QString());
     m_extract->setEnabled(!busy && !blocked && m_queriesLeft == 0 && m_format->count() > 0);
+
+    // A new estimate when the choices have settled (runEstimate skips one
+    // already shown for them).
+    if (!busy && m_queriesLeft == 0) m_estimateTimer->start();
 
     emit regionChanged(requested(), w);
 }
@@ -486,9 +685,7 @@ void ExtractDialog::browse() {
 }
 
 void ExtractDialog::start() {
-    extract::Job j;
-    j.input = m_src.path;
-    j.output = QDir::fromNativeSeparators(m_output->text().trimmed());
+    extract::Job j = job();
     if (j.output.isEmpty()) {
         browse();
         j.output = QDir::fromNativeSeparators(m_output->text().trimmed());
@@ -504,14 +701,6 @@ void ExtractDialog::start() {
             return;
         j.force = true;
     }
-    j.rect = requested();
-    j.factor = factor();
-    j.container = m_format->currentData().toString();
-    j.lossless = m_lossless->isEnabled() && m_lossless->isChecked();
-    j.codec = m_codec->currentData().toString();
-    j.quality = m_quality->isEnabled() ? m_quality->value() : 0;
-    j.tileSize = m_tile->currentData().toInt();
-    j.dropAssociated = dropAssociated();
 
     // The annotations as they are now (the view may show another slide by
     // the time this one is written).
@@ -524,7 +713,8 @@ void ExtractDialog::start() {
 
     QSettings st;
     st.setValue("extract/format", j.container);
-    if (!j.lossless) st.setValue("extract/codec", j.codec);
+    if (!j.lossless && !j.codec.isEmpty()) st.setValue("extract/codec", j.codec);
+    if (m_iccEmbed->isEnabled()) st.setValue("extract/icc", icc());
     st.setValue("extract/quality", m_quality->value());
     {
         // What was left out, by type, kept for slides that lack some of them.
@@ -555,6 +745,14 @@ void ExtractDialog::finished(bool ok, const QString& output, qint64 bytes, const
     }
     m_lastOutput = output;
     QString text = tr("Wrote %1 (%2).").arg(QDir::toNativeSeparators(output), QLocale().formattedDataSize(bytes));
+    if (flat()) {
+        // A picture, not a slide: nothing to open, annotate or turn here.
+        m_carried.reset();
+        m_status->setText(text);
+        m_show->setVisible(true);
+        if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
+        return;
+    }
     const QString key = autosave::slideKey(output);
     if (m_carried && m_carried->featureCount()) {
         QString err;

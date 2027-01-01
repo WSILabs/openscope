@@ -5,6 +5,8 @@
 #pragma once
 
 #include <QDialog>
+#include <QPointer>
+#include <QProcess>
 #include <QRect>
 
 #include <memory>
@@ -103,8 +105,27 @@ private:
     std::vector<std::pair<QString, QCheckBox*>> m_assoc;
     class QVBoxLayout* m_assocLayout;
     QLabel* m_assocNote;
+    class QGroupBox* m_withBox;  // Include: the associated images and the shapes
     void fillAssociated();
     QStringList dropAssociated() const;  // unchecked images the format can leave out
+
+    QLineEdit* m_description;
+    class QRadioButton *m_iccEmbed, *m_iccApply, *m_iccIgnore;
+    QString icc() const;  // "embed", "apply" or "ignore"
+    // The job as the dialog stands (without the output check start() does).
+    extract::Job job() const;
+    bool flat() const;  // a flat image is chosen (extract::isFlat)
+
+    // The size estimate: wsitools' dry run of the job, run a moment after
+    // the choices stop changing; a newer one replaces one still running.
+    QLabel* m_estimate;
+    class QTimer* m_estimateTimer;
+    QPointer<QProcess> m_estimateProc;
+    QStringList m_estimateArgs;  // what the shown (or running) estimate is for
+    extract::Estimate m_estimated;
+    QString m_estimateError, m_estimateCode;
+    void runEstimate();
+    QStringList estimateArgs() const;  // the dry run for the choices now; empty: none
     QLabel* m_note;
     QProgressBar* m_progress;
     QLabel* m_status;

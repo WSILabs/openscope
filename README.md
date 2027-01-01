@@ -45,7 +45,11 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   untouched.
 - Toolbars with wsi-viewer's Font Awesome icons (CC BY 4.0), rendered from SVG
   at the screen's resolution. Navigator overlay (top-right, frameless, drawn on the GPU; N or View → Navigator
-  toggles it, as in wsi-viewer), slide info, ICC color management (lcms2 inside libwsireader;
+  toggles it, as in wsi-viewer), Slide Info (View → Slide Info, Ctrl+I, or a
+  Gallery card's Info: format, scanner, software, scan date, description,
+  size and resolution, compression and ratio as ImageScope computes it, file
+  size, the levels; a filterable table of every vendor property; a tab for
+  each label, macro and thumbnail; Copy), ICC color management (lcms2 inside libwsireader;
   View → Color Management, kept between runs), a light/dark switch at the menu bar's
   right end (kept too; until it's used, the system's setting), built-in benchmarks, a crash handler that writes a symbolized stack
   (`openscope-crash.txt`, in `data\`, else beside the exe, else `%TEMP%`).
@@ -277,7 +281,8 @@ magic wand). A tool with a small
 corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Esc cancels a shape in
 progress, then clears the selection, then goes back to Select / Pan (also
-the first item on the slide's right-click menu). Click
+the first item on the slide's right-click menu; the second is the tool used
+last before the current one, with its key). Click
 selects: a point or line before an area, an area's border before another
 area's inside, and the smallest of the areas it's inside, so a shape under
 a bigger one can still be picked; clicking again in the same spot picks the
@@ -383,21 +388,25 @@ Extract Region (File menu, Ctrl+Shift+E, or the crop tool, X) writes part of
 the slide as a new slide file, as Aperio ImageScope's Extract Region does:
 drag a rectangle (with shapes selected, the menu uses their bounds instead),
 then pick the size (100% down to 6.25%), the format (SVS, TIFF,
-OME-TIFF, COG-WSI, DICOM, DZI/SZI, BIF, IFE) and its compression, quality and
-tile size. Where the target can hold the slide's own tiles, they're copied
-untouched (lossless) and the region grows to the tile grid, outlined on the
-slide. Shapes in the region can go along, moved and scaled, and appear when
-the new slide opens. The slide's label, macro and thumbnail, whichever it
-has, can each be left out (except an SVS's thumbnail for now: wsitools
-writes one into every SVS, wsitools#264). The new
-slide joins the Gallery. The work is done by wsitools (WSILabs/wsitools),
-whose pinned release CMake downloads and puts beside the exe (set
-WSITOOLS_ROOT to use another build); the dialog's choices come from its
-`capabilities --json`, and it runs with JSON progress and can be canceled,
-leaving nothing behind. Not yet in the dialog, though wsitools has them: a
-size estimate, ICC and description choices, and flat JPEG/TIFF images.
-Waiting on wsitools: scaling by any percent (#136) and turning a MIRAX
-slide's pixels (#138; OpenScope remembers to show its extract turned).
+OME-TIFF, COG-WSI, DICOM, DZI/SZI, BIF, IFE, or a flat JPEG, PNG or TIFF
+image) and its compression, quality and tile size. Where the target can hold
+the slide's own tiles, they're copied untouched (lossless) and the region
+grows to the tile grid, outlined on the slide. A description goes where the
+format keeps one (SVS, TIFF, COG-WSI and OME-TIFF; DICOM's Image Comments),
+and the slide's ICC profile is embedded, applied (pixels converted to sRGB)
+or left out, as in ImageScope. The dialog shows the estimated file size and
+compression ratio, from a dry run of the choices as they change, and says
+what wsitools would refuse before anything runs. Shapes in the region can go
+along, moved and scaled, and appear when the new slide opens. The slide's
+label, macro and thumbnail, whichever it has, can each be left out (except an
+SVS's thumbnail for now: wsitools writes one into every SVS, wsitools#264).
+The new slide joins the Gallery; a flat image is just written. The work is
+done by wsitools (WSILabs/wsitools), whose pinned release CMake downloads and
+puts beside the exe (set WSITOOLS_ROOT to use another build); the dialog's
+choices come from its `capabilities --json`, and it runs with JSON progress
+and can be canceled, leaving nothing behind. Waiting on wsitools: scaling a
+slide by any percent (#136) and turning a MIRAX slide's pixels (#138;
+OpenScope remembers to show its extract turned).
 Snapshot (File menu, Ctrl+Shift+S, or the camera on the main toolbar) saves
 a picture of the view, as on screen, or of the whole slide at a size you
 pick (each size listed with its pixels and magnification), as PNG, JPEG or

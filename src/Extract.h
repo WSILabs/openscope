@@ -2,13 +2,13 @@
 // ImageScope's Extract Region does, by running the wsitools CLI bundled
 // beside the exe (cmake/wsitools.cmake) through its machine interface
 // (wsitools docs/machine-interface.md): `capabilities --json` for the
-// choices, `info --json` for the source, `--progress json`,
-// `--error-format json` and `--cancel-on-stdin` for the run.
+// choices, `info --json` for the source, `convert --dry-run --json` for the
+// size estimate, `--progress json`, `--error-format json` and
+// `--cancel-on-stdin` for the run. Slides go through `convert`; flat images
+// (PNG, JPEG, TIFF) through `region`.
 //
-// Not used yet, though wsitools has them: the dry run's size estimate, ICC
-// choices, a description, flat images (wsitools#133-#135, #137). Waiting on
-// wsitools: scaling other than by powers of 2 (#136), rotating the pyramid
-// (#138).
+// Waiting on wsitools: scaling slides other than by powers of 2 (#136),
+// rotating the pyramid (#138).
 #pragma once
 
 #include <QJsonObject>
@@ -33,11 +33,14 @@ struct Container {
     QStringList codecs;        // conformant --codec values, in wsitools' order
     QStringList losslessFrom;  // source codecs a lossless crop can copy
     QStringList dropAssociated;  // associated images it can leave out ("label", "overview", ...)
+    bool description = false;    // keeps a --description
 };
 struct Capabilities {
     QString version;
     std::vector<Container> containers;
     QStringList encoders;  // codecs this build can write
+    QStringList commands;  // "convert", "region", ...
+    bool iccApply = false;  // --icc apply (built with lcms2)
     const Container* find(const QString& name) const;
 };
 bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error);
@@ -46,6 +49,7 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
 struct SourceInfo {
     QString format;  // "svs", "generic-tiff", "dicom", "mrxs", ...
     QString codec;   // level 0's compression: "jpeg", "jpeg2000", "lzw", ...
+    qint64 iccBytes = 0;  // its ICC profile's size; 0: it has none
     // Its associated images, as wsitools names them ("thumbnail", "label",
     // "overview", "macro", ...), in its order.
     struct Associated {
@@ -57,6 +61,15 @@ struct SourceInfo {
 // "Label", "Macro", ... for an associated image's type.
 QString associatedLabel(const QString& type);
 bool parseInfo(const QByteArray& json, SourceInfo* out, QString* error);
+
+// Flat images, written by `region` rather than `convert`: "flat-png",
+// "flat-jpeg", "flat-tiff". Offered when wsitools has `region`.
+bool isFlat(const QString& container);
+QStringList flatFormats();
+// Whether `convert --dry-run` can report this job (not into DZI, SZI, or IFE
+// without --lossless; never a flat image).
+struct Job;
+bool hasDryRun(const Job& j);
 
 // The target that writes the same kind of file as `sourceFormat` ("svs" for
 // "svs", "tiff" for "generic-tiff", ...), or "" when wsitools has no writer
@@ -78,21 +91,38 @@ struct Job {
     QString input, output;
     QRect rect;               // level 0 px; must lie within the slide
     int factor = 1;           // 1, 2, 4, 8 or 16
-    QString container;        // --to
+    QString container;        // --to, or a flat image (isFlat)
     QString codec;            // --codec; ignored when lossless
     int quality = 0;          // 1-100, or 0 for the codec's default
     int tileSize = 0;         // 0: the source's
     bool lossless = false;    // copy level 0's tiles (factor 1 only)
     QStringList dropAssociated;  // associated images left out (--drop-associated)
+    QString icc;              // --icc: "embed" (wsitools' default, not passed), "apply", "ignore"
+    QString description;      // --description; "" for none
     bool force = false;       // overwrite
 };
 QStringList arguments(const Job& j);
+// `convert ... --dry-run --json` for the job (hasDryRun): what it would
+// write, without --progress or --cancel-on-stdin, and --force so an existing
+// output doesn't stop it (a dry run writes nothing).
+QStringList dryRunArguments(const Job& j);
+// What the dry run reports.
+struct Estimate {
+    qint64 bytes = 0;         // the output's estimated size
+    qint64 uncompressed = 0;  // all its levels, decoded
+    QRect resolved;           // the rectangle it writes (grown to the tile grid when lossless)
+};
+bool parseEstimate(const QByteArray& json, Estimate* out, QString* error);
+// Whether a description can go into the container as typed: SVS, TIFF and
+// COG-WSI keep it as ASCII.
+bool descriptionFits(const QString& container, const QString& text);
 
 // The rectangle a lossless crop writes: `r` grown to the source's tile grid,
 // within the slide.
 QRect snapToTiles(const QRect& r, QSize tile, QSize slide);
-// The extracted slide's level 0 size.
-QSize outputSize(QSize region, int factor);
+// The extracted slide's level 0 size: rounded down, as convert does. A flat
+// image's is rounded to the nearest pixel, as region does.
+QSize outputSize(QSize region, int factor, bool flat = false);
 
 // A line of wsitools' stderr under --progress json / --error-format json.
 struct Event {
