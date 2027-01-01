@@ -617,6 +617,9 @@ void MainWindow::showSlide(const QString& path, std::shared_ptr<Slide> s) {
     // Not in benchmarks: their timings stay comparable with earlier runs.
     if (!m_benchLayout) startIndexing();
     updateStatus();
+    // Back to the slide an Extract Region / Convert Slide dialog is for: its
+    // annotations (restored above) and outline again.
+    if (m_extract && m_extract->slidePath() == m_view->slide()->path()) m_extract->setAnnotations(m_ann);
 }
 
 // ---- recent slides ------------------------------------------------------------
@@ -1658,13 +1661,14 @@ void MainWindow::buildAnnotationUi() {
     });
     connect(m_tool, &AnnotationTool::modeChanged, this, &MainWindow::updateToolOptions);
     connect(m_tool, &AnnotationTool::extractRegionDrawn, this, [this](const QRectF& r) { extractRegion(r.toAlignedRect()); });
-    // Another slide: a waiting Extract Region dialog goes; a running one
-    // finishes, but no longer reads this model's annotations.
+    // Another slide: the Extract Region / Convert Slide dialog stays (it's
+    // closed by the user, or replaced when the tool or menu is used on
+    // another slide), but no longer reads this model's annotations, and its
+    // outline goes; both come back with its slide (showSlide). First, so
+    // its regionChanged can't put the outline back.
     connect(m_view, &SlideView::slideAboutToChange, this, [this] {
+        if (m_extract) m_extract->setAnnotations(nullptr);
         m_tool->setExtractRegion({}, {});
-        if (!m_extract) return;
-        if (m_extract->running()) m_extract->forgetAnnotations();
-        else m_extract->close();
     });
     // Esc in a drawing tool drops back to Select: show it on the toolbar.
     connect(m_tool, &AnnotationTool::modeChanged, this, [this](AnnotationTool::Mode mode) {
