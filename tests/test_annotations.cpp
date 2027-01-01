@@ -3,6 +3,7 @@
 // The tool tests drive a real SlideView with synthetic mouse events; they
 // need a slide (OPENSCOPE_TEST_SLIDE=path) and are skipped without one.
 #include <QElapsedTimer>
+#include <thread>
 #include <QJsonArray>
 #include <cmath>
 #include <QJsonDocument>
@@ -53,6 +54,7 @@
 #include "Slide.h"
 #include "SlideGallery.h"
 #include "MainWindow.h"
+#include "wsireader.h"
 #include "SlideInfoDialog.h"
 #include "Tissue.h"
 #include "Sam.h"
@@ -4005,12 +4007,42 @@ void TestAnnotations::indexInBackground() {
     QVERIFY(w.openSlideNow(path));
     QTRY_VERIFY_WITH_TIMEOUT(w.view()->slide()->levelsIndexed(), 30000);
 
+    QVERIFY(!w.view()->slide()->needsIndexing());  // not DICOM: nothing to do
+    QVERIFY(!w.view()->slide()->indexFailed());
+
     const QString dicom = qEnvironmentVariable("OPENSCOPE_TEST_DICOM");
     if (dicom.isEmpty()) QSKIP("set OPENSCOPE_TEST_DICOM for a DICOM slide");
+    // Only this process's memory cache, which starts empty: not the user's
+    // disk cache, which may have this slide already.
+    QCOMPARE(wr_dicom_index_cache_dir_set(""), WR_OK);
+    {
+        QString err;
+        const std::unique_ptr<Slide> d = Slide::open(dicom, &err);
+        QVERIFY2(d, qPrintable(err));
+        QVERIFY(d->needsIndexing());
+        // A flag already set stops it before it reads anything.
+        std::atomic<int32_t> stop{1};
+        QVERIFY(!d->indexLevels(&stop));
+        QVERIFY(d->needsIndexing());
+        // Set while it runs: it stops within milliseconds.
+        stop = 0;
+        bool finished = true;
+        QElapsedTimer since;
+        std::thread walk([&] { finished = d->indexLevels(&stop); });
+        QTest::qWait(20);
+        since.start();
+        stop = 1;
+        walk.join();
+        QVERIFY2(!finished, "indexed the whole slide in 20 ms: not a slide without offset tables?");
+        QVERIFY2(since.elapsed() < 100, qPrintable(QStringLiteral("stopped after %1 ms").arg(since.elapsed())));
+        QVERIFY(d->needsIndexing());
+        QVERIFY(!d->levelsIndexed());
+    }
     QVERIFY(w.openSlideNow(dicom));
     const Slide* s = w.view()->slide();
-    QVERIFY(!s->levelsIndexed());  // the walk takes a while
     QTRY_VERIFY_WITH_TIMEOUT(s->levelsIndexed(), 60000);
+    QVERIFY(!s->needsIndexing());
+    QVERIFY(!s->indexFailed());
     QElapsedTimer t;
     t.start();
     QString err;

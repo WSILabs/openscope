@@ -127,8 +127,8 @@ private:
     // Drops a background open still running (it won't be shown).
     void cancelOpen();
     // Indexes the shown slide's levels in the background (Slide::indexLevels),
-    // so that zooming in doesn't wait for it; stopIndexing stops it between
-    // levels without waiting.
+    // so that zooming in doesn't wait for it; stopIndexing stops it within
+    // milliseconds, without waiting.
     void startIndexing();
     void stopIndexing();
     // Saves the shown slide's channel display if an edit is waiting.
@@ -214,7 +214,7 @@ private:
     QPointF m_cursor;
     std::thread m_thumbThread;
     std::shared_ptr<std::atomic<bool>> m_thumbCancel;
-    std::shared_ptr<std::atomic<bool>> m_indexCancel;
+    std::shared_ptr<std::atomic<int32_t>> m_indexCancel;
     // Background opens: each takes the next generation; only the latest is
     // shown. m_opening is its path while it runs, else empty.
     quint64 m_openGeneration = 0;

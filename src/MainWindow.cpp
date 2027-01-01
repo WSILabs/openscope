@@ -1109,15 +1109,14 @@ void MainWindow::startIndexing() {
     stopIndexing();
     const std::shared_ptr<Slide> slide = m_view->sharedSlide();
     if (!slide) return;
-    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    auto cancel = std::make_shared<std::atomic<int32_t>>(0);
     m_indexCancel = cancel;
-    // Holds the slide only while it runs; a slide closed meanwhile is let go
-    // after the level being indexed.
+    // Holds the slide while it runs; stopIndexing ends it within milliseconds.
     QThreadPool::globalInstance()->start([slide, cancel] { slide->indexLevels(cancel.get()); });
 }
 
 void MainWindow::stopIndexing() {
-    if (m_indexCancel) *m_indexCancel = true;
+    if (m_indexCancel) *m_indexCancel = 1;
     m_indexCancel.reset();
 }
 

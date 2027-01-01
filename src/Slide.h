@@ -149,13 +149,21 @@ public:
     // Finds where every level's tiles are in the file now, coarsest level
     // first, so that zooming in never waits for it. Only DICOM levels with
     // no offset table need this; wsireader otherwise does it on the level's
-    // first tile read (0.6 s for 116,000 frames, longer from a slow disk).
-    // It does each level once, also when a tile read does it at the same
-    // time. Stops between levels once `cancel` is set. Thread-safe; slow, so
-    // call it off the GUI thread.
-    void indexLevels(const std::atomic<bool>* cancel = nullptr) const;
+    // first tile read (0.6 s for 116,000 frames, 40 s for a 9 GB file on a
+    // USB disk). wsireader keeps what it finds after the slide is closed (in
+    // memory, and on disk when its cache folder is set), and does each level
+    // once, also when a tile read does it at the same time. Setting `cancel`
+    // nonzero from another thread stops it within milliseconds; a level
+    // stopped partway starts over next time. Returns false when stopped.
+    // Thread-safe; slow, so call it off the GUI thread.
+    bool indexLevels(const std::atomic<int32_t>* cancel = nullptr) const;
     // indexLevels has finished (tests).
     bool levelsIndexed() const { return m_indexed; }
+    // Some level still needs indexing / indexing one failed (the file is
+    // damaged, or couldn't be read then; its tiles fail until the slide is
+    // reopened). Both read nothing.
+    bool needsIndexing() const;
+    bool indexFailed() const;
 
     // ---- fluorescence channels ----
     // A fluorescence slide: its pyramid's planes are gray channels (8- or
@@ -222,6 +230,8 @@ private:
     Slide() = default;
     void readSlideCenterOffset();
     bool openChannels(QString* error);
+    // Every level handle: the channels' on a fluorescence slide, coarsest first.
+    std::vector<uint64_t> allLevelHandles() const;
 
     std::vector<ChannelInfo> m_channels;
     std::vector<std::vector<uint64_t>> m_channelLevels;  // [channel][level]: wr_level
