@@ -92,6 +92,18 @@ public:
     static std::unique_ptr<Slide> open(const QString& path, QString* error);
     // How many times open() has been called (tests: a slide opened once).
     static int openCount();
+    // wsireader's cache of DICOM frame indexes (see indexLevels) on disk, in
+    // its per-user folder (indexCacheFolder), shared with other wsireader
+    // tools: a slide walked once is never walked again. Off unless turned on
+    // here; the memory cache is always on. False (and `error`) when the
+    // folder can't be created.
+    static bool setIndexCacheOnDisk(bool on, QString* error = nullptr);
+    static QString indexCacheFolder();
+    // The bytes of its files in that folder.
+    static qint64 indexCacheBytes();
+    // Empties the cache, in memory and in the folder (also with the disk
+    // cache off). Open slides keep their indexes.
+    static void clearIndexCache();
     // The DICOM whole-slide series among the files directly in folder `path`
     // (found by their DICM preamble, whatever their names), or, for one
     // DICOM file, its own series. Empty if there are none or `path` isn't

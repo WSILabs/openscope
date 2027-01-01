@@ -140,6 +140,7 @@ private slots:
     void openInBackground();
     void extractFromMenu();
     void indexInBackground();
+    void indexCacheOnDisk();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -4048,6 +4049,70 @@ void TestAnnotations::indexInBackground() {
     QString err;
     QVERIFY2(!s->decodeTile(0, 0, 0, &err).isNull(), qPrintable(err));
     QVERIFY2(t.elapsed() < 100, qPrintable(QStringLiteral("%1 ms").arg(t.elapsed())));
+}
+
+// The disk cache of DICOM frame indexes, in a per-user folder moved to a
+// temporary one here so the user's cache is never touched.
+void TestAnnotations::indexCacheOnDisk() {
+#ifdef Q_OS_WIN
+    const char* home = "LOCALAPPDATA";
+#elif defined(Q_OS_MACOS)
+    const char* home = "HOME";
+#else
+    const char* home = "XDG_CACHE_HOME";
+#endif
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const QByteArray saved = qgetenv(home);
+    const bool had = qEnvironmentVariableIsSet(home);
+    qputenv(home, QDir::toNativeSeparators(tmp.path()).toUtf8());
+    const auto restore = qScopeGuard([&] {
+        Slide::setIndexCacheOnDisk(false);
+        if (had) qputenv(home, saved);
+        else qunsetenv(home);
+    });
+    const QString folder = Slide::indexCacheFolder();
+    QVERIFY2(folder.startsWith(QDir::cleanPath(tmp.path()), Qt::CaseInsensitive), qPrintable(folder));
+    QVERIFY(folder.endsWith(QStringLiteral("wsireader/dicom-index")));
+
+    QVERIFY(Slide::setIndexCacheOnDisk(true));
+    QVERIFY(QFileInfo(folder).isDir());
+    Slide::clearIndexCache();  // this process's memory cache too, so the slide is walked
+    QCOMPARE(Slide::indexCacheBytes(), 0);
+
+    const QString dicom = qEnvironmentVariable("OPENSCOPE_TEST_DICOM");
+    if (dicom.isEmpty()) QSKIP("set OPENSCOPE_TEST_DICOM for a DICOM slide");
+    {
+        QString err;
+        const std::unique_ptr<Slide> d = Slide::open(dicom, &err);
+        QVERIFY2(d, qPrintable(err));
+        QVERIFY(d->needsIndexing());
+        QVERIFY(d->indexLevels());
+    }
+    QVERIFY(Slide::indexCacheBytes() > 0);
+    Slide::clearIndexCache();
+    QCOMPARE(Slide::indexCacheBytes(), 0);
+
+    // Clear also empties the folder with the disk cache off, and leaves it off.
+    QVERIFY(Slide::setIndexCacheOnDisk(true));
+    {
+        QString err;
+        const std::unique_ptr<Slide> d = Slide::open(dicom, &err);
+        QVERIFY2(d, qPrintable(err));
+        QVERIFY(d->needsIndexing());  // cleared from memory too
+        QVERIFY(d->indexLevels());
+    }
+    QVERIFY(Slide::setIndexCacheOnDisk(false));
+    QVERIFY(Slide::indexCacheBytes() > 0);
+    Slide::clearIndexCache();
+    QCOMPARE(Slide::indexCacheBytes(), 0);
+    {
+        QString err;
+        const std::unique_ptr<Slide> d = Slide::open(dicom, &err);
+        QVERIFY2(d, qPrintable(err));
+        QVERIFY(d->indexLevels());
+    }
+    QCOMPARE(Slide::indexCacheBytes(), 0);  // still off: nothing written
 }
 
 void TestAnnotations::openInBackground() {
