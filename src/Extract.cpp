@@ -65,6 +65,8 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
     }
     Capabilities c;
     c.version = o.value(QLatin1String("version")).toString();
+    c.commands = strings(o.value(QLatin1String("commands")));
+    c.iccApply = o.value(QLatin1String("icc_apply")).toBool();
     const QJsonObject codecs = o.value(QLatin1String("codecs")).toObject();
     for (auto it = codecs.begin(); it != codecs.end(); ++it)
         if (it.value().toObject().value(QLatin1String("encode")).toBool()) c.encoders << it.key();
@@ -77,6 +79,7 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
             if (c.encoders.contains(codec)) k.codecs << codec;
         k.losslessFrom = strings(co.value(QLatin1String("lossless_crop")).toObject().value(QLatin1String("source_codecs")));
         k.dropAssociated = strings(co.value(QLatin1String("drop_associated")));
+        k.description = co.value(QLatin1String("description")).toBool();
         if (!k.codecs.isEmpty()) c.containers.push_back(std::move(k));
     }
     std::stable_sort(c.containers.begin(), c.containers.end(),
@@ -92,6 +95,7 @@ bool parseInfo(const QByteArray& json, SourceInfo* out, QString* error) {
     s.format = o.value(QLatin1String("format")).toString();
     const QJsonArray levels = o.value(QLatin1String("levels")).toArray();
     if (!levels.isEmpty()) s.codec = levels[0].toObject().value(QLatin1String("compression")).toString();
+    s.iccBytes = qint64(o.value(QLatin1String("metadata")).toObject().value(QLatin1String("icc_profile_bytes")).toDouble());
     for (const QJsonValue& v : o.value(QLatin1String("associated_images")).toArray()) {
         const QJsonObject a = v.toObject();
         const QString type = a.value(QLatin1String("type")).toString();
@@ -119,7 +123,27 @@ QString sameFormatTarget(const QString& f) {
     return same.contains(f) ? f : QString();
 }
 
+bool isFlat(const QString& container) { return container.startsWith(QLatin1String("flat-")); }
+
+QStringList flatFormats() { return {QStringLiteral("flat-jpeg"), QStringLiteral("flat-png"), QStringLiteral("flat-tiff")}; }
+
+bool hasDryRun(const Job& j) {
+    if (isFlat(j.container)) return false;
+    if (j.container == QLatin1String("dzi") || j.container == QLatin1String("szi")) return false;
+    if (j.container == QLatin1String("ife")) return j.lossless && j.factor == 1;
+    return true;
+}
+
+bool descriptionFits(const QString& container, const QString& text) {
+    static const QStringList ascii = {QStringLiteral("svs"), QStringLiteral("tiff"), QStringLiteral("cog-wsi")};
+    if (!ascii.contains(container)) return true;
+    return std::all_of(text.begin(), text.end(), [](QChar c) { return c.unicode() >= 0x20 && c.unicode() < 0x7f; });
+}
+
 QString containerLabel(const QString& name) {
+    if (name == QLatin1String("flat-jpeg")) return QCoreApplication::translate("extract", "JPEG image");
+    if (name == QLatin1String("flat-png")) return QCoreApplication::translate("extract", "PNG image");
+    if (name == QLatin1String("flat-tiff")) return QCoreApplication::translate("extract", "TIFF image (flat)");
     if (name == QLatin1String("svs")) return QStringLiteral("SVS (Aperio)");
     if (name == QLatin1String("tiff")) return QStringLiteral("TIFF");
     if (name == QLatin1String("ome-tiff")) return QStringLiteral("OME-TIFF");
@@ -142,6 +166,9 @@ QString containerSuffix(const QString& name) {
     if (name == QLatin1String("szi")) return QStringLiteral(".szi");
     if (name == QLatin1String("bif")) return QStringLiteral(".bif");
     if (name == QLatin1String("ife")) return QStringLiteral(".iris");
+    if (name == QLatin1String("flat-jpeg")) return QStringLiteral(".jpg");
+    if (name == QLatin1String("flat-png")) return QStringLiteral(".png");
+    if (name == QLatin1String("flat-tiff")) return QStringLiteral(".tif");
     return QStringLiteral(".") + name;
 }
 
@@ -174,11 +201,24 @@ QString defaultOutput(const QString& slidePath, const QString& container) {
 
 // ---- the job -----------------------------------------------------------------
 
-QStringList arguments(const Job& j) {
-    QStringList a = {QStringLiteral("--progress"), QStringLiteral("json"), QStringLiteral("--error-format"), QStringLiteral("json"),
-                     QStringLiteral("--cancel-on-stdin"), QStringLiteral("convert"), QStringLiteral("--to"), j.container,
-                     QStringLiteral("--rect"),
-                     QStringLiteral("%1,%2,%3,%4").arg(j.rect.x()).arg(j.rect.y()).arg(j.rect.width()).arg(j.rect.height())};
+namespace {
+QString rectArg(const QRect& r) { return QStringLiteral("%1,%2,%3,%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()); }
+
+// The command and its options, without the global flags.
+QStringList commandArguments(const Job& j) {
+    QStringList a;
+    if (isFlat(j.container)) {
+        // region: the rectangle scaled by 1/factor (it needs --scale even at
+        // 1), one flat image named by its extension.
+        a << QStringLiteral("region") << QStringLiteral("--rect") << rectArg(j.rect) << QStringLiteral("--scale")
+          << QString::number(1.0 / std::max(1, j.factor), 'g', 10);
+        if (j.container == QLatin1String("flat-jpeg") && j.quality > 0) a << QStringLiteral("--quality") << QString::number(j.quality);
+        if (!j.icc.isEmpty() && j.icc != QLatin1String("embed")) a << QStringLiteral("--icc") << j.icc;
+        if (j.force) a << QStringLiteral("--force");
+        a << QStringLiteral("-o") << QDir::toNativeSeparators(j.output) << QDir::toNativeSeparators(j.input);
+        return a;
+    }
+    a << QStringLiteral("convert") << QStringLiteral("--to") << j.container << QStringLiteral("--rect") << rectArg(j.rect);
     if (j.lossless && j.factor == 1) {
         a << QStringLiteral("--lossless");
     } else {
@@ -188,9 +228,45 @@ QStringList arguments(const Job& j) {
         if (j.tileSize > 0) a << QStringLiteral("--tile-size") << QString::number(j.tileSize);
     }
     if (!j.dropAssociated.isEmpty()) a << QStringLiteral("--drop-associated") << j.dropAssociated.join(QLatin1Char(','));
+    if (!j.icc.isEmpty() && j.icc != QLatin1String("embed")) a << QStringLiteral("--icc") << j.icc;
+    if (!j.description.isEmpty()) a << QStringLiteral("--description") << j.description;
     if (j.force) a << QStringLiteral("--force");
     a << QStringLiteral("-o") << QDir::toNativeSeparators(j.output) << QDir::toNativeSeparators(j.input);
     return a;
+}
+}  // namespace
+
+QStringList arguments(const Job& j) {
+    return QStringList{QStringLiteral("--progress"), QStringLiteral("json"), QStringLiteral("--error-format"), QStringLiteral("json"),
+                       QStringLiteral("--cancel-on-stdin")} +
+           commandArguments(j);
+}
+
+QStringList dryRunArguments(const Job& j) {
+    Job d = j;
+    d.force = true;  // an existing output would stop it; a dry run writes nothing
+    QStringList a = QStringList{QStringLiteral("--error-format"), QStringLiteral("json")} + commandArguments(d);
+    // Before -o, with the command's other options.
+    a.insert(a.size() - 3, QStringLiteral("--dry-run"));
+    a.insert(a.size() - 3, QStringLiteral("--json"));
+    return a;
+}
+
+bool parseEstimate(const QByteArray& json, Estimate* out, QString* error) {
+    QJsonObject o;
+    if (!parseObject(json, &o, error)) return false;
+    Estimate e;
+    e.bytes = qint64(o.value(QLatin1String("estimated_bytes")).toDouble());
+    e.uncompressed = qint64(o.value(QLatin1String("uncompressed_bytes")).toDouble());
+    const QJsonObject r = o.value(QLatin1String("resolved")).toObject();
+    e.resolved = QRect(r.value(QLatin1String("x")).toInt(), r.value(QLatin1String("y")).toInt(), r.value(QLatin1String("w")).toInt(),
+                       r.value(QLatin1String("h")).toInt());
+    if (e.bytes <= 0) {
+        if (error) *error = QCoreApplication::translate("extract", "wsitools' dry run gave no estimate");
+        return false;
+    }
+    *out = e;
+    return true;
 }
 
 QRect snapToTiles(const QRect& r, QSize tile, QSize slide) {
@@ -202,9 +278,11 @@ QRect snapToTiles(const QRect& r, QSize tile, QSize slide) {
     return QRect(x0, y0, x1 - x0, y1 - y0);
 }
 
-QSize outputSize(QSize region, int factor) {
-    // Rounded down, as wsitools does (2001 halved is 1000).
+QSize outputSize(QSize region, int factor, bool flat) {
     factor = std::max(1, factor);
+    // region rounds to the nearest pixel (2001 halved is 1001).
+    if (flat) return QSize(std::max(1, int(std::lround(double(region.width()) / factor))), std::max(1, int(std::lround(double(region.height()) / factor))));
+    // convert rounds down (2001 halved is 1000).
     return QSize(std::max(1, region.width() / factor), std::max(1, region.height() / factor));
 }
 

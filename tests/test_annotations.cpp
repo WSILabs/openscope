@@ -4219,6 +4219,54 @@ void TestAnnotations::extractArguments() {
     a = extract::arguments(j);
     QVERIFY(a.contains("--lossless") && a.contains("--force"));
     QVERIFY(a.join(' ').contains("--drop-associated label,overview"));
+    QVERIFY(!a.contains("--icc") && !a.contains("--description"));
+    j.icc = "embed";  // wsitools' default: not passed
+    QVERIFY(!extract::arguments(j).contains("--icc"));
+    j.icc = "ignore";
+    j.description = "Tumor margin";
+    a = extract::arguments(j);
+    QVERIFY(a.join(' ').contains("--icc ignore") && a.join(' ').contains("--description Tumor margin"));
+    QCOMPARE(a.indexOf("Tumor margin"), a.indexOf("--description") + 1);  // one argument
+    // The dry run: no progress or cancel, forced, --dry-run --json before -o.
+    const QStringList dry = extract::dryRunArguments(j);
+    QVERIFY(!dry.contains("--progress") && !dry.contains("--cancel-on-stdin"));
+    QVERIFY(dry.contains("--force") && dry.contains("--dry-run") && dry.contains("--json"));
+    QCOMPARE(dry.mid(dry.size() - 5), (QStringList{"--dry-run", "--json", "-o", QDir::toNativeSeparators("C:/s/a_001.tif"),
+                                                    QDir::toNativeSeparators("C:/s/a.svs")}));
+    QVERIFY(extract::hasDryRun(j));
+    // A flat image goes through region, scaled, with the JPEG quality.
+    extract::Job f;
+    f.input = "C:/s/a.svs";
+    f.output = "C:/s/a_001.jpg";
+    f.rect = QRect(100, 200, 3000, 2000);
+    f.factor = 4;
+    f.container = "flat-jpeg";
+    f.quality = 80;
+    f.icc = "apply";
+    f.description = "not for images";
+    f.dropAssociated = QStringList{"label"};
+    a = extract::arguments(f);
+    QVERIFY2(a.join(' ').contains("region --rect 100,200,3000,2000 --scale 0.25 --quality 80 --icc apply"), qPrintable(a.join(' ')));
+    QVERIFY(!a.contains("--description") && !a.contains("--drop-associated") && !a.contains("--to"));
+    f.factor = 1;
+    f.container = "flat-png";
+    a = extract::arguments(f);
+    QVERIFY(a.join(' ').contains("--scale 1 ") && !a.contains("--quality"));
+    QVERIFY(!extract::hasDryRun(f));
+    QCOMPARE(extract::containerSuffix("flat-png"), QString(".png"));
+    QCOMPARE(extract::outputSize(QSize(2001, 1001), 2, true), QSize(1001, 501));  // as region rounds
+    QCOMPARE(extract::outputSize(QSize(2001, 1001), 2), QSize(1000, 500));        // as convert does
+    // No dry run into DZI or SZI, nor into IFE unless it copies the tiles.
+    extract::Job d;
+    d.container = "dzi";
+    QVERIFY(!extract::hasDryRun(d));
+    d.container = "ife";
+    QVERIFY(!extract::hasDryRun(d));
+    d.lossless = true;
+    QVERIFY(extract::hasDryRun(d));
+    QVERIFY(extract::descriptionFits("svs", "Tumor, 20x"));
+    QVERIFY(!extract::descriptionFits("svs", QString::fromUtf8("Tumör")));
+    QVERIFY(extract::descriptionFits("ome-tiff", QString::fromUtf8("Tumör")));
     QVERIFY(!a.contains("--codec") && !a.contains("--quality") && !a.contains("--tile-size") && !a.contains("--factor"));
 
     // The tile grid a lossless crop snaps to (as `crop --dry-run` reports
@@ -4263,11 +4311,11 @@ void TestAnnotations::extractParse() {
 
     extract::Capabilities c;
     QString err;
-    const QByteArray caps = R"J({"schema":1,"version":"0.39.0",
+    const QByteArray caps = R"J({"schema":1,"version":"0.39.0","commands":["convert","region"],"icc_apply":true,
         "codecs":{"jpeg":{"encode":true,"decode":true},"jpegxl":{"encode":false,"decode":true},"lzw":{"encode":true,"decode":true}},
         "containers":{"tiff":{"codecs":{"conformant":["jpeg","jpegxl","lzw"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg"]}},
                       "svs":{"codecs":{"conformant":["jpeg"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg","lzw"]},
-                             "drop_associated":["label","overview","thumbnail"]},
+                             "drop_associated":["label","overview","thumbnail"],"description":true},
                       "dzi":{"codecs":{"conformant":["png"],"nonconformant":[]},"lossless_crop":{"source_codecs":[]}}}})J";
     QVERIFY2(extract::parseCapabilities(caps, &c, &err), qPrintable(err));
     QCOMPARE(c.version, QString("0.39.0"));
@@ -4277,10 +4325,12 @@ void TestAnnotations::extractParse() {
     QCOMPARE(c.find("svs")->losslessFrom, (QStringList{"jpeg", "lzw"}));
     QCOMPARE(c.find("svs")->dropAssociated, (QStringList{"label", "overview", "thumbnail"}));
     QVERIFY(c.find("tiff")->dropAssociated.isEmpty());
+    QVERIFY(c.find("svs")->description && !c.find("tiff")->description);
+    QVERIFY(c.iccApply && c.commands.contains("region"));
     QVERIFY(!extract::parseCapabilities(R"J({"schema":2})J", &c, &err));
 
     extract::SourceInfo info;
-    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg"}],
+    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg"}],"metadata":{"icc_profile_bytes":141992},
         "associated_images":[{"type":"label","width":387,"height":463},{"type":"overview","width":1280,"height":431}]})J", &info, &err));
     QCOMPARE(info.format, QString("svs"));
     QCOMPARE(info.codec, QString("jpeg"));
@@ -4288,6 +4338,15 @@ void TestAnnotations::extractParse() {
     QCOMPARE(info.associated[1].type, QString("overview"));
     QCOMPARE(info.associated[0].size, QSize(387, 463));
     QCOMPARE(extract::associatedLabel("overview"), QString("Macro"));
+    QCOMPARE(info.iccBytes, 141992);
+
+    extract::Estimate est;
+    QVERIFY(extract::parseEstimate(R"J({"schema":1,"kind":"crop","resolved":{"x":768,"y":768,"w":20480,"h":10240},
+        "estimated_bytes":66551660,"uncompressed_bytes":838809600})J", &est, &err));
+    QCOMPARE(est.bytes, 66551660);
+    QCOMPARE(est.uncompressed, 838809600);
+    QCOMPARE(est.resolved, QRect(768, 768, 20480, 10240));
+    QVERIFY(!extract::parseEstimate(R"J({"schema":1})J", &est, &err));
 }
 
 void TestAnnotations::extractAnnotations() {
@@ -4400,6 +4459,37 @@ void TestAnnotations::extractRun() {
     QCOMPARE(r[4].toString(), QString("canceled"));
     QVERIFY(!QFileInfo::exists(j.output));
     QCOMPARE(QDir(dir.path()).entryList(QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot), QStringList{"region.tif"});
+
+    // A flat JPEG of a region at a quarter, through region: as big as
+    // outputSize says (rounded to the nearest pixel), the profile applied.
+    QVERIFY(caps.commands.contains("region"));
+    extract::Job f;
+    f.input = path;
+    f.output = dir.filePath("flat.jpg");
+    f.rect = QRect(size.width() / 3, size.height() / 3, 3001, 2001);
+    f.factor = 4;
+    f.container = "flat-jpeg";
+    f.quality = 80;
+    f.icc = caps.iccApply ? "apply" : "embed";
+    runner.start(f);
+    QVERIFY(finished.wait(120000));
+    r = finished.takeFirst();
+    QVERIFY2(r[0].toBool(), qPrintable(r[3].toString()));
+    QCOMPARE(QImage(f.output).size(), extract::outputSize(f.rect.size(), 4, true));
+    QCOMPARE(extract::outputSize(f.rect.size(), 4, true), QSize(750, 500));
+
+    // The dry run of the first job: an estimate, nothing written.
+    j.output = dir.filePath("region.tif");  // exists: the dry run's --force keeps it going
+    j.rect = QRect(size.width() / 3, size.height() / 3, 3000, 2001);
+    j.factor = 2;
+    j.description = "OpenScope test";
+    QVERIFY(extract::hasDryRun(j));
+    const qint64 before = QFileInfo(j.output).size();
+    QVERIFY2(extract::runJson(extract::dryRunArguments(j), &json, &err), qPrintable(err));
+    extract::Estimate e;
+    QVERIFY2(extract::parseEstimate(json, &e, &err), qPrintable(err));
+    QVERIFY(e.bytes > 0 && e.uncompressed > e.bytes);
+    QCOMPARE(QFileInfo(j.output).size(), before);
 }
 
 void TestAnnotations::extractDialog() {
@@ -4497,6 +4587,55 @@ void TestAnnotations::extractDialog() {
         if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
             QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-assoc.png")));
     }
+
+    // The estimate: wsitools' dry run for the choices as they stand.
+    QLabel* estimate = nullptr;
+    for (QLabel* l : d->findChildren<QLabel*>())
+        if (l->toolTip().contains("dry run")) estimate = l;
+    QVERIFY(estimate);
+    format->setCurrentIndex(format->findData("svs"));
+    d->setRegion(QRect(1000, 1000, 4000, 3000));
+    QTRY_VERIFY_WITH_TIMEOUT(estimate->text().contains(":1)"), 30000);  // "1.2 MB (12.3:1)"
+    if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
+        QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-est.png")));
+    QLineEdit* description = nullptr;
+    for (QLineEdit* e : d->findChildren<QLineEdit*>())
+        if (e->placeholderText().contains("title")) description = e;
+    QVERIFY(description && description->isEnabled());
+    // SVS keeps the description as ASCII: refused before running.
+    description->setText(QString::fromUtf8("Tumör"));
+    QVERIFY(!extractBtn->isEnabled());
+    description->setText("Tumor");
+    QTRY_VERIFY_WITH_TIMEOUT(extractBtn->isEnabled(), 30000);
+
+    // ICC: the slide has a profile; applying it needs re-encoding.
+    QRadioButton *embed = nullptr, *apply = nullptr;
+    for (QRadioButton* b : d->findChildren<QRadioButton*>()) {
+        if (b->text() == "Embed") embed = b;
+        if (b->text() == "Apply") apply = b;
+    }
+    QVERIFY(embed && apply);
+    if (!s->iccProfile().isEmpty()) {
+        QVERIFY(embed->isEnabled());
+        if (lossless->isEnabled()) {
+            lossless->setChecked(true);
+            QVERIFY(!apply->isEnabled());
+            lossless->setChecked(false);
+            QVERIFY(apply->isEnabled());
+        }
+    }
+
+    // A flat JPEG: no codec, tiles, associated images, shapes, description
+    // or estimate; a quality.
+    const int jpeg = format->findData("flat-jpeg");
+    QVERIFY(jpeg >= 0);
+    format->setCurrentIndex(jpeg);
+    QVERIFY(!annotations->isVisibleTo(d) && !description->isEnabled());  // Include is hidden
+    QCOMPARE(estimate->text(), QString("—"));
+    QTRY_VERIFY(extractBtn->isEnabled());
+    if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
+        QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-jpeg.png")));
+    format->setCurrentIndex(format->findData("svs"));
     d->close();
     QTRY_VERIFY(d.isNull());  // deletes itself
     QCOMPARE(region.last()[0].toRect(), QRect());
