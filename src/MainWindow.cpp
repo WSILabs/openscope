@@ -119,9 +119,19 @@ MainWindow::MainWindow() {
     m_closeAct->setShortcut(QKeySequence::Close);
     file->addAction(tr("Close A&ll"), this, &MainWindow::closeAllSlides)->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_W));
     file->addSeparator();
-    QAction* extractAct = file->addAction(faIcon(QStringLiteral("crop-simple")), tr("&Extract Region…"), this, [this] { extractRegion(QRect()); });
+    // As in ImageScope: pick the tool, then drag the region; the dialog comes
+    // when the mouse is released. With shapes selected, their bounds are the
+    // region at once.
+    QAction* extractAct = file->addAction(faIcon(QStringLiteral("crop-simple")), tr("&Extract Region"), this, [this] {
+        if (!m_ann->selection().empty()) {
+            extractRegion(QRect());
+        } else if (m_extractToolAct) {
+            m_extractToolAct->trigger();
+            statusBar()->showMessage(tr("Drag a rectangle around the region to extract"), 5000);
+        }
+    });
     extractAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
-    extractAct->setStatusTip(tr("Crop, scale or convert the slide (the selected shapes' bounds, or the view) into a new slide file"));
+    extractAct->setStatusTip(tr("Crop, scale or convert a region of the slide into a new slide file: drag a rectangle, or use the selected shapes' bounds"));
     m_annActs << extractAct;
     QAction* snapshotAct = file->addAction(faIcon(QStringLiteral("camera")), tr("Snaps&hot…"), this, &MainWindow::showSnapshot);
     snapshotAct->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S));
@@ -1247,6 +1257,7 @@ void MainWindow::buildAnnotationUi() {
             // A tool (it takes a drag, and unpicks the others), but not an
             // annotation one: on the main toolbar.
             m_mainBar->insertAction(m_slideToolsEnd, acts[0]);
+            m_extractToolAct = acts[0];
         } else if (acts.size() == 1) {
             bar->addAction(acts[0]);
         } else {

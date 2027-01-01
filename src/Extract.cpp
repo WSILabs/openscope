@@ -76,6 +76,7 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
         for (const QString& codec : strings(co.value(QLatin1String("codecs")).toObject().value(QLatin1String("conformant"))))
             if (c.encoders.contains(codec)) k.codecs << codec;
         k.losslessFrom = strings(co.value(QLatin1String("lossless_crop")).toObject().value(QLatin1String("source_codecs")));
+        k.dropAssociated = strings(co.value(QLatin1String("drop_associated")));
         if (!k.codecs.isEmpty()) c.containers.push_back(std::move(k));
     }
     std::stable_sort(c.containers.begin(), c.containers.end(),
@@ -91,8 +92,24 @@ bool parseInfo(const QByteArray& json, SourceInfo* out, QString* error) {
     s.format = o.value(QLatin1String("format")).toString();
     const QJsonArray levels = o.value(QLatin1String("levels")).toArray();
     if (!levels.isEmpty()) s.codec = levels[0].toObject().value(QLatin1String("compression")).toString();
+    for (const QJsonValue& v : o.value(QLatin1String("associated_images")).toArray()) {
+        const QJsonObject a = v.toObject();
+        const QString type = a.value(QLatin1String("type")).toString();
+        if (type.isEmpty()) continue;
+        s.associated.push_back({type, QSize(a.value(QLatin1String("width")).toInt(), a.value(QLatin1String("height")).toInt())});
+    }
     *out = s;
     return true;
+}
+
+QString associatedLabel(const QString& type) {
+    if (type == QLatin1String("thumbnail")) return QCoreApplication::translate("extract", "Thumbnail");
+    if (type == QLatin1String("label")) return QCoreApplication::translate("extract", "Label");
+    // wsitools' "overview" is what Aperio and ImageScope call the macro.
+    if (type == QLatin1String("overview") || type == QLatin1String("macro")) return QCoreApplication::translate("extract", "Macro");
+    if (type == QLatin1String("map")) return QCoreApplication::translate("extract", "Map");
+    if (type == QLatin1String("probability")) return QCoreApplication::translate("extract", "Probability map");
+    return type;
 }
 
 QString sameFormatTarget(const QString& f) {
@@ -170,7 +187,7 @@ QStringList arguments(const Job& j) {
         if (j.quality > 0) a << QStringLiteral("--quality") << QString::number(j.quality);
         if (j.tileSize > 0) a << QStringLiteral("--tile-size") << QString::number(j.tileSize);
     }
-    if (!j.associated) a << QStringLiteral("--no-associated");
+    if (!j.dropAssociated.isEmpty()) a << QStringLiteral("--drop-associated") << j.dropAssociated.join(QLatin1Char(','));
     if (j.force) a << QStringLiteral("--force");
     a << QStringLiteral("-o") << QDir::toNativeSeparators(j.output) << QDir::toNativeSeparators(j.input);
     return a;

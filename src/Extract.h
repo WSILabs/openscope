@@ -5,10 +5,10 @@
 // choices, `info --json` for the source, `--progress json`,
 // `--error-format json` and `--cancel-on-stdin` for the run.
 //
-// What wsitools can't do yet is tracked there (WSILabs/wsitools#132-#138):
-// associated images one by one, a dry run with a size estimate, ICC choices,
-// a description, scaling other than by powers of 2, flat images, rotating
-// the pyramid.
+// Not used yet, though wsitools has them: the dry run's size estimate, ICC
+// choices, a description, flat images (wsitools#133-#135, #137). Waiting on
+// wsitools: scaling other than by powers of 2 (#136), rotating the pyramid
+// (#138).
 #pragma once
 
 #include <QJsonObject>
@@ -32,6 +32,7 @@ struct Container {
     QString name;              // the --to value: "svs", "ome-tiff", "dicom", ...
     QStringList codecs;        // conformant --codec values, in wsitools' order
     QStringList losslessFrom;  // source codecs a lossless crop can copy
+    QStringList dropAssociated;  // associated images it can leave out ("label", "overview", ...)
 };
 struct Capabilities {
     QString version;
@@ -45,7 +46,16 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
 struct SourceInfo {
     QString format;  // "svs", "generic-tiff", "dicom", "mrxs", ...
     QString codec;   // level 0's compression: "jpeg", "jpeg2000", "lzw", ...
+    // Its associated images, as wsitools names them ("thumbnail", "label",
+    // "overview", "macro", ...), in its order.
+    struct Associated {
+        QString type;
+        QSize size;
+    };
+    std::vector<Associated> associated;
 };
+// "Label", "Macro", ... for an associated image's type.
+QString associatedLabel(const QString& type);
 bool parseInfo(const QByteArray& json, SourceInfo* out, QString* error);
 
 // The target that writes the same kind of file as `sourceFormat` ("svs" for
@@ -73,7 +83,7 @@ struct Job {
     int quality = 0;          // 1-100, or 0 for the codec's default
     int tileSize = 0;         // 0: the source's
     bool lossless = false;    // copy level 0's tiles (factor 1 only)
-    bool associated = true;   // label, macro, thumbnail
+    QStringList dropAssociated;  // associated images left out (--drop-associated)
     bool force = false;       // overwrite
 };
 QStringList arguments(const Job& j);

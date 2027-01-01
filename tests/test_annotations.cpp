@@ -136,6 +136,7 @@ private slots:
     void slideThumbnail();
     void galleryUsesOpenSlide();
     void openInBackground();
+    void extractFromMenu();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -4015,6 +4016,32 @@ void TestAnnotations::openInBackground() {
     QCOMPARE(w.view()->slide(), shown);
 }
 
+// File > Extract Region picks the tool (drag the region), as ImageScope's
+// does; with shapes selected, the dialog opens on their bounds.
+void TestAnnotations::extractFromMenu() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    TestSettings settings;
+    MainWindow w;
+    w.setAutosave(false);
+    QVERIFY(w.openSlideNow(path));
+    QAction* menuAct = nullptr;
+    for (QAction* a : w.findChildren<QAction*>())
+        if (a->text() == QStringLiteral("&Extract Region") && a->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E)) menuAct = a;
+    QVERIFY(menuAct);
+
+    menuAct->trigger();
+    QCOMPARE(w.tool()->mode(), AnnotationTool::Extract);
+    QVERIFY(!w.findChild<ExtractDialog*>());
+
+    const FeatureId id = w.annotations()->add(makeSquare(100, 100, 500), "a");
+    w.annotations()->setSelection({id});
+    menuAct->trigger();
+    auto* d = w.findChild<ExtractDialog*>();
+    QVERIFY(d);
+    d->close();  // while its wsitools queries run: no crash, no stray process
+}
+
 void TestAnnotations::channelsPanel() {
     const QStringList paths = fluorSlides();
     if (paths.isEmpty()) QSKIP("set OPENSCOPE_TEST_FLUOR");
@@ -4183,14 +4210,15 @@ void TestAnnotations::extractArguments() {
     QCOMPARE(a.mid(0, 5), (QStringList{"--progress", "json", "--error-format", "json", "--cancel-on-stdin"}));
     QVERIFY(a.join(' ').contains("convert --to tiff --rect 10000,10000,5000,4000 --factor 2 --codec jpeg --quality 70 --tile-size 512"));
     QCOMPARE(a.mid(a.size() - 3), (QStringList{"-o", QDir::toNativeSeparators("C:/s/a_001.tif"), QDir::toNativeSeparators("C:/s/a.svs")}));
-    QVERIFY(!a.contains("--lossless") && !a.contains("--no-associated") && !a.contains("--force"));
+    QVERIFY(!a.contains("--lossless") && !a.contains("--drop-associated") && !a.contains("--force"));
     // Lossless copies tiles: no codec, quality, tile size or factor.
     j.factor = 1;
     j.lossless = true;
-    j.associated = false;
+    j.dropAssociated = QStringList{"label", "overview"};
     j.force = true;
     a = extract::arguments(j);
-    QVERIFY(a.contains("--lossless") && a.contains("--no-associated") && a.contains("--force"));
+    QVERIFY(a.contains("--lossless") && a.contains("--force"));
+    QVERIFY(a.join(' ').contains("--drop-associated label,overview"));
     QVERIFY(!a.contains("--codec") && !a.contains("--quality") && !a.contains("--tile-size") && !a.contains("--factor"));
 
     // The tile grid a lossless crop snaps to (as `crop --dry-run` reports
@@ -4238,7 +4266,8 @@ void TestAnnotations::extractParse() {
     const QByteArray caps = R"J({"schema":1,"version":"0.39.0",
         "codecs":{"jpeg":{"encode":true,"decode":true},"jpegxl":{"encode":false,"decode":true},"lzw":{"encode":true,"decode":true}},
         "containers":{"tiff":{"codecs":{"conformant":["jpeg","jpegxl","lzw"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg"]}},
-                      "svs":{"codecs":{"conformant":["jpeg"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg","lzw"]}},
+                      "svs":{"codecs":{"conformant":["jpeg"],"nonconformant":[]},"lossless_crop":{"source_codecs":["jpeg","lzw"]},
+                             "drop_associated":["label","overview","thumbnail"]},
                       "dzi":{"codecs":{"conformant":["png"],"nonconformant":[]},"lossless_crop":{"source_codecs":[]}}}})J";
     QVERIFY2(extract::parseCapabilities(caps, &c, &err), qPrintable(err));
     QCOMPARE(c.version, QString("0.39.0"));
@@ -4246,12 +4275,19 @@ void TestAnnotations::extractParse() {
     QCOMPARE(c.containers[0].name, QString("svs"));  // the common ones first
     QCOMPARE(c.find("tiff")->codecs, (QStringList{"jpeg", "lzw"}));  // jpegxl can't be encoded here
     QCOMPARE(c.find("svs")->losslessFrom, (QStringList{"jpeg", "lzw"}));
+    QCOMPARE(c.find("svs")->dropAssociated, (QStringList{"label", "overview", "thumbnail"}));
+    QVERIFY(c.find("tiff")->dropAssociated.isEmpty());
     QVERIFY(!extract::parseCapabilities(R"J({"schema":2})J", &c, &err));
 
     extract::SourceInfo info;
-    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg"}]})J", &info, &err));
+    QVERIFY(extract::parseInfo(R"J({"format":"svs","levels":[{"index":0,"compression":"jpeg"}],
+        "associated_images":[{"type":"label","width":387,"height":463},{"type":"overview","width":1280,"height":431}]})J", &info, &err));
     QCOMPARE(info.format, QString("svs"));
     QCOMPARE(info.codec, QString("jpeg"));
+    QCOMPARE(int(info.associated.size()), 2);
+    QCOMPARE(info.associated[1].type, QString("overview"));
+    QCOMPARE(info.associated[0].size, QSize(387, 463));
+    QCOMPARE(extract::associatedLabel("overview"), QString("Macro"));
 }
 
 void TestAnnotations::extractAnnotations() {
@@ -4431,6 +4467,35 @@ void TestAnnotations::extractDialog() {
         QCOMPARE(QRect(format->mapTo(d.data(), QPoint(0, 0)), format->size()), formatAt);
         if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
             QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-50.png")));
+        scale->setCurrentIndex(0);
+    }
+    // Whole Slide after a region away from the corner: all of it (the old
+    // region's limits cut the size once).
+    QPushButton* whole = nullptr;
+    for (QPushButton* b : d->findChildren<QPushButton*>())
+        if (b->text() == "Whole Slide") whole = b;
+    QVERIFY(whole);
+    d->setRegion(QRect(6000, 4000, 1000, 1000));
+    whole->click();
+    QCOMPARE(region.last()[0].toRect(), QRect(QPoint(0, 0), s->size().toSize()));
+
+    // A box for each associated image the slide has (wsitools' info); into
+    // TIFF each can be left out, into SVS the thumbnail can't.
+    std::map<QString, QCheckBox*> assoc;
+    for (QCheckBox* c : d->findChildren<QCheckBox*>())
+        for (const char* name : {"Thumbnail", "Label", "Macro"})
+            if (c->text().startsWith(name)) assoc[name] = c;
+    if (QFileInfo(path).fileName() == "CMU-2.svs") {
+        QCOMPARE(int(assoc.size()), 3);
+        QVERIFY(assoc["Label"]->text().contains("387"));
+        format->setCurrentIndex(format->findData("svs"));
+        QVERIFY(!assoc["Thumbnail"]->isEnabled() && assoc["Thumbnail"]->isChecked());
+        QVERIFY(assoc["Label"]->isEnabled());
+        format->setCurrentIndex(format->findData("tiff"));
+        QVERIFY(assoc["Thumbnail"]->isEnabled() && assoc["Label"]->isEnabled() && assoc["Macro"]->isEnabled());
+        assoc["Label"]->setChecked(false);
+        if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
+            QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-assoc.png")));
     }
     d->close();
     QTRY_VERIFY(d.isNull());  // deletes itself

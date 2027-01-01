@@ -96,7 +96,15 @@ private:
     QLabel *m_outSize, *m_rawSize;
     QComboBox *m_format, *m_codec, *m_tile;
     QSpinBox* m_quality;
-    QCheckBox *m_lossless, *m_associated, *m_withAnnotations;
+    QCheckBox *m_lossless, *m_withAnnotations;
+    // One box per associated image the slide has (from wsitools' info), by
+    // wsitools' type name; m_assocNote stands in until info arrives, or
+    // when there are none.
+    std::vector<std::pair<QString, QCheckBox*>> m_assoc;
+    class QVBoxLayout* m_assocLayout;
+    QLabel* m_assocNote;
+    void fillAssociated();
+    QStringList dropAssociated() const;  // unchecked images the format can leave out
     QLabel* m_note;
     QProgressBar* m_progress;
     QLabel* m_status;
