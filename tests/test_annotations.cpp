@@ -137,6 +137,7 @@ private slots:
     void galleryUsesOpenSlide();
     void openInBackground();
     void extractFromMenu();
+    void indexInBackground();
     void viewRotation();
     void fluorescenceSlide();
     void fluorescenceView();
@@ -3992,6 +3993,31 @@ void TestAnnotations::galleryUsesOpenSlide() {
 
 // File > Open, the recent slides, a drop: the slide opens off the GUI
 // thread, and only the latest open is shown.
+// A shown slide's levels are indexed in the background: on a DICOM slide
+// without offset tables (OPENSCOPE_TEST_DICOM), a full-resolution tile then
+// reads without the walk. Any other slide is done at once.
+void TestAnnotations::indexInBackground() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
+    TestSettings settings;
+    MainWindow w;
+    w.setAutosave(false);
+    QVERIFY(w.openSlideNow(path));
+    QTRY_VERIFY_WITH_TIMEOUT(w.view()->slide()->levelsIndexed(), 30000);
+
+    const QString dicom = qEnvironmentVariable("OPENSCOPE_TEST_DICOM");
+    if (dicom.isEmpty()) QSKIP("set OPENSCOPE_TEST_DICOM for a DICOM slide");
+    QVERIFY(w.openSlideNow(dicom));
+    const Slide* s = w.view()->slide();
+    QVERIFY(!s->levelsIndexed());  // the walk takes a while
+    QTRY_VERIFY_WITH_TIMEOUT(s->levelsIndexed(), 60000);
+    QElapsedTimer t;
+    t.start();
+    QString err;
+    QVERIFY2(!s->decodeTile(0, 0, 0, &err).isNull(), qPrintable(err));
+    QVERIFY2(t.elapsed() < 100, qPrintable(QStringLiteral("%1 ms").arg(t.elapsed())));
+}
+
 void TestAnnotations::openInBackground() {
     const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
     if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
