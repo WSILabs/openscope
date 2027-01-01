@@ -19,6 +19,7 @@
 #include "Bench.h"
 #include "CrashHandler.h"
 #include "MainWindow.h"
+#include "Slide.h"
 #include "SlideView.h"
 
 namespace {
@@ -115,6 +116,15 @@ int main(int argc, char** argv) {
     const QString scheme = QSettings().value("view/colorScheme").toString();
     if (scheme == QLatin1String("dark")) QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
     else if (scheme == QLatin1String("light")) QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
+
+    // DICOM frame indexes kept on disk (Preferences), so a slide without an
+    // offset table is walked once, not at every open. Not for benchmarks:
+    // their timings stay comparable with earlier runs.
+    if (bench.isEmpty() && QSettings().value("slides/dicomIndexCache", true).toBool()) {
+        QString err;
+        if (!Slide::setIndexCacheOnDisk(true, &err))
+            std::fprintf(stderr, "DICOM index cache: %s\n", qPrintable(err));
+    }
 
     MainWindow w;
     // Color management as left last time; benchmarks start with it off

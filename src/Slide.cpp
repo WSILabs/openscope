@@ -84,6 +84,54 @@ std::atomic<int> g_openCount{0};
 
 int Slide::openCount() { return g_openCount.load(); }
 
+namespace {
+// A string from a wsireader (dst, capacity, out_len) call: a size query
+// (dst NULL), then the read; out_len leaves out the NUL.
+QString readerString(int (*get)(char*, size_t, size_t*)) {
+    size_t n = 0;
+    if (get(nullptr, 0, &n) != WR_OK || n == 0) return {};
+    QByteArray b(qsizetype(n + 1), '\0');
+    if (get(b.data(), size_t(b.size()), &n) != WR_OK) return {};
+    b.truncate(qsizetype(n));
+    return QString::fromUtf8(b);
+}
+}  // namespace
+
+QString Slide::indexCacheFolder() {
+    const QString dir = readerString(wr_dicom_index_cache_default_dir);
+    return dir.isEmpty() ? QString() : QDir::cleanPath(dir);
+}
+
+bool Slide::setIndexCacheOnDisk(bool on, QString* error) {
+    const QByteArray dir = on ? indexCacheFolder().toUtf8() : QByteArray();
+    if (on && dir.isEmpty()) {
+        if (error) *error = QStringLiteral("no per-user cache folder");
+        return false;
+    }
+    if (wr_dicom_index_cache_dir_set(dir.constData()) != WR_OK) {
+        if (error) *error = lastReaderError();
+        return false;
+    }
+    return true;
+}
+
+qint64 Slide::indexCacheBytes() {
+    const QString dir = indexCacheFolder();
+    if (dir.isEmpty()) return 0;
+    qint64 bytes = 0;
+    for (const QFileInfo& f : QDir(dir).entryInfoList(QDir::Files | QDir::Hidden)) bytes += f.size();
+    return bytes;
+}
+
+void Slide::clearIndexCache() {
+    // wsireader clears the folder in effect: point it at ours for the clear
+    // if the disk cache is off.
+    const bool off = readerString(wr_dicom_index_cache_dir_get).isEmpty();
+    if (off) setIndexCacheOnDisk(true);
+    wr_dicom_index_cache_clear();
+    if (off) setIndexCacheOnDisk(false);
+}
+
 std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     ++g_openCount;
     std::unique_ptr<Slide> s(new Slide);

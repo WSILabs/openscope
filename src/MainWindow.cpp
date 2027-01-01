@@ -36,6 +36,9 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPointer>
+#include <QSignalBlocker>
+#include <QLocale>
+#include <QPushButton>
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QThreadPool>
@@ -940,6 +943,46 @@ void MainWindow::showPreferences() {
     });
     perfLayout->addRow(tr("GPU tile cache:"), cache);
     perfLayout->addRow(QString(), capped);
+    {
+        // DICOM frame indexes on disk: on by default (main.cpp applies it at
+        // startup).
+        auto* keep = new QCheckBox(tr("Keep DICOM tile indexes on disk"));
+        keep->setToolTip(tr("A DICOM slide stored without an offset table has to be read through once to find its "
+                            "tiles: seconds, or a minute for a large slide on a slow disk. With this on, that's done "
+                            "once per slide, not at every open.\n"
+                            "The index is kept in %1, shared with other wsireader tools. It holds no file names or "
+                            "slide identifiers, only their hashes.")
+                             .arg(QDir::toNativeSeparators(Slide::indexCacheFolder())));
+        keep->setChecked(QSettings().value("slides/dicomIndexCache", true).toBool());
+        auto* used = new QLabel;
+        auto showUsed = [used] {
+            used->setText(tr("%1 used").arg(QLocale().formattedDataSize(Slide::indexCacheBytes())));
+        };
+        showUsed();
+        auto* clear = new QPushButton(tr("Clear"));
+        clear->setToolTip(tr("Forget every kept index. Slides without an offset table are read through again when "
+                             "they're next shown."));
+        connect(keep, &QCheckBox::toggled, this, [this, keep](bool on) {
+            QString err;
+            if (!Slide::setIndexCacheOnDisk(on, &err)) {
+                QMessageBox::warning(this, tr("DICOM tile indexes"), tr("Couldn't use the cache folder: %1").arg(err));
+                const QSignalBlocker block(keep);
+                keep->setChecked(false);
+                on = false;
+            }
+            QSettings().setValue("slides/dicomIndexCache", on);
+        });
+        connect(clear, &QPushButton::clicked, this, [showUsed] {
+            Slide::clearIndexCache();
+            showUsed();
+        });
+        auto* row = new QHBoxLayout;
+        row->addWidget(used);
+        row->addStretch(1);
+        row->addWidget(clear);
+        perfLayout->addRow(keep);
+        perfLayout->addRow(QString(), row);
+    }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
