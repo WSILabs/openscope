@@ -4285,11 +4285,26 @@ void TestAnnotations::convertSlide() {
     QPointer<ExtractDialog> rp = r;
     openBtn->click();
     QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(w.view()->slide()->path()).absoluteFilePath(), QFileInfo(first).absoluteFilePath(), 30000);
-    QTRY_VERIFY(rp.isNull());
+    // The dialog stays, until it's closed: without its outline on this
+    // slide, or its annotations; both come back with its slide.
+    QTest::qWait(200);
+    QVERIFY(!rp.isNull());
+    QVERIFY(w.tool()->extractOutline().isEmpty());
+    QCheckBox* withShapes = nullptr;
+    for (QCheckBox* b : r->findChildren<QCheckBox*>())
+        if (b->text().startsWith("Annotations")) withShapes = b;
+    QVERIFY(withShapes && withShapes->text().contains("only while"));
+    QVERIFY(w.openSlideNow(path));
+    QVERIFY(!rp.isNull());
+    QCOMPARE(w.tool()->extractOutline(), QRectF(1000, 1000, 500, 400));
+    QVERIFY(!withShapes->text().contains("only while"));
 
-    // On: shown once it's written.
+    // On: shown once it's written. The tool on another slide replaces the
+    // dialog waiting for this one.
+    QVERIFY(w.openSlideNow(first));
     emit w.tool()->extractRegionDrawn(QRectF(10, 10, 200, 100));
-    auto* r2 = w.findChild<ExtractDialog*>();
+    QTRY_VERIFY(rp.isNull());
+    QPointer<ExtractDialog> r2 = w.findChild<ExtractDialog*>();
     QVERIFY(r2);
     QVERIFY(!r2->findChild<QCheckBox*>("openWhenDone")->isChecked());  // as it was left
     const QString second = dir.filePath("second.svs");
@@ -4297,6 +4312,8 @@ void TestAnnotations::convertSlide() {
     QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(w.view()->slide()->path()).absoluteFilePath(), QFileInfo(second).absoluteFilePath(), 60000);
     QVERIFY(w.gallery()->contains(second));
     QVERIFY(QSettings().value("extract/openWhenDone").toBool());
+    QVERIFY(!r2.isNull());
+    r2->close();
 
     // Closed while its wsitools queries run: no crash, no stray process.
     QTRY_VERIFY(!w.findChild<ExtractDialog*>());
@@ -4305,9 +4322,10 @@ void TestAnnotations::convertSlide() {
     QVERIFY(c);
     if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP")) {
         // Under way: how far, the time so far and what's left. Canceled.
-        QVERIFY(w.openSlideNow(path));  // the big one again; the waiting dialog goes
-        QTRY_VERIFY(!w.findChild<ExtractDialog*>());
-        convert->trigger();
+        QPointer<ExtractDialog> small = c;
+        QVERIFY(w.openSlideNow(path));  // the big one again
+        convert->trigger();             // replaces the small one's dialog
+        QTRY_VERIFY(small.isNull());
         c = w.findChild<ExtractDialog*>();
         QPushButton *go = nullptr, *cancel = nullptr;
         for (QPushButton* b : c->findChildren<QPushButton*>()) {

@@ -744,7 +744,9 @@ void ExtractDialog::updateState() {
 
     int inRegion = 0;
     if (m_annotations) inRegion = int(m_annotations->visibleIn(QRectF(w)).size());
-    if (m_mode == Mode::WholeSlide)
+    if (!m_annotations)
+        m_withAnnotations->setText(tr("Annotations (only while its slide is shown)"));
+    else if (m_mode == Mode::WholeSlide)
         m_withAnnotations->setText(inRegion ? tr("Annotations (%n)", nullptr, inRegion) : tr("Annotations (none)"));
     else
         m_withAnnotations->setText(inRegion ? tr("Annotations (%n in the region)", nullptr, inRegion) : tr("Annotations (none in the region)"));

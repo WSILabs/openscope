@@ -403,7 +403,10 @@ While it runs, the dialog shows how far it is, the time so far and, once it
 can tell, the time left; the finished line gives the size and how long it
 took, and Details lists the wsitools command and each step with its time.
 With Open When Done checked (the default, remembered), the new slide opens
-once it's written; otherwise it's left alone and Open opens it. A flat image
+once it's written; otherwise it's left alone and Open opens it. The dialog
+stays open until you close it, ready for another region or format; while
+another slide is shown it hides its outline and leaves out the annotations,
+and both return with its slide. A flat image
 is just written: OpenScope can't open JPEG, PNG or flat TIFF images. The work is
 done by wsitools (WSILabs/wsitools), whose pinned release CMake downloads and
 puts beside the exe (set WSITOOLS_ROOT to use another build); the dialog's

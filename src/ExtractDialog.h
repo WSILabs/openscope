@@ -59,9 +59,11 @@ public:
     // A new rectangle from the view (the tool). WholeSlide keeps the whole
     // slide.
     void setRegion(QRect r);
-    // The view moved on to another slide: its annotations aren't this one's.
-    void forgetAnnotations() {
-        m_annotations = nullptr;
+    // The slide's annotations: null while another slide is shown (the
+    // view's model holds that one's), set again when this one's back. Also
+    // shows the outline again (regionChanged).
+    void setAnnotations(const AnnotationModel* annotations) {
+        m_annotations = annotations;
         updateState();
     }
 
