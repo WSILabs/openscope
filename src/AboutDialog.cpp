@@ -226,7 +226,7 @@ QuickReferenceDialog::QuickReferenceDialog(QWidget* parent) : QDialog(parent) {
         "a description, and which of the label, macro and thumbnail go along. Copying the slide's own tiles (lossless) grows the region "
         "to its tile grid, outlined on the slide. Shapes in the region can go with it. The estimated file size shows as you choose. "
         "While it runs you see how far it is, the time so far and the time left; Details shows the wsitools command and each step. "
-        "With Open when done checked the new slide opens once written; otherwise Open opens it. "
+        "With Open when done checked the new slide opens once written; otherwise Open opens it. The dialog stays open until you close it. "
         "File &gt; Convert Slide does the same for the whole slide. The work is done by wsitools, which comes with OpenScope.</p>"
         "<h3>Snapshot</h3>"
         "<p>The camera, or File &gt; Snapshot (Ctrl+Shift+S), saves a picture of the view, or of the whole slide at a size you pick, as "

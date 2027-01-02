@@ -127,6 +127,7 @@ public:
     // rectangle asked for (dashed) and, when it differs, what will be
     // written (solid). Level 0 px; empty rects hide it.
     void setExtractRegion(const QRectF& requested, const QRectF& written);
+    QRectF extractOutline() const { return m_extractAsked; }  // empty: none shown
     bool wheel(QWheelEvent* e) override;
     void leave() override;
 
