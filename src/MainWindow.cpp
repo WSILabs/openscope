@@ -1693,23 +1693,33 @@ void MainWindow::buildAnnotationUi() {
                                               [this] { if (m_selectAct) m_selectAct->trigger(); });
     connect(viewMenuCtx, &QMenu::aboutToShow, handAct,
             [this, handAct] { handAct->setEnabled(m_tool->mode() != AnnotationTool::Select); });
-    // Then the tool used last, other than Select / Pan and the current one:
-    // back to it in one click. Picked through its own toolbar action, so the
+    // Then the tools used last, other than Select / Pan and the current one:
+    // back to one in one click. Picked through its own toolbar action, so the
     // flyout, the options bar and the check mark follow.
-    QAction* recentAct = viewMenuCtx->addAction(QString());
-    recentAct->setObjectName(QStringLiteral("recentTool"));
-    connect(recentAct, &QAction::triggered, this, [this, recentAct] {
-        if (auto* a = recentAct->data().value<QAction*>()) a->trigger();
-    });
-    connect(viewMenuCtx, &QMenu::aboutToShow, recentAct, [this, recentAct] {
+    // (The three used last, newest first.)
+    constexpr int kRecentShown = 3;
+    QList<QAction*> recentActs;
+    for (int i = 0; i < kRecentShown; ++i) {
+        QAction* recentAct = viewMenuCtx->addAction(QString());
+        recentAct->setObjectName(QStringLiteral("recentTool%1").arg(i + 1));
+        connect(recentAct, &QAction::triggered, this, [recentAct] {
+            if (auto* a = recentAct->data().value<QAction*>()) a->trigger();
+        });
+        recentActs << recentAct;
+    }
+    connect(viewMenuCtx, &QMenu::aboutToShow, this, [this, recentActs] {
         QAction* current = m_selectAct ? m_selectAct->actionGroup()->checkedAction() : nullptr;
-        QAction* a = m_recentTools.offer(current);
-        recentAct->setVisible(a != nullptr);
-        recentAct->setData(QVariant::fromValue(a));
-        if (!a) return;
-        recentAct->setIcon(a->icon());
-        recentAct->setText(a->text() + QLatin1Char('\t') + m_toolKeys.value(a));
-        recentAct->setEnabled(a->isEnabled());
+        const std::vector<QAction*> offers = m_recentTools.offers(current, size_t(recentActs.size()));
+        for (int i = 0; i < recentActs.size(); ++i) {
+            QAction* recentAct = recentActs[i];
+            QAction* a = i < int(offers.size()) ? offers[size_t(i)] : nullptr;
+            recentAct->setVisible(a != nullptr);
+            recentAct->setData(QVariant::fromValue(a));
+            if (!a) continue;
+            recentAct->setIcon(a->icon());
+            recentAct->setText(a->text() + QLatin1Char('\t') + m_toolKeys.value(a));
+            recentAct->setEnabled(a->isEnabled());
+        }
     });
     viewMenuCtx->addSeparator();
     viewMenuCtx->addActions({cutAct, copyAct, pasteAct, dupAct, delAct});

@@ -1,6 +1,7 @@
 // The tools used most recently, newest first, each once: what the slide's
-// right-click menu offers to go back to. Select / Pan isn't recorded (it's
-// always first in that menu), and the current tool isn't offered.
+// right-click menu offers to go back to (the last three). Select / Pan isn't
+// recorded (it's always first in that menu), and the current tool isn't
+// offered.
 //
 // For example, after tool B, Select, A, Select, A (current), it offers B.
 #pragma once
@@ -26,6 +27,14 @@ public:
         for (const Tool& t : m_list)
             if (t != current) return t;
         return none;
+    }
+
+    // The newest `n` tools that aren't `current`, newest first.
+    std::vector<Tool> offers(Tool current, size_t n) const {
+        std::vector<Tool> out;
+        for (const Tool& t : m_list)
+            if (t != current && out.size() < n) out.push_back(t);
+        return out;
     }
 
 private:

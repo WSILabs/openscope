@@ -68,6 +68,7 @@
 
 #include <QCheckBox>
 #include <QTextBrowser>
+#include <QMenu>
 #include <QToolButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -185,6 +186,7 @@ private slots:
     void negativeCoordinates();
     void geometryBooleans();
     void recentTools();
+    void recentToolsMenu();
     void slideInfo();
     void geometryOffsetSimplify();
     void operationsCombine();
@@ -709,7 +711,7 @@ static geom::MultiPolygon squareMp(double x, double y, double s) {
     return {{QPolygonF{{x, y}, {x + s, y}, {x + s, y + s}, {x, y + s}, {x, y}}}};
 }
 
-// The slide's right-click menu offers the newest tool that is neither
+// The slide's right-click menu offers the newest tools that are neither
 // Select / Pan nor the current one.
 void TestAnnotations::recentTools() {
     enum Tool { None, Select, A, B, C };
@@ -731,6 +733,57 @@ void TestAnnotations::recentTools() {
     QCOMPARE(k.offer(C, None), B);
     k.used(A);
     QCOMPARE(k.offer(A, None), C);
+    // The menu's three: newest first, without the current tool.
+    enum More { N0, Sel, T1, T2, T3, T4, T5 };
+    RecentTools<More> m(Sel);
+    QCOMPARE(m.offers(Sel, 3).size(), size_t(0));
+    for (More t : {T1, T2, Sel, T3, T4, T5}) m.used(t);
+    QCOMPARE(m.offers(T5, 3), (std::vector<More>{T4, T3, T2}));
+    QCOMPARE(m.offers(Sel, 3), (std::vector<More>{T5, T4, T3}));
+    m.used(T2);  // used again: first, once
+    QCOMPARE(m.offers(Sel, 3), (std::vector<More>{T2, T5, T4}));
+    RecentTools<More> two(Sel);
+    for (More t : {T1, T2}) two.used(t);
+    QCOMPARE(two.offers(T2, 3), std::vector<More>{T1});  // only what there is
+}
+
+// ... as the slide's right-click menu shows them: Select / Pan, then the
+// three tools used last, newest first, with their keys.
+void TestAnnotations::recentToolsMenu() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE (the tools are off without a slide)");
+    QCoreApplication::setOrganizationName("WSILabsTest");
+    QSettings().remove("tools");
+    MainWindow w;
+    w.setAutosave(false);
+    QVERIFY(w.openSlideNow(path));
+    auto tool = [&](const QString& name) -> QAction* {
+        for (QAction* a : w.findChildren<QAction*>())
+            if (a->text() == name && a->actionGroup()) return a;
+        return nullptr;
+    };
+    QAction* r1 = w.findChild<QAction*>("recentTool1");
+    QAction* r3 = w.findChild<QAction*>("recentTool3");
+    QVERIFY(r1 && r3);
+    QMenu* menu = qobject_cast<QMenu*>(r1->associatedObjects().value(0));
+    QVERIFY(menu);
+    emit menu->aboutToShow();
+    QVERIFY(!r1->isVisible());  // nothing used yet
+    for (const char* t : {"Point", "Line", "Arrow", "Polygon", "Rectangle"}) {
+        QVERIFY2(tool(t), t);
+        tool(t)->trigger();
+    }
+    emit menu->aboutToShow();
+    QStringList shown;
+    for (int i = 1; i <= 3; ++i) {
+        QAction* r = w.findChild<QAction*>(QStringLiteral("recentTool%1").arg(i));
+        QVERIFY(r->isVisible());
+        shown << r->text().section('\t', 0, 0);
+    }
+    QCOMPARE(shown, (QStringList{"Polygon", "Arrow", "Line"}));  // not Rectangle: it's in use
+    QVERIFY(r1->text().endsWith("\tG"));
+    r3->trigger();
+    QVERIFY(tool("Line")->isChecked());
 }
 
 // Slide Info: what the file says, in the dialog's tabs and as text.
