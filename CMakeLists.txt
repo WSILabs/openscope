@@ -55,6 +55,7 @@ qt_add_library(openscope_core STATIC
     src/Operations.cpp src/Operations.h
     src/RecentTools.h
     src/SlideInfoDialog.cpp src/SlideInfoDialog.h
+    src/ImageViewer.cpp src/ImageViewer.h
     src/LayerClassPanels.cpp src/LayerClassPanels.h
     src/VisibilityEye.cpp src/VisibilityEye.h
     src/Bench.cpp src/Bench.h

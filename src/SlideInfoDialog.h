@@ -4,7 +4,8 @@
 //    format, focal planes, compression, file size and ratio, color profile;
 //    the pyramid's levels; a fluorescence slide's channels.
 //  - Metadata: every vendor property, filterable.
-//  - One tab per associated image (label, macro, thumbnail, ...).
+//  - One tab per associated image (label, macro, thumbnail, ...), at its
+//    own size in an ImageViewer: fitted, zoom and pan.
 // Copy puts all of it on the clipboard as text.
 #pragma once
 
