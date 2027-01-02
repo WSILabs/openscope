@@ -637,6 +637,14 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     case Freehand: {
         m_pts.append(b);
         const QPolygonF s = simplified(m_pts, m_opt.freehandTolerance / scale());
+        if (m_closed && areaOp(mods) == areaedit::Op::New) {  // always an area
+            if (s.size() >= 3) {
+                QPolygonF ring = s;
+                ring.append(ring.first());
+                commit(QStringLiteral("freehand"), QStringLiteral("Polygon"), {ring}, tr("Freehand Polygon"));
+            }
+            break;
+        }
         if (areaOp(mods) != areaedit::Op::New) {
             if (s.size() >= 3) {
                 QPolygonF ring = s;
@@ -1189,7 +1197,7 @@ bool AnnotationTool::keyPress(QKeyEvent* e) {
         } else if (m_model->selected()) {
             m_model->setSelected(0);
         } else if (m_mode != Select) {
-            m_vertexMode = m_subtract = false;
+            m_vertexMode = m_subtract = m_closed = false;
             setMode(Select);
         } else {
             return false;
@@ -1437,6 +1445,15 @@ void AnnotationTool::paintToolPreview(QPainter& p) {
             for (const QPointF& q : m_pts) p.drawEllipse(toWin(q), 3, 3);
         }
         p.drawPolyline(w);
+        // A stroke that will close: the closing edge, dashed.
+        if (m_mode == Freehand && w.size() >= 2 && (m_closed || areaOp(m_startMods | QGuiApplication::keyboardModifiers()) != areaedit::Op::New)) {
+            QPen dashed = p.pen();
+            dashed.setStyle(Qt::DashLine);
+            p.save();
+            p.setPen(dashed);
+            p.drawLine(w.last(), w.first());
+            p.restore();
+        }
         break;
     }
     default: break;

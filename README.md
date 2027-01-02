@@ -323,15 +323,18 @@ arrow keys nudge them, Delete removes them (a shape with every vertex
 picked goes), Esc lets go. In the select tool, Shift+click a vertex handle
 to add it.
 Rectangle and square share the R button, circle and ellipse the C button.
-Polygon, rectangle, square, ellipse, circle and freehand each have a
-subtract version. In
+Polygon, rectangle, square, ellipse, circle and closed freehand each have a
+subtract version (after the others in the button's flyout). In
 either, Shift adds the new shape to the selected one and Alt subtracts it
 (in the subtract version, Alt makes a new shape instead), so holes are a
 matter of picking the subtract version and drawing; with nothing selected,
 subtracting cuts the unlocked shapes of the current layer under it.
 Ctrl+Shift clips the new shape to the selection. The preview turns red when
 subtracting, green when adding to a shape. A freehand stroke from a selected
-shape's border back to it redraws that stretch of border.
+shape's border back to it redraws that stretch of border. Closed Freehand
+(in the F button's flyout) always closes the stroke back to its start,
+wherever you let go (a dashed line shows the closing edge); plain Freehand
+closes only when you end near the start, else it's a line.
 Measure (I) draws a line with a tick across each end and its length (µm
 or mm, px if the slide's resolution is unknown) along it; it's a line
 annotation like any other (moved, edited and saved), and the label shows

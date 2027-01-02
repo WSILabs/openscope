@@ -106,6 +106,10 @@ public:
     // The area tools' subtract versions.
     bool subtract() const { return m_subtract; }
     void setSubtract(bool on) { m_subtract = on; }
+    // Freehand's closed version: the stroke always closes back to its start,
+    // wherever it ends (never a line, no border redraw).
+    bool closedFreehand() const { return m_closed; }
+    void setClosedFreehand(bool on) { m_closed = on; }
     const ToolOptions& options() const { return m_opt; }
     void setOptions(const ToolOptions& o);
     // The brush diameter now, in screen px (follows the zoom when fixed in µm).
@@ -204,6 +208,7 @@ private:
     QPolygonF m_lasso;       // window px
     bool m_vertexMode = false;
     bool m_subtract = false;
+    bool m_closed = false;
     Qt::KeyboardModifiers m_startMods;  // when the shape was started
 
     ToolOptions m_opt;
