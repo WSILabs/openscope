@@ -1351,6 +1351,11 @@ void MainWindow::buildAnnotationUi() {
     // used last. The slot's key picks that version, or the next one when the
     // slot's tool is already in use.
     auto* group = new QActionGroup(this);
+    // The toolbar's state is kept between runs, as in Photoshop: the tool in
+    // use, the version each flyout shows and the recent tools (the slide's
+    // right-click menu). Under tools/, by each version's English name.
+    QHash<QString, QAction*> byName;
+    std::vector<std::pair<QString, QToolButton*>> flyouts;  // the slot's key, its button
     using T = AnnotationTool;
     struct Version {
         T::Mode mode;
@@ -1415,6 +1420,8 @@ void MainWindow::buildAnnotationUi() {
             });
             m_annActs << a;
             m_toolKeys.insert(a, keyText.first());  // the letter, as Select / Pan's item shows V
+            a->setData(QLatin1String(v.label));
+            if (v.mode != T::Extract) byName.insert(QLatin1String(v.label), a);  // not an annotation tool: not kept
             acts << a;
         }
         QToolButton* button = nullptr;
@@ -1437,6 +1444,7 @@ void MainWindow::buildAnnotationUi() {
             connect(button, &QWidget::customContextMenuRequested, button, &QToolButton::showMenu);
             for (QAction* a : acts) connect(a, &QAction::triggered, button, [button, a] { button->setDefaultAction(a); });
             bar->addWidget(button);
+            flyouts.emplace_back(QKeySequence(slot.key).toString(QKeySequence::PortableText), button);
         }
         QAction* key = new QAction(this);
         key->setShortcuts(keys);
@@ -1454,7 +1462,19 @@ void MainWindow::buildAnnotationUi() {
     }
     // However a tool is picked (toolbar, flyout, key, the slide's menu).
     m_recentTools = RecentTools<QAction*>(m_selectAct);
-    connect(group, &QActionGroup::triggered, this, [this](QAction* a) { m_recentTools.used(a); });
+    connect(group, &QActionGroup::triggered, this, [this, flyouts, byName](QAction* a) {
+        m_recentTools.used(a);
+        QSettings st;
+        // Extract Region isn't kept: Select / Pan, which it goes back to.
+        st.setValue(QStringLiteral("tools/current"), byName.contains(a->data().toString()) ? a->data() : m_selectAct->data());
+        // (The button may not have taken `a` yet: which of its signals comes first is unsaid.)
+        for (const auto& [key, button] : flyouts)
+            st.setValue(QStringLiteral("tools/flyout/") + key, (button->menu()->actions().contains(a) ? a : button->defaultAction())->data());
+        QStringList recent;
+        for (QAction* r : m_recentTools.list())
+            if (byName.contains(r->data().toString())) recent << r->data().toString();
+        st.setValue(QStringLiteral("tools/recent"), recent);
+    });
     bar->addSeparator();
     for (QAction* a : {undoAct, redoAct, delAct}) setTip(a);
     bar->addActions({undoAct, redoAct, delAct});
@@ -1672,9 +1692,28 @@ void MainWindow::buildAnnotationUi() {
     });
     // Esc in a drawing tool drops back to Select: show it on the toolbar.
     connect(m_tool, &AnnotationTool::modeChanged, this, [this](AnnotationTool::Mode mode) {
-        if (mode == AnnotationTool::Select && m_selectAct) m_selectAct->setChecked(true);
+        if (mode == AnnotationTool::Select && m_selectAct && !m_selectAct->isChecked()) {
+            m_selectAct->setChecked(true);
+            QSettings().setValue(QStringLiteral("tools/current"), m_selectAct->data());
+        }
     });
     updateToolOptions();
+    // The toolbar as it was left (once the options bar follows the tool).
+    {
+        QSettings st;
+        for (const auto& [key, button] : flyouts)
+            if (QAction* a = byName.value(st.value(QStringLiteral("tools/flyout/") + key).toString())) button->setDefaultAction(a);
+        const QStringList recent = st.value(QStringLiteral("tools/recent")).toStringList();
+        for (auto it = recent.rbegin(); it != recent.rend(); ++it)
+            if (QAction* a = byName.value(*it)) m_recentTools.used(a);
+        if (QAction* a = byName.value(st.value(QStringLiteral("tools/current")).toString())) {
+            // The tools are off until a slide is shown, so on for this.
+            const bool on = a->isEnabled();
+            a->setEnabled(true);
+            a->trigger();
+            a->setEnabled(on);
+        }
+    }
     viewMenu->addAction(m_layerDock->toggleViewAction());
     viewMenu->addAction(m_classesDock->toggleViewAction());
     viewMenu->addAction(m_propsDock->toggleViewAction());
