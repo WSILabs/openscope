@@ -78,7 +78,12 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
         k.name = it.key();
         for (const QString& codec : strings(co.value(QLatin1String("codecs")).toObject().value(QLatin1String("conformant"))))
             if (c.encoders.contains(codec)) k.codecs << codec;
-        k.losslessFrom = strings(co.value(QLatin1String("lossless_crop")).toObject().value(QLatin1String("source_codecs")));
+        const QJsonObject crop = co.value(QLatin1String("lossless_crop")).toObject();
+        k.losslessFrom = strings(crop.value(QLatin1String("source_codecs")));
+        k.losslessTileSize = crop.value(QLatin1String("tile_size")).toInt();
+        k.fixedTileSize = co.value(QLatin1String("tile_size")).toInt();
+        // wsitools doesn't list it yet (it refuses any other --tile-size).
+        if (!k.fixedTileSize && k.name == QLatin1String("ife")) k.fixedTileSize = 256;
         k.dropAssociated = strings(co.value(QLatin1String("drop_associated")));
         k.description = co.value(QLatin1String("description")).toBool();
         if (!k.codecs.isEmpty()) c.containers.push_back(std::move(k));
@@ -95,7 +100,11 @@ bool parseInfo(const QByteArray& json, SourceInfo* out, QString* error) {
     SourceInfo s;
     s.format = o.value(QLatin1String("format")).toString();
     const QJsonArray levels = o.value(QLatin1String("levels")).toArray();
-    if (!levels.isEmpty()) s.codec = levels[0].toObject().value(QLatin1String("compression")).toString();
+    if (!levels.isEmpty()) {
+        const QJsonObject l0 = levels[0].toObject();
+        s.codec = l0.value(QLatin1String("compression")).toString();
+        s.tile = QSize(l0.value(QLatin1String("tile_width")).toInt(), l0.value(QLatin1String("tile_height")).toInt());
+    }
     s.iccBytes = qint64(o.value(QLatin1String("metadata")).toObject().value(QLatin1String("icc_profile_bytes")).toDouble());
     for (const QJsonValue& v : o.value(QLatin1String("associated_images")).toArray()) {
         const QJsonObject a = v.toObject();

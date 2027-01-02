@@ -32,6 +32,8 @@ struct Container {
     QString name;              // the --to value: "svs", "ome-tiff", "dicom", ...
     QStringList codecs;        // conformant --codec values, in wsitools' order
     QStringList losslessFrom;  // source codecs a lossless crop can copy
+    int losslessTileSize = 0;  // ... and only square tiles of this size (Iris: 256); 0: any
+    int fixedTileSize = 0;     // the only tile size it writes (Iris: 256); 0: any
     QStringList dropAssociated;  // associated images it can leave out ("label", "overview", ...)
     bool description = false;    // keeps a --description
 };
@@ -49,6 +51,9 @@ bool parseCapabilities(const QByteArray& json, Capabilities* out, QString* error
 struct SourceInfo {
     QString format;  // "svs", "generic-tiff", "dicom", "mrxs", ...
     QString codec;   // level 0's compression: "jpeg", "jpeg2000", "lzw", ...
+    // Level 0's tiles as wsitools reads them, which a lossless crop copies
+    // (an NDPI has no tiles of its own: wsitools cuts its JPEG into 512s).
+    QSize tile;
     qint64 iccBytes = 0;  // its ICC profile's size; 0: it has none
     // Its associated images, as wsitools names them ("thumbnail", "label",
     // "overview", "macro", ...), in its order.

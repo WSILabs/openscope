@@ -432,6 +432,10 @@ void ExtractDialog::ready() {
     }
     fillCodecs();
     fillAssociated();
+    // The tile size "same as the slide's" means, as wsitools reads it.
+    if (const QSize t = sourceTile(); !t.isEmpty())
+        m_tile->setItemText(0, t.width() == t.height() ? tr("Same as the slide's (%1)").arg(t.width())
+                                                       : tr("Same as the slide's (%1 × %2)").arg(t.width()).arg(t.height()));
     if (m_format->count()) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
     // Lossless by default when it's possible: nothing is re-encoded.
     m_lossless->setChecked(losslessPossible());
@@ -560,12 +564,33 @@ QRect ExtractDialog::requested() const { return QRect(m_x->value(), m_y->value()
 
 QRect ExtractDialog::written() const {
     const QRect r = requested();
-    return m_lossless->isChecked() && m_lossless->isEnabled() ? extract::snapToTiles(r, m_src.tile, m_src.size) : r;
+    return m_lossless->isChecked() && m_lossless->isEnabled() ? extract::snapToTiles(r, sourceTile(), m_src.size) : r;
 }
+
+QSize ExtractDialog::sourceTile() const { return m_info.tile.isEmpty() ? m_src.tile : m_info.tile; }
 
 bool ExtractDialog::losslessPossible() const {
     const extract::Container* c = m_caps.find(m_format->currentData().toString());
-    return c && factor() == 1 && !m_info.codec.isEmpty() && c->losslessFrom.contains(m_info.codec) && m_tile->currentData().toInt() == 0;
+    return c && factor() == 1 && !m_info.codec.isEmpty() && c->losslessFrom.contains(m_info.codec) &&
+           (c->fixedTileSize || m_tile->currentData().toInt() == 0) &&
+           (!c->losslessTileSize || sourceTile() == QSize(c->losslessTileSize, c->losslessTileSize));
+}
+
+QString ExtractDialog::losslessBlocked() const {
+    const extract::Container* c = m_caps.find(m_format->currentData().toString());
+    if (!c || m_info.codec.isEmpty()) return QString();
+    if (!c->losslessFrom.contains(m_info.codec))
+        return tr("%1 can't hold this slide's %2 tiles as they are, so they're re-encoded.").arg(m_format->currentText(), m_info.codec.toUpper());
+    const QSize t = sourceTile();
+    if (c->losslessTileSize && t != QSize(c->losslessTileSize, c->losslessTileSize))
+        return tr("%1 takes only %2 px tiles, and this slide's are %3 × %4 px, so they're re-encoded.")
+            .arg(m_format->currentText())
+            .arg(c->losslessTileSize)
+            .arg(t.width())
+            .arg(t.height());
+    if (factor() != 1) return tr("Only at 100%: a smaller size is re-encoded.");
+    if (m_tile->currentData().toInt() != 0) return tr("Only with the slide's own tile size.");
+    return QString();
 }
 
 void ExtractDialog::setRegion(QRect r) {
@@ -600,13 +625,32 @@ void ExtractDialog::updateState() {
     const QString container = m_format->currentData().toString();
     const extract::Container* target = m_caps.find(container);
     const QString targetName = m_format->currentText();
+    // One tile size (Iris): set and locked; the earlier choice comes back
+    // with another format.
+    const int fixedTile = target ? target->fixedTileSize : 0;
+    if (fixedTile && !isFlat) {
+        const QSignalBlocker b(m_tile);
+        if (!m_tileForced) m_tileBefore = m_tile->currentIndex();
+        m_tileForced = true;
+        if (m_tile->findData(fixedTile) < 0) m_tile->addItem(QString::number(fixedTile), fixedTile);
+        m_tile->setCurrentIndex(m_tile->findData(fixedTile));
+    } else if (m_tileForced) {
+        const QSignalBlocker b(m_tile);
+        m_tileForced = false;
+        m_tile->setCurrentIndex(m_tileBefore);
+    }
+    m_tile->setToolTip(fixedTile ? tr("%1 always uses %2 px tiles.").arg(targetName).arg(fixedTile) : QString());
     const bool losslessOk = losslessPossible();
     m_lossless->setEnabled(losslessOk && !busy);
+    const QString whyNot = losslessOk ? QString() : losslessBlocked();
+    m_lossless->setToolTip(whyNot.isEmpty() ? tr("Keeps the original compressed tiles, untouched. The region grows to the slide's tile "
+                                                 "grid; the outline on the slide shows what will be written.")
+                                            : whyNot);
     const bool lossless = losslessOk && m_lossless->isChecked();
     // A flat image has no codec or tiles to choose; JPEG has a quality.
     m_codec->setEnabled(!isFlat && !lossless && !busy);
     m_quality->setEnabled(!busy && (isFlat ? container == QLatin1String("flat-jpeg") : !lossless && hasQuality(m_codec->currentData().toString())));
-    m_tile->setEnabled(!isFlat && !lossless && !busy);
+    m_tile->setEnabled(!isFlat && !lossless && !busy && !fixedTile);
 
     // ICC: only for a slide with a profile. Applying it converts the
     // pixels, which a copy of the tiles can't.
