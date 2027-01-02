@@ -663,22 +663,9 @@ bool SelectEditor::press(QMouseEvent* e) {
         }
         begin(Drag::Circle, {t}, win);
         return true;
-    case Hit::Edge:
-        if (mods & Qt::ShiftModifier) {
-            // Insert a vertex there and drag it.
-            begin(Drag::Vertex, {t}, win);
-            Feature& f = m_orig[0].second;
-            geom::dropShapeHints(f.properties);
-            m_pick.type = Hit::Vertex;
-            m_pick.v = geom::insertVertex(f, p.v, p.at);
-            m_work = m_orig;
-            m_text = tr("Insert vertex");
-            commit(true);
-            return true;
-        }
-        [[fallthrough]];
+    case Hit::Edge:  // a vertex goes in with a double-click (doubleClick)
     case Hit::Inside:
-        if (mods & (Qt::ControlModifier | Qt::ShiftModifier)) return false;  // toggle / rubber band
+        if (mods & (Qt::ControlModifier | Qt::ShiftModifier)) return false;  // add/remove, or a box
         begin(Drag::Pending, m_model->editableSelection(), win);
         return true;
     default:
@@ -1240,7 +1227,7 @@ void SelectEditor::paintHandles(QPainter& p) {
                 drawHandle(p, w, hot.type == Hit::Vertex && hot.v == geom::VertexRef{pi, ri, k});
             }
         }
-    // Where a Shift+drag would insert a vertex.
+    // Where a double-click would insert a vertex.
     if (m_drag == Drag::None && m_hover.type == Hit::Edge) {
         p.setPen(QPen(QColor(0, 0, 0, 200), 1));
         p.setBrush(QColor(255, 255, 255, 160));

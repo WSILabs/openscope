@@ -286,8 +286,8 @@ last before the current one, with its key). Click
 selects: a point or line before an area, an area's border before another
 area's inside, and the smallest of the areas it's inside, so a shape under
 a bigger one can still be picked; clicking again in the same spot picks the
-next one down. Points and lines are drawn above areas. Ctrl+click adds or removes, Shift+drag selects everything inside a
-box (Ctrl+Shift+drag adds), Ctrl+A selects all, Ctrl+Shift+I inverts the selection; Delete removes the selection
+next one down. Points and lines are drawn above areas. Shift+click (or Ctrl+click) adds or removes, as in Photoshop
+and Illustrator; Shift+drag adds everything inside a box (Alt+Shift+drag takes it away), Ctrl+A selects all, Ctrl+Shift+I inverts the selection; Delete removes the selection
 (locked annotations stay); Esc cancels.
 The Layers dock shows each layer's visibility, lock, color, shape count and
 total area: double-click to rename, drag to reorder, right-click for color,
@@ -309,7 +309,7 @@ vendor's app left beside it is loaded: `<slide>.ndpa` (NDP.view),
 Load Files Beside Slides turns this off).
 Editing, with the select tool: drag a selected shape to move it (arrow keys
 nudge it 1 px, Shift 10); drag its vertex handles (every ring, holes too;
-they show once you're zoomed in far enough), Shift+drag or double-click an
+they show once you're zoomed in far enough), double-click an
 edge to add a vertex, Alt+click a vertex (or hover it and press Delete) to
 remove it. Rectangles, squares, ellipses and circles keep their shape when
 resized from their handles; Ctrl+drag edits a vertex freely. Ctrl+T puts a scale/rotate box

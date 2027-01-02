@@ -429,8 +429,10 @@ bool AnnotationTool::mousePress(QMouseEvent* e) {
     case Select:
         // Handles, moving and the transform box first.
         if (m_edit.press(e)) return true;
-        // Shift+drag: rubber-band selection (Ctrl+Shift adds to it).
-        // Otherwise the view pans; a click without drag selects on release.
+        // Shift+drag: a box that adds what's inside to the selection (with
+        // Alt, takes it out); Shift+click adds or removes the shape under
+        // it, as in Photoshop and Illustrator. Otherwise the view pans; a
+        // click without drag selects on release.
         if (e->modifiers() & Qt::ShiftModifier) {
             m_banding = true;
             m_bandEnd = e->position();
@@ -573,15 +575,24 @@ bool AnnotationTool::mouseRelease(QMouseEvent* e) {
     if (m_mode == Select) {
         if (m_banding) {
             m_bandEnd = e->position();
+            const bool click = QLineF(m_pressWin, m_bandEnd).length() < 4;
             const QRectF band = QRectF(m_view->toSlide(m_pressWin), m_view->toSlide(m_bandEnd)).normalized();
-            std::vector<FeatureId> ids = m_model->visibleWithin(band);
-            if (e->modifiers() & Qt::ControlModifier) {
-                std::vector<FeatureId> s = m_model->selection();
-                s.insert(s.end(), ids.begin(), ids.end());
-                ids = std::move(s);
-            }
-            m_model->setSelection(std::move(ids));
             cancel();
+            if (click) {  // Shift+click: add or remove the shape under it
+                if (const FeatureId hit = clickPick(e->position(), false)) m_model->toggleSelected(hit);
+                return true;
+            }
+            const std::vector<FeatureId> inside = m_model->visibleWithin(band);
+            std::vector<FeatureId> s = m_model->selection();
+            if (e->modifiers() & Qt::AltModifier) {  // take them out
+                s.erase(std::remove_if(s.begin(), s.end(),
+                                       [&](FeatureId id) { return std::find(inside.begin(), inside.end(), id) != inside.end(); }),
+                        s.end());
+            } else {
+                for (FeatureId id : inside)
+                    if (std::find(s.begin(), s.end(), id) == s.end()) s.push_back(id);
+            }
+            m_model->setSelection(std::move(s));
             return true;
         }
         if (m_edit.release(e)) return true;
