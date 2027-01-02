@@ -416,6 +416,10 @@ slide by any percent (#136) and turning a MIRAX slide's pixels (#138;
 OpenScope remembers to show its extract turned).
 File → Convert Slide is the same dialog for the whole slide: no rectangle, no
 flat images; another format, compression or size, with the same options.
+Lossless there copies every level's tiles as they are. A stitched scan
+(MRXS, BIF: overlapping tiles) can't be copied losslessly, which the dialog
+learns from wsitools and shows; tiles TIFF can't hold (an MRXS's 340 px)
+aren't offered as the tile size; and each slide written is checked to open.
 Snapshot (File menu, Ctrl+Shift+S, or the camera on the main toolbar) saves
 a picture of the view, as on screen, or of the whole slide at a size you
 pick (each size listed with its pixels and magnification), as PNG, JPEG or

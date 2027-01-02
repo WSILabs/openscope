@@ -133,6 +133,7 @@ private slots:
     void extractAnnotations();
     void extractRun();
     void extractDialog();
+    void extractStitched();
     void snapshotGeometry();
     void snapshotRender();
     void snapshotDialog();
@@ -4209,6 +4210,23 @@ void TestAnnotations::convertSlide() {
     QVERIFY(extractBtn);
     QTRY_VERIFY_WITH_TIMEOUT(extractBtn->isEnabled(), 30000);
     for (QComboBox* c : d->findChildren<QComboBox*>()) QCOMPARE(c->findData("flat-jpeg"), -1);
+    {
+        // Lossless is every level copied: estimated by the plain convert's
+        // dry run (about the slide's own size, not a re-encoded pyramid's).
+        QCheckBox* lossless = nullptr;
+        for (QCheckBox* b : d->findChildren<QCheckBox*>())
+            if (b->text().contains("lossless")) lossless = b;
+        QVERIFY(lossless && lossless->isEnabled() && lossless->isChecked());
+        QVERIFY(lossless->toolTip().contains("every level"));
+        QLabel* estimate = nullptr;
+        for (QLabel* l : d->findChildren<QLabel*>())
+            if (l->toolTip().contains("dry run")) estimate = l;
+        QVERIFY(estimate);
+        QTRY_VERIFY_WITH_TIMEOUT(estimate->text().contains("MiB") || estimate->text().contains("GiB"), 30000);
+        const double mib = QLocale().toDouble(estimate->text().section(' ', 0, 0));
+        const double own = QFileInfo(path).size() / 1048576.0;
+        if (estimate->text().contains("MiB")) QVERIFY2(mib < own * 1.2, qPrintable(estimate->text()));
+    }
     // A region it's asked for is ignored: all of it, always.
     d->setRegion(QRect(100, 100, 10, 10));
     QLabel* out = nullptr;
@@ -4515,6 +4533,31 @@ void TestAnnotations::extractArguments() {
     a = extract::arguments(j);
     QVERIFY(a.join(' ').contains("--icc ignore") && a.join(' ').contains("--description Tumor margin"));
     QCOMPARE(a.indexOf("Tumor margin"), a.indexOf("--description") + 1);  // one argument
+    {
+        // Convert Slide, lossless: a plain convert, every level copied (no
+        // --rect, no --lossless, no codec); re-encoded, the whole slide's
+        // rectangle as before.
+        extract::Job w = j;
+        w.wholeSlide = true;
+        w.rect = QRect(0, 0, 78000, 30462);
+        w.container = "svs";
+        w.codec = "jpeg";
+        QStringList wa = extract::arguments(w);
+        QVERIFY2(!wa.contains("--rect") && !wa.contains("--lossless") && !wa.contains("--codec"), qPrintable(wa.join(' ')));
+        QVERIFY(wa.join(' ').contains("convert --to svs --drop-associated label,overview"));
+        QVERIFY(extract::hasDryRun(w));
+        w.container = "ife";
+        QVERIFY(!extract::hasDryRun(w));
+        w.container = "svs";
+        w.lossless = false;
+        w.factor = 2;
+        wa = extract::arguments(w);
+        QVERIFY(wa.join(' ').contains("--rect 0,0,78000,30462 --factor 2 --codec jpeg"));
+    }
+    // Tile sizes TIFF can hold: multiples of 16.
+    QVERIFY(extract::tileFits("svs", QSize(256, 256)) && extract::tileFits("tiff", QSize(1024, 1360)));
+    QVERIFY(!extract::tileFits("svs", QSize(340, 256)) && !extract::tileFits("bif", QSize(340, 256)));
+    QVERIFY(extract::tileFits("dicom", QSize(340, 256)) && extract::tileFits("svs", QSize()));
     // The dry run: no progress or cancel, forced, --dry-run --json before -o.
     const QStringList dry = extract::dryRunArguments(j);
     QVERIFY(!dry.contains("--progress") && !dry.contains("--cancel-on-stdin"));
@@ -4949,8 +4992,8 @@ void TestAnnotations::extractDialog() {
     }
 
     // Iris: 256 px tiles only. The tile size is set to it and locked, and
-    // the slide's tiles (240 px for CMU-2) can't be copied; another format
-    // gives the choice back.
+    // the slide's tiles can't be copied unless they're 256 px (CMU-2's are;
+    // an NDPI's are 512); another format gives the choice back.
     {
         QComboBox* tile = nullptr;
         for (QComboBox* c : d->findChildren<QComboBox*>())
@@ -4988,6 +5031,70 @@ void TestAnnotations::extractDialog() {
     d->close();
     QTRY_VERIFY(d.isNull());  // deletes itself
     QCOMPARE(region.last()[0].toRect(), QRect());
+    QSettings().remove("extract");
+}
+
+// A stitched scan (OPENSCOPE_TEST_STITCHED: an MRXS or a Ventana BIF): its
+// tiles overlap, so wsitools can't copy them; the dialog finds out and turns
+// lossless off, with the reason. An MRXS's 340 px tiles aren't offered for a
+// TIFF-based format. And whatever wsitools writes is checked to open.
+void TestAnnotations::extractStitched() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_STITCHED");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_STITCHED");
+    if (extract::toolPath().isEmpty()) QSKIP("no wsitools.exe beside the tests");
+    TestSettings settings;
+    QSettings().remove("extract");
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(path, &err);
+    QVERIFY2(s, qPrintable(err));
+    const QSize size = s->size().toSize();
+    const QRect region(size.width() / 2, size.height() / 2, 1500, 1200);
+    QPointer<ExtractDialog> d = new ExtractDialog(ExtractDialog::sourceOf(*s, 0), region, nullptr);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->show();
+    QCheckBox* lossless = nullptr;
+    for (QCheckBox* b : d->findChildren<QCheckBox*>())
+        if (b->text().contains("lossless")) lossless = b;
+    QVERIFY(lossless);
+    QTRY_VERIFY_WITH_TIMEOUT(lossless->toolTip().contains("overlap"), 30000);
+    QVERIFY(!lossless->isEnabled() && !lossless->isChecked());
+
+    QComboBox *format = nullptr, *tile = nullptr;
+    for (QComboBox* c : d->findChildren<QComboBox*>()) {
+        if (c->findData("svs") >= 0) format = c;
+        if (c->findData(1024) >= 0) tile = c;
+    }
+    QVERIFY(format && tile);
+    format->setCurrentIndex(format->findData("tiff"));
+    const QSize own(s->levels()[0].tileW, s->levels()[0].tileH);
+    if (!extract::tileFits("tiff", own)) {
+        QCOMPARE(tile->currentData().toInt(), 256);
+        auto* model = qobject_cast<QStandardItemModel*>(tile->model());
+        QVERIFY(model && !model->item(0)->isEnabled());
+    }
+
+    // Written (re-encoded), then checked: it opens, or the dialog says it
+    // doesn't (wsitools#277) and doesn't offer Open.
+    QTemporaryDir dir;
+    const QString out = dir.filePath("stitched.tif");
+    d->findChild<QLineEdit*>("output")->setText(QDir::toNativeSeparators(out));
+    d->findChild<QCheckBox*>("openWhenDone")->setChecked(false);
+    QPushButton* go = nullptr;
+    for (QPushButton* b : d->findChildren<QPushButton*>())
+        if (b->text() == "Extract") go = b;
+    QTRY_VERIFY_WITH_TIMEOUT(go->isEnabled(), 30000);
+    go->click();
+    auto* openBtn = d->findChild<QPushButton*>("open");
+    QTRY_VERIFY_WITH_TIMEOUT(openBtn->isVisible(), 120000);
+    const QString status = d->findChild<QLabel*>("status")->text();
+    if (Slide::open(out, &err)) {
+        QVERIFY(openBtn->isEnabled());
+    } else {
+        QVERIFY2(status.contains("can't read it back") && !openBtn->isEnabled(), qPrintable(status));
+        qInfo() << "as wsitools#277 says:" << status;
+    }
+    d->close();
+    QTRY_VERIFY(d.isNull());
     QSettings().remove("extract");
 }
 
