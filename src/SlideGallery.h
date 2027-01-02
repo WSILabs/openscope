@@ -73,6 +73,11 @@ public:
     // The card's name: the file or folder name, or for one series of a
     // folder of DICOM files, the slide's identifier or series description.
     QString displayName(const QString& path) const;
+    // The card is a plain picture's (no label; its thumbnail fills the card),
+    // once read.
+    bool isPicture(const QString& path) const;
+    // The card's thumbnail, once read (tests).
+    QImage thumbnail(const QString& path) const;
     // Marks the shown slide's card (empty: none).
     void setCurrent(const QString& slidePath);
     // The slide `step` cards from the shown one, in the listed (filtered)

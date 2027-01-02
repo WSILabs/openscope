@@ -169,7 +169,8 @@ enum Role {
     CurrentRole, // bool: the slide shown
     NameRole,    // QString: a DICOM series' own name, before telling duplicates apart
     IccRole,     // bool: the slide has an ICC profile
-    IndexRole    // SlideGallery::IndexState: finding where its tiles are
+    IndexRole,   // SlideGallery::IndexState: finding where its tiles are
+    PictureRole  // bool: a plain picture (no label): its thumbnail fills the card
 };
 enum State { Pending, Loaded, Failed };
 
@@ -179,6 +180,7 @@ constexpr int kCardW = kPad + kBox + kGap + kThumbW + kPad;
 constexpr int kCardH = kPad + kBox + 4 + kNameH + kPad;
 // Pictures are read at twice the box size, for high-DPI screens.
 constexpr int kReadLabel = 2 * kBox, kReadThumb = 2 * kThumbW;
+constexpr int kReadPicture = 2 * (kBox + kGap + kThumbW);
 
 QString normPath(const QString& p) {
     return p.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(p).absoluteFilePath());
@@ -216,7 +218,10 @@ public:
         p->drawRoundedRect(card, 5, 5);
 
         const QRectF labelBox(card.left() + kPad - 2, card.top() + kPad - 2, kBox, kBox);
-        const QRectF thumbBox(labelBox.right() + kGap, labelBox.top(), kThumbW, kBox);
+        // A picture has no label, and never will: its thumbnail takes both boxes.
+        const bool picture = idx.data(PictureRole).toBool();
+        const QRectF thumbBox = picture ? QRectF(labelBox.left(), labelBox.top(), kBox + kGap + kThumbW, kBox)
+                                        : QRectF(labelBox.right() + kGap, labelBox.top(), kThumbW, kBox);
         const int state = idx.data(StateRole).toInt();
         auto drawFit = [&](const QRectF& box, const QImage& img, const QString& empty) {
             p->setPen(Qt::NoPen);
@@ -233,7 +238,7 @@ public:
             }
         };
         const QString none = state == Pending ? QStringLiteral("…") : QString();
-        drawFit(labelBox, idx.data(LabelRole).value<QImage>(), state == Loaded ? QObject::tr("no label") : none);
+        if (!picture) drawFit(labelBox, idx.data(LabelRole).value<QImage>(), state == Loaded ? QObject::tr("no label") : none);
         drawFit(thumbBox, idx.data(ThumbRole).value<QImage>(),
                 state == Failed ? QObject::tr("can't open") : state == Loaded ? QObject::tr("no thumbnail") : none);
 
@@ -509,6 +514,7 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
         bool ok = false;
         bool icc = false;
         bool needsIndex = false;
+        bool picture = false;
         const QString key = autosave::slideKey(path);
         // The slide on screen is read as it is: its color management and
         // channels are already the view's. Any other is opened here.
@@ -526,8 +532,11 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
             ok = true;
             icc = !s->iccProfile().isEmpty();
             needsIndex = s->needsIndexing();  // reads nothing
-            if (!*cancel) label = uprightLabel(*s, kReadLabel);
-            if (!*cancel) thumb = s->isFluorescence() ? s->compositeImage(kReadThumb) : s->thumbnailImage(kReadThumb, cancel.get());
+            picture = s->isPlainImage();
+            if (!*cancel && !picture) label = uprightLabel(*s, kReadLabel);
+            if (!*cancel)
+                thumb = s->isFluorescence() ? s->compositeImage(kReadThumb)
+                                            : s->thumbnailImage(picture ? kReadPicture : kReadThumb, cancel.get());
             // Turned as the slide is shown (View > Rotate).
             const int rot = viewrotation::forSlide(key, s->defaultRotation());
             if (rot && !thumb.isNull()) thumb = thumb.transformed(QTransform().rotate(rot));
@@ -545,12 +554,13 @@ void SlideGallery::load(const QString& path, std::shared_ptr<const Slide> open) 
                                                   : QString();
             }
         }
-        QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name, icc, needsIndex] {
+        QMetaObject::invokeMethod(self, [self, cancel, path, ok, err, label, thumb, saved, name, icc, needsIndex, picture] {
             if (!self || *cancel) return;
             QStandardItem* item = self->m_items.value(path.toLower());
             if (!item) return;  // closed meanwhile
             item->setData(ok ? Loaded : Failed, StateRole);
             item->setData(label, LabelRole);
+            item->setData(picture, PictureRole);
             item->setData(thumb, ThumbRole);
             item->setData(icc, IccRole);
             // A reload doesn't undo what indexing has found since.
@@ -637,6 +647,16 @@ void SlideGallery::updateToolTip(QStandardItem* item) {
         lines << tr("Couldn't find where all its tiles are: the file may be damaged, or couldn't be read then. "
                     "Some tiles may not load; close and reopen it to try again.");
     item->setToolTip(lines.join(QLatin1Char('\n')));
+}
+
+bool SlideGallery::isPicture(const QString& path) const {
+    const QStandardItem* item = m_items.value(normPath(path).toLower());
+    return item && item->data(PictureRole).toBool();
+}
+
+QImage SlideGallery::thumbnail(const QString& path) const {
+    const QStandardItem* item = m_items.value(normPath(path).toLower());
+    return item ? item->data(ThumbRole).value<QImage>() : QImage();
 }
 
 SlideGallery::IndexState SlideGallery::indexState(const QString& slidePath) const {

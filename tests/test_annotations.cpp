@@ -800,6 +800,26 @@ void TestAnnotations::plainImages() {
     QCOMPARE(s->details().format, QString("JPEG image"));
     QVERIFY2(SlideInfoDialog(*s).text().contains("Resolution: none (the file says 72 dpi"), "a photo's dpi, said as such");
 
+    // Its gallery card: no label box, the thumbnail across the card.
+    {
+        SlideGallery g;
+        const QString slide = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");  // a slide's card, for comparison
+        g.addSlides(slide.isEmpty() ? QStringList{png, jpg} : QStringList{slide, png, jpg});
+        g.resize(400, 500);
+        QTRY_VERIFY_WITH_TIMEOUT(!g.thumbnail(png).isNull() && !g.thumbnail(jpg).isNull(), 10000);
+        QVERIFY(g.isPicture(png) && g.isPicture(jpg));
+        if (!slide.isEmpty()) {
+            QTRY_VERIFY_WITH_TIMEOUT(!g.thumbnail(slide).isNull(), 10000);
+            QVERIFY(!g.isPicture(slide));
+        }
+        QVERIFY2(g.thumbnail(png).width() > 320, "read for the whole card, not the thumbnail box");
+        if (qEnvironmentVariableIsSet("GALLERY_SNAP")) {
+            g.show();
+            QTest::qWait(300);
+            QVERIFY(g.grab().save(qEnvironmentVariable("GALLERY_SNAP")));
+        }
+    }
+
     // TIFF, through the Qt Image Formats module.
     QVERIFY2(QImageWriter::supportedImageFormats().contains("tiff"), "no TIFF plugin (qtimageformats) beside the tests");
     QVERIFY(ImageSource::plainSuffixes().contains("tif"));
