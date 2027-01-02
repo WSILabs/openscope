@@ -61,7 +61,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2022_64
-          modules: qtshadertools
+          modules: qtshadertools qtimageformats
           cache: true
 
       # pwsh, not bash: Git Bash's coreutils `link` would shadow MSVC's link.exe.
@@ -110,7 +110,7 @@ jobs:
           host: mac
           target: desktop
           arch: clang_64
-          modules: qtshadertools
+          modules: qtshadertools qtimageformats
           cache: true
 
       - name: Build
@@ -161,7 +161,7 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: qtshadertools
+          modules: qtshadertools qtimageformats
           cache: true
 
       - name: Build

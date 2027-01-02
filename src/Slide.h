@@ -1,4 +1,5 @@
-// Slide: an open whole-slide image, read through libwsireader (wsireader).
+// Slide: an open whole-slide image, read through libwsireader (wsireader),
+// or a plain picture (ImageSource) shown as a one-level slide.
 #pragma once
 
 #include <QByteArray>
@@ -14,6 +15,8 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+
+class ImageSource;
 
 struct LevelInfo {
     int width = 0, height = 0;    // level size in pixels
@@ -84,6 +87,9 @@ struct SlideDetails {
     std::vector<Associated> associated;
     QStringList files;  // the files the slide is read from, absolute
     int samples = 3, bits = 8;  // per pixel of the default plane: 3 x 8 RGB
+    // A plain picture (Slide::isPlainImage): the resolution its file states,
+    // in dots per inch (0: none), taken as its scale only when fine enough.
+    double fileDpi = 0;
 };
 
 class Slide {
@@ -114,6 +120,10 @@ public:
     Slide& operator=(const Slide&) = delete;
 
     const QString& path() const { return m_path; }
+    // A plain picture (PNG, JPEG, TIFF, ...), not a whole-slide image: one
+    // level from the file, with smaller copies made at open; no associated
+    // images.
+    bool isPlainImage() const { return m_image != nullptr; }
     const QVector<LevelInfo>& levels() const { return m_levels; }
     QSizeF size() const { return QSizeF(m_levels[0].width, m_levels[0].height); }
     // The level for the always-loaded backdrop and the navigator thumbnail:
@@ -253,6 +263,8 @@ private:
     std::vector<ChannelDisplay> m_display;
     ChannelCombine m_combine = ChannelCombine::Add;
     uint64_t m_handle = 0;  // wr_slide; 0 = none
+    std::unique_ptr<ImageSource> m_image;  // or this, for a plain picture
+    bool openImage(std::unique_ptr<ImageSource> image);
     QString m_path;
     QVector<LevelInfo> m_levels;
     double m_magnification = 0, m_mppX = 0, m_mppY = 0;

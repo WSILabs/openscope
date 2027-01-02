@@ -195,7 +195,13 @@ timestamps).
 
 It opens what libwsireader reads: Aperio SVS, Hamamatsu NDPI, Philips TIFF,
 OME-TIFF, Ventana BIF, Leica SCN, 3DHISTECH MIRAX (brightfield), Iris IFE, SZI,
-COG-WSI, generic tiled TIFF, DZI and DICOM WSI. A MIRAX slide is a `.mrxs` file
+COG-WSI, generic tiled TIFF, DZI and DICOM WSI. It also opens plain
+pictures (PNG, JPEG, TIFF, BMP, GIF, WebP) as one-level slides, with
+smaller copies made when it opens, so they can be annotated and measured
+like a slide; their scale counts only when the file's resolution is 1,000
+dpi or finer (the usual 72-600 dpi of photos and scans isn't a real one),
+and pictures over 600 megapixels are left to wsitools to make into a
+pyramid. A MIRAX slide is a `.mrxs` file
 and the folder of data beside it: open the `.mrxs`. A DICOM series is a folder: use File → Open Folder…
 (Ctrl+Shift+O), drop the folder on the window, or pass it as `slide`. BIF
 frames and bordered DZI/SZI tiles overlap; they're read through
@@ -407,7 +413,7 @@ once it's written; otherwise it's left alone and Open opens it. The dialog
 stays open until you close it, ready for another region or format; while
 another slide is shown it hides its outline and leaves out the annotations,
 and both return with its slide. A flat image
-is just written: OpenScope can't open JPEG, PNG or flat TIFF images. The work is
+opens as a one-level slide (no annotations go with it). The work is
 done by wsitools (WSILabs/wsitools), whose pinned release CMake downloads and
 puts beside the exe (set WSITOOLS_ROOT to use another build); the dialog's
 choices come from its `capabilities --json`, and it runs with JSON progress

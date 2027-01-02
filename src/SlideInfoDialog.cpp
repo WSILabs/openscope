@@ -90,8 +90,16 @@ SlideInfoDialog::SlideInfoDialog(const Slide& s, QWidget* parent) : QDialog(pare
     description.replace(QLatin1Char('|'), QStringLiteral(" | "));
     row(tr("Description"), description.simplified());
     row(tr("Size"), tr("%1 × %2 px").arg(loc.toString(int(s.size().width())), loc.toString(int(s.size().height()))));
-    row(tr("Magnification"), s.magnification() > 0 ? QStringLiteral("%1×").arg(s.magnification()) : tr("unknown"));
-    row(tr("Resolution"), s.mppX() > 0 ? tr("%1 × %2 µm/px").arg(s.mppX(), 0, 'f', 4).arg(s.mppY(), 0, 'f', 4) : tr("unknown"));
+    // A plain picture: no scanner, magnification, focal planes or levels;
+    // its resolution is the file's, a scale only when fine enough.
+    const bool picture = s.isPlainImage();
+    if (!picture) row(tr("Magnification"), s.magnification() > 0 ? QStringLiteral("%1×").arg(s.magnification()) : tr("unknown"));
+    if (s.mppX() > 0)
+        row(tr("Resolution"), tr("%1 × %2 µm/px").arg(s.mppX(), 0, 'f', 4).arg(s.mppY(), 0, 'f', 4));
+    else if (picture && d.fileDpi > 0)
+        row(tr("Resolution"), tr("none (the file says %1 dpi, a photo's or a scan's, not a scale)").arg(loc.toString(d.fileDpi, 'f', 0)));
+    else
+        row(tr("Resolution"), picture ? tr("none") : tr("unknown"));
     const int channelCount = s.isFluorescence() ? int(s.channels().size()) : 1;
     if (s.isFluorescence()) {
         const ChannelInfo& c0 = s.channels()[0];
@@ -99,16 +107,19 @@ SlideInfoDialog::SlideInfoDialog(const Slide& s, QWidget* parent) : QDialog(pare
         if (c0.bitsStored != c0.bits) bits += tr(" (%1 significant)").arg(c0.bitsStored);
         row(tr("Pixels"), tr("%n fluorescence channel(s), %1", nullptr, channelCount).arg(bits));
     } else {
-        row(tr("Pixels"), d.samples == 3 ? tr("RGB, %1 bits per sample").arg(d.bits) : tr("%1 × %2 bits").arg(d.samples).arg(d.bits));
+        row(tr("Pixels"), d.samples == 3   ? tr("RGB, %1 bits per sample").arg(d.bits)
+                          : d.samples == 4 ? tr("RGBA, %1 bits per sample").arg(d.bits)
+                          : d.samples == 1 ? tr("gray, %1 bits").arg(d.bits)
+                                           : tr("%1 × %2 bits").arg(d.samples).arg(d.bits));
     }
-    if (d.focalPlanes.size() > 1) {
+    if (!picture && d.focalPlanes.size() > 1) {
         const auto [lo, hi] = std::minmax_element(d.focalPlanes.begin(), d.focalPlanes.end());
         row(tr("Focal planes"), tr("%1, from %2 to %3 µm (shown: the nominal one, %4)")
                                     .arg(d.focalPlanes.size())
                                     .arg(*lo, 0, 'g', 4)
                                     .arg(*hi, 0, 'g', 4)
                                     .arg(d.nominalFocalPlane + 1));
-    } else {
+    } else if (!picture) {
         row(tr("Focal planes"), QStringLiteral("1"));
     }
     if (!d.levelCompression.isEmpty()) {
@@ -128,24 +139,27 @@ SlideInfoDialog::SlideInfoDialog(const Slide& s, QWidget* parent) : QDialog(pare
     }
     row(tr("ICC profile"), s.iccProfile().isEmpty() ? tr("none")
                                                     : loc.formattedDataSize(s.iccProfile().size()) + (s.colorManaged() ? tr(", applied") : QString()));
-    row(tr("Reader"), QStringLiteral("wsireader (libwsireader)"));
+    row(tr("Reader"), picture ? QStringLiteral("Qt (QImageReader)") : QStringLiteral("wsireader (libwsireader)"));
 
     const auto& levels = s.levels();
-    auto* table = makeTable({tr("Level"), tr("Size"), tr("Tile"), tr("Downsample"), tr("Resolution"), tr("Compression")}, int(levels.size()));
-    table->setObjectName("levels");
-    text << QString() << tr("Level\tSize\tTile\tDownsample\tResolution\tCompression");
-    for (int i = 0; i < int(levels.size()); ++i) {
-        const LevelInfo& l = levels[i];
-        const QStringList cells = {QString::number(i),
-                                   QStringLiteral("%1 × %2").arg(l.width).arg(l.height),
-                                   QStringLiteral("%1 × %2").arg(l.tileW).arg(l.tileH),
-                                   QString::number(l.downsample, 'f', 2),
-                                   s.mppX() > 0 ? tr("%1 µm/px").arg(s.mppX() * l.downsample, 0, 'f', 3) : QString(),
-                                   i < d.levelCompression.size() ? d.levelCompression[i] : QString()};
-        for (int c = 0; c < int(cells.size()); ++c) table->setItem(i, c, new QTableWidgetItem(cells[c]));
-        text << cells.join(QLatin1Char('\t'));
+    QTableWidget* table = nullptr;
+    if (!picture) {
+        table = makeTable({tr("Level"), tr("Size"), tr("Tile"), tr("Downsample"), tr("Resolution"), tr("Compression")}, int(levels.size()));
+        table->setObjectName("levels");
+        text << QString() << tr("Level\tSize\tTile\tDownsample\tResolution\tCompression");
+        for (int i = 0; i < int(levels.size()); ++i) {
+            const LevelInfo& l = levels[i];
+            const QStringList cells = {QString::number(i),
+                                       QStringLiteral("%1 × %2").arg(l.width).arg(l.height),
+                                       QStringLiteral("%1 × %2").arg(l.tileW).arg(l.tileH),
+                                       QString::number(l.downsample, 'f', 2),
+                                       s.mppX() > 0 ? tr("%1 µm/px").arg(s.mppX() * l.downsample, 0, 'f', 3) : QString(),
+                                       i < d.levelCompression.size() ? d.levelCompression[i] : QString()};
+            for (int c = 0; c < int(cells.size()); ++c) table->setItem(i, c, new QTableWidgetItem(cells[c]));
+            text << cells.join(QLatin1Char('\t'));
+        }
+        table->resizeColumnsToContents();
     }
-    table->resizeColumnsToContents();
 
     // A fluorescence slide's channels, with what the file says of each.
     QTableWidget* channels = nullptr;
@@ -178,7 +192,8 @@ SlideInfoDialog::SlideInfoDialog(const Slide& s, QWidget* parent) : QDialog(pare
     }
     auto* infoLayout = new QVBoxLayout(info);
     infoLayout->addLayout(form);
-    infoLayout->addWidget(table, 1);
+    if (table) infoLayout->addWidget(table, 1);
+    else infoLayout->addStretch(1);
     if (channels) infoLayout->addWidget(channels, 1);
 
     auto* tabs = new QTabWidget;

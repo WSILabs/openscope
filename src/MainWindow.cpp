@@ -62,6 +62,7 @@
 #include "PropertiesPanel.h"
 #include "ToolOptionsBar.h"
 #include "SlideInfoDialog.h"
+#include "ImageSource.h"
 #include "Slide.h"
 #include "TissueDialog.h"
 #include "ViewRotation.h"
@@ -1042,7 +1043,8 @@ void MainWindow::openDialog() {
     QString dir = m_view->slide() ? QFileInfo(m_view->slide()->path()).absolutePath() : QString();
     const QStringList paths = QFileDialog::getOpenFileNames(
         this, tr("Open Slides"), dir,
-        tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.mrxs *.dcm *.dzi *.szi *.iris);;All files (*)"));
+        tr("Whole-slide images (*.svs *.ndpi *.tif *.tiff *.bif *.scn *.mrxs *.dcm *.dzi *.szi *.iris);;Pictures (%1);;All files (*)")
+            .arg(QStringLiteral("*.") + ImageSource::plainSuffixes().join(QStringLiteral(" *."))));
     openPaths(paths);
 }
 

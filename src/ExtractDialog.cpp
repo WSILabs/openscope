@@ -757,10 +757,9 @@ void ExtractDialog::updateState() {
 
     // A flat image has no associated images and carries no shapes.
     m_withBox->setVisible(!isFlat);
-    // Only slides: OpenScope doesn't read plain JPEG, PNG or TIFF images.
-    m_openWhenDone->setEnabled(!isFlat);
-    m_openWhenDone->setToolTip(isFlat ? tr("OpenScope opens whole-slide images; it can't open a flat %1 yet.")
-                                            .arg(m_format->currentText())
+    // A flat image opens as a one-level slide (ImageSource).
+    m_openWhenDone->setEnabled(true);
+    m_openWhenDone->setToolTip(isFlat ? tr("Show the picture once it's written, as a one-level slide. Otherwise it's left as it is: Open shows it.")
                                       : tr("Show the new slide once it's written. Otherwise it's left as it is: Open shows it."));
     // The associated images the format can leave out can be unchecked; the
     // others go along whatever the box says, so it shows them checked.
@@ -996,17 +995,18 @@ void ExtractDialog::finished(bool ok, const QString& output, qint64 bytes, const
     QString text = tr("Wrote %1 (%2) in %3.").arg(QDir::toNativeSeparators(output), size, took);
     log(tr("Done in %1: %2 written, %3/s.").arg(took, loc.formattedDataSize(bytes), loc.formattedDataSize(ms > 0 ? bytes * 1000 / ms : bytes)));
     if (flat()) {
-        // A picture, not a slide: nothing to annotate or turn here, and
-        // OpenScope can't open it, unless its reader can after all.
+        // A picture: it opens as a one-level slide (no shapes go with it).
         m_carried.reset();
-        m_status->setText(text);
         QString err;
         const bool readable = Slide::open(output, &err) != nullptr;
+        if (!readable) log(tr("OpenScope can't open it: %1").arg(err));
+        m_status->setText(readable ? text : text + QLatin1Char(' ') + tr("But OpenScope can't open it (%1).").arg(err));
         m_open->setEnabled(readable);
-        m_open->setToolTip(readable ? QString() : tr("OpenScope opens whole-slide images; it can't open this one yet."));
+        m_open->setToolTip(readable ? QString() : tr("OpenScope can't open this picture: %1").arg(err));
         m_open->setVisible(true);
         m_show->setVisible(true);
         if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
+        if (readable && m_openWhenDone->isChecked()) emit openRequested(output);
         return;
     }
     // wsitools can write what it (and so OpenScope) can't read back
