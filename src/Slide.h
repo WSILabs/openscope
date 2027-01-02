@@ -87,6 +87,9 @@ struct SlideDetails {
     std::vector<Associated> associated;
     QStringList files;  // the files the slide is read from, absolute
     int samples = 3, bits = 8;  // per pixel of the default plane: 3 x 8 RGB
+    // A plain picture (Slide::isPlainImage): the resolution its file states,
+    // in dots per inch (0: none), taken as its scale only when fine enough.
+    double fileDpi = 0;
 };
 
 class Slide {

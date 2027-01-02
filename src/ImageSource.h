@@ -37,6 +37,8 @@ public:
     const QColorSpace& colorSpace() const { return m_colorSpace; }
     QString formatName() const { return m_format; }     // "PNG image", ...
     QString compression() const { return m_compression; }  // "PNG", "JPEG", ...
+    int samples() const { return m_samples; }  // 1 gray, 3 RGB, 4 RGBA (8 bits each)
+    double fileDpi() const { return m_dpi; }    // as the file states it; 0: none
     std::vector<std::pair<QString, QString>> properties() const { return m_properties; }
 
     // `rect` of `level` (in its pixels; clipped to it), RGBA8; in sRGB when
@@ -46,6 +48,8 @@ public:
 protected:
     std::vector<QImage> m_levels;
     double m_mppX = 0, m_mppY = 0;
+    double m_dpi = 0;
+    int m_samples = 3;
     QByteArray m_icc;
     QColorSpace m_colorSpace;
     QString m_format, m_compression;

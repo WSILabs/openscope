@@ -79,13 +79,20 @@ std::unique_ptr<ImageSource> ImageSource::openPlain(const QString& path, QString
     s->m_mppX = micronsPerPixel(img.dotsPerMeterX());
     s->m_mppY = micronsPerPixel(img.dotsPerMeterY());
     if (!s->m_mppX || !s->m_mppY) s->m_mppX = s->m_mppY = 0;
+    if (img.dotsPerMeterX() > 0) s->m_dpi = img.dotsPerMeterX() * 0.0254;
     s->m_compression = compressionOf(format);
     s->m_format = QObject::tr("%1 image").arg(format == "jpeg" ? QStringLiteral("JPEG") : QString::fromLatin1(format).toUpper());
     s->m_properties = std::move(text);
     // Kept compactly: gray as gray, no alpha channel unless it has one.
-    if (img.hasAlphaChannel()) img.convertTo(QImage::Format_RGBA8888);
-    else if (img.isGrayscale()) img.convertTo(QImage::Format_Grayscale8);
-    else img.convertTo(QImage::Format_RGB888);
+    if (img.hasAlphaChannel()) {
+        img.convertTo(QImage::Format_RGBA8888);
+        s->m_samples = 4;
+    } else if (img.isGrayscale()) {
+        img.convertTo(QImage::Format_Grayscale8);
+        s->m_samples = 1;
+    } else {
+        img.convertTo(QImage::Format_RGB888);
+    }
     s->buildLevels(std::move(img));
     return s;
 }

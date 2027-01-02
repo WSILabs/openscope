@@ -776,6 +776,16 @@ void TestAnnotations::plainImages() {
     QCOMPARE(d.files, QStringList{QFileInfo(png).absoluteFilePath()});
     QVERIFY(s->indexLevels());
     QVERIFY(!s->needsIndexing());
+    {
+        // Slide Info: the picture as it is, not the copies made to show it.
+        SlideInfoDialog dlg(*s);
+        QVERIFY(!dlg.findChild<QTableWidget*>("levels"));
+        QVERIFY(!dlg.text().contains("Magnification") && !dlg.text().contains("Focal planes"));
+        QVERIFY2(dlg.text().contains("Resolution: 4.0000 × 4.0000 µm/px"), qPrintable(dlg.text()));
+        QVERIFY(dlg.text().contains("Compression: PNG"));
+        QVERIFY(dlg.text().contains("Pixels: RGB, 8 bits per sample"));
+        QVERIFY(dlg.text().contains("Reader: Qt"));
+    }
 
     // A photo's 72 dpi isn't a scale.
     QImage photo = src.copy(0, 0, 400, 300);
@@ -788,6 +798,7 @@ void TestAnnotations::plainImages() {
     QCOMPARE(s->levels().size(), 1);
     QCOMPARE(s->mppX(), 0.0);
     QCOMPARE(s->details().format, QString("JPEG image"));
+    QVERIFY2(SlideInfoDialog(*s).text().contains("Resolution: none (the file says 72 dpi"), "a photo's dpi, said as such");
 
     // TIFF, through the Qt Image Formats module.
     QVERIFY2(QImageWriter::supportedImageFormats().contains("tiff"), "no TIFF plugin (qtimageformats) beside the tests");

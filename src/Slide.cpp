@@ -301,8 +301,10 @@ SlideDetails Slide::details() const {
     if (m_image) {
         d.format = m_image->formatName();
         d.properties = m_image->properties();
-        for (int i = 0; i < m_levels.size(); ++i) d.levelCompression << (i == 0 ? m_image->compression() : QObject::tr("made at open"));
+        d.levelCompression << m_image->compression();  // one level: the file's
         d.files << QFileInfo(m_path).absoluteFilePath();
+        d.samples = m_image->samples();
+        d.fileDpi = m_image->fileDpi();
         return d;
     }
     d.format = formatName(m_format);
