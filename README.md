@@ -282,7 +282,9 @@ corner triangle has versions: press and hold or right-click it to pick one,
 or press its key again to cycle through them. Esc cancels a shape in
 progress, then clears the selection, then goes back to Select / Pan (also
 the first item on the slide's right-click menu; the second is the tool used
-last before the current one, with its key). Click
+last before the current one, with its key). The toolbar is as you left it
+next time: the tool in use, the version each button shows and the tools
+used last (Extract Region goes back to Select / Pan). Click
 selects: a point or line before an area, an area's border before another
 area's inside, and the smallest of the areas it's inside, so a shape under
 a bigger one can still be picked; clicking again in the same spot picks the

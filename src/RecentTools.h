@@ -28,6 +28,9 @@ public:
         return none;
     }
 
+    // Newest first (to save it).
+    const std::vector<Tool>& list() const { return m_list; }
+
 private:
     Tool m_select;
     size_t m_keep;

@@ -68,6 +68,7 @@
 
 #include <QCheckBox>
 #include <QTextBrowser>
+#include <QMenu>
 #include <QToolButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -142,6 +143,7 @@ private slots:
     void galleryUsesOpenSlide();
     void openInBackground();
     void convertSlide();
+    void toolbarState();
     void indexInBackground();
     void indexCacheOnDisk();
     void galleryPreIndex();
@@ -3417,6 +3419,7 @@ struct TestSettings {
         QSettings st;
         st.remove("toolOptions");
         st.remove("annotations/brushSize");
+        st.remove("tools");
     }
 };
 
@@ -3996,6 +3999,55 @@ void TestAnnotations::galleryUsesOpenSlide() {
     QTRY_VERIFY_WITH_TIMEOUT(!cardOf(other).isNull(), 30000);
     QCOMPARE(Slide::openCount(), before + 1);
     QCOMPARE(cardOf(other).size(), cardOf(gallery).size());
+}
+
+// The annotation toolbar is as it was left: the tool in use, the version
+// each flyout shows, the recent tools; Esc back to Select / Pan counts.
+void TestAnnotations::toolbarState() {
+    const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
+    if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE (the tools are off without a slide)");
+    TestSettings settings;
+    auto act = [](MainWindow& w, const QString& name) -> QAction* {
+        for (QAction* a : w.findChildren<QAction*>())
+            if (a->data().toString() == name && a->actionGroup()) return a;
+        return nullptr;
+    };
+    auto button = [](MainWindow& w, const QString& name) -> QToolButton* {
+        for (QToolButton* b : w.findChildren<QToolButton*>())
+            if (b->menu() && b->defaultAction() && b->menu()->actions().contains(b->defaultAction()))
+                for (QAction* a : b->menu()->actions())
+                    if (a->data().toString() == name) return b;
+        return nullptr;
+    };
+    {
+        MainWindow w;
+        w.setAutosave(false);
+        QCOMPARE(w.tool()->mode(), AnnotationTool::Select);  // nothing kept yet
+        QVERIFY(w.openSlideNow(path));
+        QVERIFY(act(w, "Ellipse"));
+        act(w, "Ellipse")->trigger();
+        act(w, "Square (Subtract)")->trigger();
+        QCOMPARE(w.tool()->mode(), AnnotationTool::Square);
+    }
+    {
+        MainWindow w;
+        w.setAutosave(false);
+        QCOMPARE(w.tool()->mode(), AnnotationTool::Square);
+        QVERIFY(w.tool()->subtract());
+        QVERIFY(act(w, "Square (Subtract)")->isChecked());
+        QCOMPARE(button(w, "Square")->defaultAction()->data().toString(), QString("Square (Subtract)"));
+        QCOMPARE(button(w, "Circle")->defaultAction()->data().toString(), QString("Ellipse"));
+        QCOMPARE(button(w, "Brush")->defaultAction()->data().toString(), QString("Brush"));  // untouched
+        QCOMPARE(QSettings().value("tools/recent").toStringList(), (QStringList{"Square (Subtract)", "Ellipse"}));
+        // Esc (the tool drops back to Select / Pan).
+        w.tool()->setMode(AnnotationTool::Select);
+    }
+    {
+        MainWindow w;
+        w.setAutosave(false);
+        QCOMPARE(w.tool()->mode(), AnnotationTool::Select);
+        QCOMPARE(button(w, "Square")->defaultAction()->data().toString(), QString("Square (Subtract)"));
+    }
 }
 
 // File > Open, the recent slides, a drop: the slide opens off the GUI
