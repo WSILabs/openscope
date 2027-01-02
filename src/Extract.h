@@ -75,6 +75,10 @@ QStringList flatFormats();
 // without --lossless; never a flat image).
 struct Job;
 bool hasDryRun(const Job& j);
+// Whether tiles of `tile` px can go into `container` as they are: the
+// TIFF-based ones (SVS, TIFF, OME-TIFF, COG-WSI, BIF) need multiples of 16
+// (an MRXS's are 340 x 256; wsitools writes them anyway, wsitools#278).
+bool tileFits(const QString& container, QSize tile);
 
 // The target that writes the same kind of file as `sourceFormat` ("svs" for
 // "svs", "tiff" for "generic-tiff", ...), or "" when wsitools has no writer
@@ -105,6 +109,11 @@ struct Job {
     QString icc;              // --icc: "embed" (wsitools' default, not passed), "apply", "ignore"
     QString description;      // --description; "" for none
     bool force = false;       // overwrite
+    // Convert Slide: the whole slide (rect is all of it). With lossless,
+    // a plain convert (no --rect, no --lossless): every level's tiles are
+    // copied as they are, where a whole-slide crop would re-encode the
+    // smaller levels.
+    bool wholeSlide = false;
 };
 QStringList arguments(const Job& j);
 // `convert ... --dry-run --json` for the job (hasDryRun): what it would

@@ -24,6 +24,7 @@
 #include <QRadioButton>
 #include <QSettings>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QTime>
 #include <QTimer>
 #include <QToolButton>
@@ -440,6 +441,41 @@ void ExtractDialog::ready() {
     // Lossless by default when it's possible: nothing is re-encoded.
     m_lossless->setChecked(losslessPossible());
     updateState();
+    probeLossless();
+}
+
+void ExtractDialog::probeLossless() {
+    const extract::Container* tiff = m_caps.find(QStringLiteral("tiff"));
+    const QSize t = sourceTile();
+    if (!m_queryError.isEmpty() || !tiff || !tiff->losslessFrom.contains(m_info.codec) || t.isEmpty()) return;
+    // One tile in the middle (a corner may be empty glass, or no tile).
+    const QRect one = extract::snapToTiles(QRect(m_src.size.width() / 2, m_src.size.height() / 2, 1, 1), t, m_src.size);
+    extract::Job j;
+    j.input = m_src.path;
+    j.output = QDir::temp().filePath(QStringLiteral("openscope-probe.tif"));
+    j.rect = one;
+    j.container = QStringLiteral("tiff");
+    j.lossless = true;
+    auto* p = new QProcess(this);
+    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus) {
+        p->deleteLater();
+        if (code == 0) return;
+        for (const QByteArray& line : p->readAllStandardError().split('\n')) {
+            const extract::Event e = extract::parseEvent(line);
+            // A usage error would be OpenScope's mistake, not the slide's.
+            if (e.kind != extract::Event::Error || e.code == QLatin1String("usage")) continue;
+            QString why = e.message;
+            why.replace(QDir::fromNativeSeparators(m_src.path), QFileInfo(m_src.path).fileName());
+            why.replace(QDir::toNativeSeparators(m_src.path), QFileInfo(m_src.path).fileName());
+            m_losslessRefused = why;
+        }
+        if (m_losslessRefused.isEmpty()) return;
+        log(tr("No lossless copy: %1").arg(m_losslessRefused));
+        m_lossless->setChecked(false);
+        updateState();
+    });
+    p->start(extract::toolPath(), extract::dryRunArguments(j));
+    p->closeWriteChannel();
 }
 
 void ExtractDialog::fillCodecs() {
@@ -495,6 +531,7 @@ extract::Job ExtractDialog::job() const {
     j.output = QDir::fromNativeSeparators(m_output->text().trimmed());
     j.rect = requested();
     j.factor = factor();
+    j.wholeSlide = m_mode == Mode::WholeSlide;
     j.container = m_format->currentData().toString();
     j.lossless = m_lossless->isEnabled() && m_lossless->isChecked();
     j.codec = m_codec->isEnabled() ? m_codec->currentData().toString() : QString();
@@ -571,8 +608,8 @@ QSize ExtractDialog::sourceTile() const { return m_info.tile.isEmpty() ? m_src.t
 
 bool ExtractDialog::losslessPossible() const {
     const extract::Container* c = m_caps.find(m_format->currentData().toString());
-    return c && factor() == 1 && !m_info.codec.isEmpty() && c->losslessFrom.contains(m_info.codec) &&
-           (c->fixedTileSize || m_tile->currentData().toInt() == 0) &&
+    return c && factor() == 1 && !m_info.codec.isEmpty() && c->losslessFrom.contains(m_info.codec) && m_losslessRefused.isEmpty() &&
+           extract::tileFits(c->name, sourceTile()) && (c->fixedTileSize || m_tile->currentData().toInt() == 0) &&
            (!c->losslessTileSize || sourceTile() == QSize(c->losslessTileSize, c->losslessTileSize));
 }
 
@@ -581,7 +618,13 @@ QString ExtractDialog::losslessBlocked() const {
     if (!c || m_info.codec.isEmpty()) return QString();
     if (!c->losslessFrom.contains(m_info.codec))
         return tr("%1 can't hold this slide's %2 tiles as they are, so they're re-encoded.").arg(m_format->currentText(), m_info.codec.toUpper());
+    if (!m_losslessRefused.isEmpty()) return tr("wsitools can't copy this slide's tiles: %1").arg(m_losslessRefused);
     const QSize t = sourceTile();
+    if (!extract::tileFits(c->name, t))
+        return tr("This slide's tiles are %1 × %2 px; %3 needs multiples of 16, so they're re-encoded.")
+            .arg(t.width())
+            .arg(t.height())
+            .arg(m_format->currentText());
     if (c->losslessTileSize && t != QSize(c->losslessTileSize, c->losslessTileSize))
         return tr("%1 takes only %2 px tiles, and this slide's are %3 × %4 px, so they're re-encoded.")
             .arg(m_format->currentText())
@@ -639,13 +682,30 @@ void ExtractDialog::updateState() {
         m_tileForced = false;
         m_tile->setCurrentIndex(m_tileBefore);
     }
-    m_tile->setToolTip(fixedTile ? tr("%1 always uses %2 px tiles.").arg(targetName).arg(fixedTile) : QString());
+    // The slide's own size where the format can't take it (an MRXS's 340 px
+    // into a TIFF): not offered; 256 instead.
+    const bool ownFits = isFlat || extract::tileFits(container, sourceTile());
+    if (auto* model = qobject_cast<QStandardItemModel*>(m_tile->model())) {
+        if (QStandardItem* own = model->item(0)) own->setEnabled(ownFits);
+    }
+    if (!ownFits && m_tile->currentData().toInt() == 0) {
+        const QSignalBlocker b(m_tile);
+        m_tile->setCurrentIndex(m_tile->findData(256));
+    }
+    m_tile->setToolTip(fixedTile ? tr("%1 always uses %2 px tiles.").arg(targetName).arg(fixedTile)
+                       : !ownFits ? tr("This slide's tiles (%1 × %2 px) aren't a size %3 allows (multiples of 16).")
+                                        .arg(sourceTile().width())
+                                        .arg(sourceTile().height())
+                                        .arg(targetName)
+                                  : QString());
     const bool losslessOk = losslessPossible();
     m_lossless->setEnabled(losslessOk && !busy);
     const QString whyNot = losslessOk ? QString() : losslessBlocked();
-    m_lossless->setToolTip(whyNot.isEmpty() ? tr("Keeps the original compressed tiles, untouched. The region grows to the slide's tile "
-                                                 "grid; the outline on the slide shows what will be written.")
-                                            : whyNot);
+    const QString losslessTip = m_mode == Mode::WholeSlide
+                                    ? tr("Copies every level's compressed tiles as they are: nothing is re-encoded.")
+                                    : tr("Keeps the original compressed tiles, untouched. The region grows to the slide's tile "
+                                         "grid; the outline on the slide shows what will be written.");
+    m_lossless->setToolTip(whyNot.isEmpty() ? losslessTip : whyNot);
     const bool lossless = losslessOk && m_lossless->isChecked();
     // A flat image has no codec or tiles to choose; JPEG has a quality.
     m_codec->setEnabled(!isFlat && !lossless && !busy);
@@ -862,6 +922,7 @@ void ExtractDialog::start() {
     st.setValue("extract/annotations", m_withAnnotations->isChecked());
 
     m_lastOutput.clear();
+    m_status->setStyleSheet(QString());
     m_open->setVisible(false);
     m_show->setVisible(false);
     // The estimate's uncompressed size, when it was for this job: the
@@ -941,6 +1002,24 @@ void ExtractDialog::finished(bool ok, const QString& output, qint64 bytes, const
         const bool readable = Slide::open(output, &err) != nullptr;
         m_open->setEnabled(readable);
         m_open->setToolTip(readable ? QString() : tr("OpenScope opens whole-slide images; it can't open this one yet."));
+        m_open->setVisible(true);
+        m_show->setVisible(true);
+        if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));
+        return;
+    }
+    // wsitools can write what it (and so OpenScope) can't read back
+    // (wsitools#277): say so, rather than offer to open it. A folder (DICOM,
+    // DZI's tiles) is left to Open.
+    QString readErr;
+    const bool readable = QFileInfo(output).isDir() || Slide::open(output, &readErr) != nullptr;
+    if (!readable) {
+        m_carried.reset();
+        log(tr("OpenScope can't read it back: %1").arg(readErr));
+        m_status->setText(text + QLatin1Char(' ') +
+                          tr("But OpenScope can't read it back (%1). That's a wsitools problem; another format or size may work.").arg(readErr));
+        m_status->setStyleSheet(QStringLiteral("color: #c0392b;"));
+        m_open->setEnabled(false);
+        m_open->setToolTip(tr("OpenScope can't read this file."));
         m_open->setVisible(true);
         m_show->setVisible(true);
         if (!m_outputEdited) m_output->setText(QDir::toNativeSeparators(extract::defaultOutput(m_src.path, m_format->currentData().toString())));

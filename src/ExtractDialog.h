@@ -95,6 +95,11 @@ private:
     // and locked, and given back when another format is picked.
     bool m_tileForced = false;
     int m_tileBefore = 0;
+    // Whether wsitools can copy this slide's tiles at all: a one-tile
+    // lossless crop's dry run, when the dialog opens. A stitched scan (MRXS,
+    // BIF: its tiles overlap) can't; nothing else says so (wsitools#279).
+    void probeLossless();
+    QString m_losslessRefused;  // wsitools' reason; "" when it can (or not asked)
     void browse();
     void start();
     void finished(bool ok, const QString& output, qint64 bytes, const QString& error, const QString& code);

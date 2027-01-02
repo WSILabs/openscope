@@ -137,8 +137,21 @@ bool isFlat(const QString& container) { return container.startsWith(QLatin1Strin
 
 QStringList flatFormats() { return {QStringLiteral("flat-jpeg"), QStringLiteral("flat-png"), QStringLiteral("flat-tiff")}; }
 
+bool tileFits(const QString& container, QSize tile) {
+    static const QStringList tiff = {QStringLiteral("svs"), QStringLiteral("tiff"), QStringLiteral("ome-tiff"), QStringLiteral("cog-wsi"),
+                                     QStringLiteral("bif")};
+    if (!tiff.contains(container) || tile.isEmpty()) return true;
+    return tile.width() % 16 == 0 && tile.height() % 16 == 0;
+}
+
 bool hasDryRun(const Job& j) {
     if (isFlat(j.container)) return false;
+    if (j.wholeSlide && j.lossless && j.factor == 1) {
+        // A plain convert: reported for these.
+        static const QStringList plain = {QStringLiteral("svs"), QStringLiteral("tiff"), QStringLiteral("ome-tiff"), QStringLiteral("cog-wsi"),
+                                          QStringLiteral("dicom")};
+        return plain.contains(j.container);
+    }
     if (j.container == QLatin1String("dzi") || j.container == QLatin1String("szi")) return false;
     if (j.container == QLatin1String("ife")) return j.lossless && j.factor == 1;
     return true;
@@ -228,8 +241,12 @@ QStringList commandArguments(const Job& j) {
         a << QStringLiteral("-o") << QDir::toNativeSeparators(j.output) << QDir::toNativeSeparators(j.input);
         return a;
     }
-    a << QStringLiteral("convert") << QStringLiteral("--to") << j.container << QStringLiteral("--rect") << rectArg(j.rect);
-    if (j.lossless && j.factor == 1) {
+    const bool copyAll = j.wholeSlide && j.lossless && j.factor == 1;
+    a << QStringLiteral("convert") << QStringLiteral("--to") << j.container;
+    if (!copyAll) a << QStringLiteral("--rect") << rectArg(j.rect);
+    if (copyAll) {
+        // No transform and no codec: wsitools copies every level's tiles.
+    } else if (j.lossless && j.factor == 1) {
         a << QStringLiteral("--lossless");
     } else {
         if (j.factor > 1) a << QStringLiteral("--factor") << QString::number(j.factor);
