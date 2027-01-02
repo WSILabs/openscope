@@ -5020,7 +5020,9 @@ void TestAnnotations::extractDialog() {
     // A flat JPEG: no codec, tiles, associated images, shapes, description
     // or estimate; a quality.
     const int jpeg = format->findData("flat-jpeg");
-    QVERIFY(jpeg >= 0);
+    QCOMPARE(jpeg, 0);  // the flat images first, then a separator and the slide formats
+    QCOMPARE(format->findData("flat-tiff"), 2);
+    QVERIFY(format->itemData(3).isNull() && format->itemText(3).isEmpty());
     format->setCurrentIndex(jpeg);
     QVERIFY(!annotations->isVisibleTo(d) && !description->isEnabled());  // Include is hidden
     QCOMPARE(estimate->text(), QString("—"));

@@ -419,17 +419,18 @@ void ExtractDialog::ready() {
     {
         const QSignalBlocker block(m_format);
         m_format->clear();
-        for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
-        // Flat images, after the slide formats: one picture, no pyramid.
-        if (m_mode == Mode::Region && m_format->count() && m_caps.commands.contains(QLatin1String("region"))) {
-            m_format->insertSeparator(m_format->count());
+        // Flat images first (one picture, no pyramid), then the slide formats.
+        if (m_mode == Mode::Region && !m_caps.containers.empty() && m_caps.commands.contains(QLatin1String("region"))) {
             for (const QString& f : extract::flatFormats()) m_format->addItem(extract::containerLabel(f), f);
+            m_format->insertSeparator(m_format->count());
         }
+        for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
         // The slide's own kind when wsitools writes it, else the last one used, else SVS.
         QString want = extract::sameFormatTarget(m_info.format);
         if (want.isEmpty() || !m_caps.find(want)) want = QSettings().value("extract/format", QStringLiteral("svs")).toString();
         const int i = m_format->findData(want);
-        m_format->setCurrentIndex(i >= 0 ? i : 0);
+        // Else the first slide format (not a flat image).
+        m_format->setCurrentIndex(i >= 0 ? i : m_caps.containers.empty() ? 0 : m_format->findData(m_caps.containers.front().name));
     }
     fillCodecs();
     fillAssociated();
