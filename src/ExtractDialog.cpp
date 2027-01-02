@@ -419,17 +419,18 @@ void ExtractDialog::ready() {
     {
         const QSignalBlocker block(m_format);
         m_format->clear();
-        for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
-        // Flat images, after the slide formats: one picture, no pyramid.
-        if (m_mode == Mode::Region && m_format->count() && m_caps.commands.contains(QLatin1String("region"))) {
-            m_format->insertSeparator(m_format->count());
+        // Flat images first (one picture, no pyramid), then the slide formats.
+        if (m_mode == Mode::Region && !m_caps.containers.empty() && m_caps.commands.contains(QLatin1String("region"))) {
             for (const QString& f : extract::flatFormats()) m_format->addItem(extract::containerLabel(f), f);
+            m_format->insertSeparator(m_format->count());
         }
+        for (const extract::Container& c : m_caps.containers) m_format->addItem(extract::containerLabel(c.name), c.name);
         // The slide's own kind when wsitools writes it, else the last one used, else SVS.
         QString want = extract::sameFormatTarget(m_info.format);
         if (want.isEmpty() || !m_caps.find(want)) want = QSettings().value("extract/format", QStringLiteral("svs")).toString();
         const int i = m_format->findData(want);
-        m_format->setCurrentIndex(i >= 0 ? i : 0);
+        // Else the first slide format (not a flat image).
+        m_format->setCurrentIndex(i >= 0 ? i : m_caps.containers.empty() ? 0 : m_format->findData(m_caps.containers.front().name));
     }
     fillCodecs();
     fillAssociated();
@@ -837,6 +838,19 @@ void ExtractDialog::updateState() {
     if (!blocked && isFlat && raw > 4.0 * (1 << 30))
         notes << tr("A flat image this large (%1 decoded) is built in memory; wsitools will refuse it if it doesn't fit.")
                      .arg(QLocale().formattedDataSize(qint64(raw)));
+    // PNG and flat TIFF are deflated on one core (wsitools#282): slow for a
+    // big image, with no progress to show. Rough rates, from one laptop
+    // (a 79 Mpx region: PNG 49 s, TIFF 33 s, JPEG 3 s).
+    if (!blocked && (container == QLatin1String("flat-png") || container == QLatin1String("flat-tiff"))) {
+        const double mpx = double(out.width()) * out.height() / 1e6;
+        const double secs = mpx / (container == QLatin1String("flat-png") ? 1.6 : 2.4);
+        if (secs >= 10)
+            notes << tr("A %1 this size (%2 megapixels) is slow to write: roughly %3 here, with no progress shown "
+                        "(wsitools compresses it on one core, wsitools#282). A JPEG image takes seconds.")
+                         .arg(container == QLatin1String("flat-png") ? tr("PNG") : tr("flat TIFF"))
+                         .arg(QLocale().toString(mpx, 'f', 0))
+                         .arg(extract::durationText(qint64(secs * 1000)));
+    }
     // What the dry run found wsitools would refuse, before anything is written.
     if (!blocked && estimateFailed) {
         const bool refused = m_estimateCode == QLatin1String("usage") || m_estimateCode == QLatin1String("unsupported_operation");
@@ -954,6 +968,9 @@ void ExtractDialog::showProgress() {
     QString what;
     if (!m_started) {
         what = tr("Starting wsitools…");
+    } else if (m_phase.isEmpty() && flat()) {
+        // region reports only its start and end (wsitools#282).
+        what = tr("Writing the image… (wsitools reports no progress for this)");
     } else if (m_phase.isEmpty()) {
         what = tr("Reading the slide…");
     } else {

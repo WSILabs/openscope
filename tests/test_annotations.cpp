@@ -5020,11 +5020,28 @@ void TestAnnotations::extractDialog() {
     // A flat JPEG: no codec, tiles, associated images, shapes, description
     // or estimate; a quality.
     const int jpeg = format->findData("flat-jpeg");
-    QVERIFY(jpeg >= 0);
+    QCOMPARE(jpeg, 0);  // the flat images first, then a separator and the slide formats
+    QCOMPARE(format->findData("flat-tiff"), 2);
+    QVERIFY(format->itemData(3).isNull() && format->itemText(3).isEmpty());
     format->setCurrentIndex(jpeg);
     QVERIFY(!annotations->isVisibleTo(d) && !description->isEnabled());  // Include is hidden
     QCOMPARE(estimate->text(), QString("—"));
     QTRY_VERIFY(extractBtn->isEnabled());
+    {
+        // A big PNG: a note that it's slow (wsitools#282); a JPEG, none.
+        QLabel* note = nullptr;
+        for (QLabel* l : d->findChildren<QLabel*>())
+            if (l->wordWrap() && l->text().contains("slow to write")) note = l;
+        QVERIFY(!note || !note->isVisible());
+        d->setRegion(QRect(0, 0, 20000, 20000));
+        format->setCurrentIndex(format->findData("flat-png"));
+        for (QLabel* l : d->findChildren<QLabel*>())
+            if (l->text().contains("slow to write")) note = l;
+        QVERIFY(note && note->isVisible());
+        QVERIFY(note->text().contains("PNG") && note->text().contains("wsitools#282"));
+        format->setCurrentIndex(jpeg);
+        QVERIFY(!note->text().contains("slow to write") || !note->isVisible());
+    }
     if (qEnvironmentVariableIsSet("EXTRACT_DIALOG_SNAP"))
         QVERIFY(d->grab().save(QString(qEnvironmentVariable("EXTRACT_DIALOG_SNAP")).replace(".png", "-jpeg.png")));
     format->setCurrentIndex(format->findData("svs"));
