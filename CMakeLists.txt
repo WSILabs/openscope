@@ -67,6 +67,7 @@ qt_add_library(openscope_core STATIC
     src/ChannelProbe.cpp src/ChannelProbe.h
     src/GpuMemory.cpp src/GpuMemory.h
     src/Slide.cpp src/Slide.h
+    src/ImageSource.cpp src/ImageSource.h
     src/SlideGallery.cpp src/SlideGallery.h
     src/SlideLayerPainter.cpp src/SlideLayerPainter.h
     src/SlideView.cpp src/SlideView.h

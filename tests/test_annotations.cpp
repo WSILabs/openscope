@@ -12,6 +12,7 @@
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QPlainTextEdit>
+#include <QImageWriter>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QSet>
@@ -53,6 +54,7 @@
 #include "Geometry.h"
 #include "Operations.h"
 #include "RecentTools.h"
+#include "ImageSource.h"
 #include "Slide.h"
 #include "SlideGallery.h"
 #include "MainWindow.h"
@@ -186,6 +188,7 @@ private slots:
     void geometryBooleans();
     void recentTools();
     void slideInfo();
+    void plainImages();
     void geometryOffsetSimplify();
     void operationsCombine();
     void operationsShape();
@@ -734,6 +737,78 @@ void TestAnnotations::recentTools() {
 }
 
 // Slide Info: what the file says, in the dialog's tabs and as text.
+// A plain picture opens as a one-level slide, with smaller copies made at
+// open: its pixels, white outside it, a scale only when the file's is a real
+// one, no associated images.
+void TestAnnotations::plainImages() {
+    QTemporaryDir dir;
+    QImage src(1500, 900, QImage::Format_RGB888);
+    for (int y = 0; y < src.height(); ++y)
+        for (int x = 0; x < src.width(); ++x) src.setPixelColor(x, y, QColor(x % 256, y % 256, (x / 7 + y / 5) % 256));
+    src.setDotsPerMeterX(250000);  // 4 µm a pixel: a microscope export's
+    src.setDotsPerMeterY(250000);
+    const QString png = dir.filePath("export.png");
+    QVERIFY(src.save(png));
+    QString err;
+    std::unique_ptr<Slide> s = Slide::open(png, &err);
+    QVERIFY2(s, qPrintable(err));
+    QVERIFY(s->isPlainImage());
+    QCOMPARE(s->levels().size(), 3);  // 1500, 750, 375
+    QCOMPARE(s->levels()[1].width, 750);
+    QCOMPARE(s->levels()[2].height, 225);
+    QCOMPARE(s->levels()[1].downsample, 2.0);
+    QCOMPARE(s->mppX(), 4.0);
+    // A tile: its pixels; the last one in a row is cut at the edge.
+    const QImage t = s->decodeTile(0, 1, 0);
+    QCOMPARE(t.size(), QSize(512, 512));
+    QCOMPARE(t.pixelColor(10, 20), src.pixelColor(522, 20));
+    QCOMPARE(s->decodeTile(0, 2, 1).size(), QSize(1500 - 1024, 900 - 512));
+    // A region partly outside: white there.
+    const QImage r = s->readRegion(0, QRect(1400, 800, 200, 200));
+    QCOMPARE(r.size(), QSize(200, 200));
+    QCOMPARE(r.pixelColor(50, 50), src.pixelColor(1450, 850));
+    QCOMPARE(r.pixelColor(150, 150), QColor(Qt::white));
+    QCOMPARE(s->thumbnailImage(256).width(), 256);  // from the 750 px copy
+    QVERIFY(s->associatedImage("label", 512).isNull());
+    const SlideDetails d = s->details();
+    QCOMPARE(d.format, QString("PNG image"));
+    QCOMPARE(d.levelCompression.first(), QString("PNG"));
+    QCOMPARE(d.files, QStringList{QFileInfo(png).absoluteFilePath()});
+    QVERIFY(s->indexLevels());
+    QVERIFY(!s->needsIndexing());
+
+    // A photo's 72 dpi isn't a scale.
+    QImage photo = src.copy(0, 0, 400, 300);
+    photo.setDotsPerMeterX(2835);
+    photo.setDotsPerMeterY(2835);
+    const QString jpg = dir.filePath("photo.jpg");
+    QVERIFY(photo.save(jpg, "JPEG", 90));
+    s = Slide::open(jpg, &err);
+    QVERIFY2(s, qPrintable(err));
+    QCOMPARE(s->levels().size(), 1);
+    QCOMPARE(s->mppX(), 0.0);
+    QCOMPARE(s->details().format, QString("JPEG image"));
+
+    // TIFF, through the Qt Image Formats module.
+    QVERIFY2(QImageWriter::supportedImageFormats().contains("tiff"), "no TIFF plugin (qtimageformats) beside the tests");
+    QVERIFY(ImageSource::plainSuffixes().contains("tif"));
+    const QString tif = dir.filePath("flat.tif");
+    QVERIFY(src.save(tif, "TIFF"));
+    s = Slide::open(tif, &err);
+    QVERIFY2(s, qPrintable(err));
+    QVERIFY(s->isPlainImage());
+    QCOMPARE(s->decodeTile(0, 0, 0).pixelColor(100, 100), src.pixelColor(100, 100));
+
+    // Not a picture either: wsireader's error stands.
+    const QString txt = dir.filePath("notes.png");
+    QFile f(txt);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("not a picture");
+    f.close();
+    QVERIFY(!Slide::open(txt, &err));
+    QVERIFY(!err.isEmpty());
+}
+
 void TestAnnotations::slideInfo() {
     const QString path = qEnvironmentVariable("OPENSCOPE_TEST_SLIDE");
     if (path.isEmpty()) QSKIP("set OPENSCOPE_TEST_SLIDE");
@@ -4312,6 +4387,19 @@ void TestAnnotations::convertSlide() {
     QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(w.view()->slide()->path()).absoluteFilePath(), QFileInfo(second).absoluteFilePath(), 60000);
     QVERIFY(w.gallery()->contains(second));
     QVERIFY(QSettings().value("extract/openWhenDone").toBool());
+    QVERIFY(!r2.isNull());
+    // A flat PNG opens too, as a one-level slide.
+    QComboBox* fmt = nullptr;
+    for (QComboBox* c : r2->findChildren<QComboBox*>())
+        if (c->findData("flat-png") >= 0) fmt = c;
+    QVERIFY(fmt);
+    fmt->setCurrentIndex(fmt->findData("flat-png"));
+    QVERIFY(r2->findChild<QCheckBox*>("openWhenDone")->isEnabled());
+    const QString picture = dir.filePath("picture.png");
+    QVERIFY(runIn(r2, picture, true));
+    QTRY_COMPARE_WITH_TIMEOUT(QFileInfo(w.view()->slide()->path()).absoluteFilePath(), QFileInfo(picture).absoluteFilePath(), 60000);
+    QVERIFY(w.view()->slide()->isPlainImage());
+    QCOMPARE(w.view()->slide()->size(), QSizeF(200, 100));
     QVERIFY(!r2.isNull());
     r2->close();
 

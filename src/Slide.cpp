@@ -1,7 +1,10 @@
 #include "Slide.h"
 
+#include "ImageSource.h"
+
 #include <wsireader.h>
 
+#include <QColorSpace>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -9,6 +12,7 @@
 #include <QTransform>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QObject>
 
 #include <algorithm>
 #include <cmath>
@@ -138,7 +142,15 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     QByteArray p = path.toUtf8();
     wr_slide h = 0;
     if (wr_open(p.constData(), nullptr, &h) != WR_OK) {
-        if (error) *error = lastReaderError();
+        const QString readerError = lastReaderError();
+        // Not a whole-slide image: a plain picture?
+        QString imageError;
+        if (std::unique_ptr<ImageSource> image = ImageSource::openPlain(path, &imageError)) {
+            s->m_path = path;
+            s->openImage(std::move(image));
+            return s;
+        }
+        if (error) *error = imageError.isEmpty() ? readerError : imageError;
         return nullptr;
     }
     s->m_handle = h;
@@ -216,6 +228,30 @@ std::unique_ptr<Slide> Slide::open(const QString& path, QString* error) {
     return s;
 }
 
+bool Slide::openImage(std::unique_ptr<ImageSource> image) {
+    m_image = std::move(image);
+    m_mppX = m_image->mppX();
+    m_mppY = m_image->mppY();
+    m_icc = m_image->iccProfile();
+    // Qt converts its colors (QColorSpace), not lcms2.
+    m_cmLibrary = true;
+    m_cmAvailable = m_image->colorSpace().isValid() && m_image->colorSpace() != QColorSpace(QColorSpace::SRgb);
+    m_cmChecked = true;
+    constexpr int kTile = 512;
+    for (const QImage& img : m_image->levels()) {
+        LevelInfo l;
+        l.width = img.width();
+        l.height = img.height();
+        l.tileW = l.tileH = kTile;
+        l.gridW = (l.width + kTile - 1) / kTile;
+        l.gridH = (l.height + kTile - 1) / kTile;
+        l.downsample = double(m_image->levels()[0].width()) / l.width;
+        m_levels.push_back(l);
+    }
+    m_indexed = true;
+    return true;
+}
+
 namespace {
 
 QString formatName(int format) {
@@ -262,6 +298,13 @@ QString jsonText(const QJsonValue& v) {
 
 SlideDetails Slide::details() const {
     SlideDetails d;
+    if (m_image) {
+        d.format = m_image->formatName();
+        d.properties = m_image->properties();
+        for (int i = 0; i < m_levels.size(); ++i) d.levelCompression << (i == 0 ? m_image->compression() : QObject::tr("made at open"));
+        d.files << QFileInfo(m_path).absoluteFilePath();
+        return d;
+    }
     d.format = formatName(m_format);
     QJsonObject meta;
     size_t n = 0;
@@ -535,6 +578,7 @@ Slide::~Slide() {
 static_assert(sizeof(std::atomic<int32_t>) == sizeof(int32_t) && std::atomic<int32_t>::is_always_lock_free);
 
 std::vector<uint64_t> Slide::allLevelHandles() const {
+    if (m_image) return {};
     // Coarsest first: the levels a user zooms through first.
     std::vector<uint64_t> out;
     for (int i = int(m_levels.size()) - 1; i >= 0; --i) {
@@ -578,6 +622,11 @@ bool Slide::indexFailed() const {
 
 QImage Slide::decodeTile(int level, int x, int y, QString* error) const {
     const LevelInfo& l = m_levels[level];
+    if (m_image) {
+        QImage t = m_image->read(level, QRect(x * l.tileW, y * l.tileH, l.tileW, l.tileH), m_colorManaged.load(std::memory_order_relaxed));
+        if (t.isNull() && error) *error = QStringLiteral("no tile %1,%2 in level %3").arg(x).arg(y).arg(level);
+        return t;
+    }
     if (isFluorescence()) {
         const int w = std::min(l.tileW, l.width - x * l.tileW), h = std::min(l.tileH, l.height - y * l.tileH);
         const double d = l.downsample;
@@ -611,7 +660,7 @@ bool Slide::setColorManagement(bool enable) {
     // lcms2 can't use the slide's profile, so only turn it on when
     // wr_srgb_check says those reads will succeed. The check takes 130-190
     // ms, so it waits until color management is wanted, not every open.
-    if (enable && m_cmAvailable && !m_cmChecked) {
+    if (enable && m_cmAvailable && !m_cmChecked && m_handle) {
         m_cmChecked = true;
         if (wr_srgb_check(m_handle) != WR_OK) m_cmAvailable = false;
     }
@@ -627,6 +676,16 @@ QImage Slide::readRegion(int level, const QRect& rect, QString* error) const {
         return compositeRegion(QRectF(rect.x() * d, rect.y() * d, rect.width() * d, rect.height() * d), rect.size(), error);
     }
     QImage img(rect.size(), QImage::Format_RGBA8888);
+    if (m_image) {  // white outside the picture, as a slide's region
+        img.fill(Qt::white);
+        const QImage part = m_image->read(level, rect, m_colorManaged.load(std::memory_order_relaxed));
+        if (!part.isNull()) {
+            QPainter p(&img);
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.drawImage(rect.intersected(QRect(0, 0, m_levels[level].width, m_levels[level].height)).topLeft() - rect.topLeft(), part);
+        }
+        return img;
+    }
     wr_decode_opts opts{};
     opts.struct_size = sizeof opts;
     opts.samples = 4;  // RGBA, 8 bits
@@ -670,6 +729,13 @@ QImage decodeImage(uint32_t flags, Call call) {
 }  // namespace
 
 QImage Slide::thumbnailImage(int maxSide, const std::atomic<bool>* cancel) const {
+    if (m_image) {  // its smallest copy that's big enough
+        for (int i = int(m_levels.size()) - 1; i >= 0; --i)
+            if (std::max(m_levels[i].width, m_levels[i].height) >= maxSide || i == 0) {
+                QImage img = m_image->read(i, QRect(0, 0, m_levels[i].width, m_levels[i].height), m_colorManaged.load(std::memory_order_relaxed));
+                return std::max(img.width(), img.height()) > maxSide ? img.scaled(maxSide, maxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation) : img;
+            }
+    }
     if (QImage stored = storedThumbnail(maxSide); !stored.isNull()) return stored;
     const uint32_t flags = m_colorManaged.load(std::memory_order_relaxed) ? WR_DECODE_SRGB : 0u;
     QImage img = decodeImage(flags, [&](const wr_decode_opts* o, wr_pixels* out) {
@@ -697,7 +763,7 @@ QImage Slide::overviewImage(int maxSide, const std::atomic<bool>* cancel) const 
 }
 
 QImage Slide::storedThumbnail(int maxSide) const {
-    if (isFluorescence()) return {};  // the channels' composite stands for it
+    if (isFluorescence() || m_image) return {};  // the channels' composite stands for it
     wr_slide_info si{};
     si.struct_size = sizeof si;
     if (wr_slide_info_get(m_handle, &si) != WR_OK) return {};
@@ -719,6 +785,7 @@ QImage Slide::storedThumbnail(int maxSide) const {
 }
 
 QImage Slide::associatedImage(const char* type, int maxSide) const {
+    if (m_image) return {};
     wr_slide_info si{};
     si.struct_size = sizeof si;
     if (wr_slide_info_get(m_handle, &si) != WR_OK) return {};
