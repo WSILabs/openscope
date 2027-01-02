@@ -49,7 +49,8 @@ Goals: maximum viewing performance, and annotations that don't fight us.
   Gallery card's Info: format, scanner, software, scan date, description,
   size and resolution, compression and ratio as ImageScope computes it, file
   size, the levels; a filterable table of every vendor property; a tab for
-  each label, macro and thumbnail; Copy), ICC color management (lcms2 inside libwsireader;
+  each label, macro and thumbnail, at full size, fitted, with zoom (wheel,
+  buttons) and pan (drag); Copy), ICC color management (lcms2 inside libwsireader;
   View → Color Management, kept between runs), a light/dark switch at the menu bar's
   right end (kept too; until it's used, the system's setting), built-in benchmarks, a crash handler that writes a symbolized stack
   (`openscope-crash.txt`, in `data\`, else beside the exe, else `%TEMP%`).

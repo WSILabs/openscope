@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ImageViewer.h"
 #include "Slide.h"
 
 namespace {
@@ -217,22 +218,19 @@ SlideInfoDialog::SlideInfoDialog(const Slide& s, QWidget* parent) : QDialog(pare
     // ---- associated images ----
     for (const SlideDetails::Associated& a : d.associated) {
         const QByteArray type = a.type.toUtf8();
-        QImage img = s.associatedImage(type.constData(), 1024);
+        // Its own size, to zoom into (within reason: some overviews are
+        // huge).
+        const int side = a.size.isEmpty() ? 4096 : std::min(8192, std::max(a.size.width(), a.size.height()));
+        QImage img = s.associatedImage(type.constData(), side);
         if (img.isNull()) continue;
         if (a.type == QLatin1String("label") && s.labelRotation())
             img = img.transformed(QTransform().rotate(s.labelRotation()));
-        auto* page = new QWidget;
-        auto* picture = new QLabel;
-        picture->setAlignment(Qt::AlignCenter);
-        picture->setPixmap(QPixmap::fromImage(img));
-        auto* scroll = new QScrollArea;
-        scroll->setWidget(picture);
-        scroll->setWidgetResizable(true);
-        auto* caption = new QLabel(tr("%1 × %2 px, %3").arg(a.size.width()).arg(a.size.height()).arg(a.compression));
-        auto* l = new QVBoxLayout(page);
-        l->addWidget(scroll, 1);
-        l->addWidget(caption);
-        tabs->addTab(page, tabName(a.type));
+        auto* viewer = new ImageViewer;
+        viewer->setObjectName(QStringLiteral("image-") + a.type);
+        viewer->setImage(img);
+        QString caption = tr("%1 × %2 px, %3").arg(a.size.width()).arg(a.size.height()).arg(a.compression);
+        if (img.size() != a.size && !a.size.isEmpty()) caption += tr(" (shown at %1 × %2)").arg(img.width()).arg(img.height());
+        tabs->addTab(ImageViewer::withControls(viewer, caption), tabName(a.type));
     }
 
     m_text = text.join(QLatin1Char('\n')) + QLatin1Char('\n');

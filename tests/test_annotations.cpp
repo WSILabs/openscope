@@ -57,6 +57,7 @@
 #include "SlideGallery.h"
 #include "MainWindow.h"
 #include "wsireader.h"
+#include "ImageViewer.h"
 #include "SlideInfoDialog.h"
 #include "Tissue.h"
 #include "Sam.h"
@@ -186,6 +187,7 @@ private slots:
     void geometryBooleans();
     void recentTools();
     void slideInfo();
+    void imageViewer();
     void geometryOffsetSimplify();
     void operationsCombine();
     void operationsShape();
@@ -778,6 +780,95 @@ void TestAnnotations::slideInfo() {
         for (int i = 0; i < props->rowCount(); ++i) QVERIFY(!props->isRowHidden(i));
         QVERIFY(dlg.text().contains(key + QLatin1Char('\t')));
     }
+    // Each associated image in a viewer, at its own size (to zoom into).
+    for (const auto& a : d.associated) {
+        auto* v = dlg.findChild<ImageViewer*>(QStringLiteral("image-") + a.type);
+        if (!v) continue;  // one that doesn't decode gets no tab
+        if (!a.size.isEmpty() && std::max(a.size.width(), a.size.height()) <= 8192)
+            QCOMPARE(std::max(v->image().width(), v->image().height()), std::max(a.size.width(), a.size.height()));
+        QVERIFY(v->fitted());
+    }
+    if (qEnvironmentVariableIsSet("INFO_DIALOG_SNAP")) {
+        // Each image tab, fitted and at 100%.
+        dlg.resize(680, 640);
+        dlg.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+        for (int i = 0; i < tabs->count(); ++i) {
+            auto* v = tabs->widget(i)->findChild<ImageViewer*>();
+            if (!v) continue;
+            tabs->setCurrentIndex(i);
+            QTest::qWait(100);
+            const QString base = qEnvironmentVariable("INFO_DIALOG_SNAP");
+            QVERIFY(dlg.grab().save(QString(base).replace(".png", "-" + v->objectName() + ".png")));
+            v->actualSize();
+            QTest::qWait(50);
+            QVERIFY(dlg.grab().save(QString(base).replace(".png", "-" + v->objectName() + "-100.png")));
+        }
+    }
+}
+
+// The associated images' viewer: fitted, zoomed about a point, panned,
+// clamped, and its controls.
+void TestAnnotations::imageViewer() {
+    QImage img(1000, 500, QImage::Format_RGB32);
+    img.fill(Qt::darkCyan);
+    ImageViewer* v = new ImageViewer;
+    QWidget* page = ImageViewer::withControls(v, "test");
+    page->resize(460, 360);
+    page->show();
+    QVERIFY(QTest::qWaitForWindowExposed(page));
+    v->setImage(img);
+    QVERIFY(v->fitted());
+    QCOMPARE(v->scale(), v->fitScale());
+    QCOMPARE(v->center(), QPointF(500, 250));
+
+    // Zoom about a point: the image point under it stays there.
+    const QPointF anchor(v->width() * 0.25, v->height() * 0.5);
+    const QPointF mid(v->width() / 2.0, v->height() / 2.0);
+    const QPointF under = v->center() + (anchor - mid) / v->scale();
+    v->zoomTo(1.0, anchor);
+    QVERIFY(!v->fitted());
+    QCOMPARE(v->scale(), 1.0);
+    const QPointF after = v->center() + (anchor - mid) / v->scale();
+    QVERIFY2(std::abs(after.x() - under.x()) < 1e-6 && std::abs(after.y() - under.y()) < 1e-6, "anchor moved");
+
+    // Drag pans; the picture stays in view.
+    const QPointF c0 = v->center();
+    auto send = [v](QEvent::Type t, QPointF p, Qt::MouseButtons b) {
+        QMouseEvent e(t, p, v->mapToGlobal(p), t == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, b, Qt::NoModifier);
+        QCoreApplication::sendEvent(v, &e);
+    };
+    send(QEvent::MouseButtonPress, QPointF(200, 150), Qt::LeftButton);
+    send(QEvent::MouseMove, QPointF(150, 150), Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, QPointF(150, 150), Qt::NoButton);
+    QCOMPARE(v->center().x(), c0.x() + 50);
+    v->zoomTo(16.0, QPointF(0, 0));
+    QVERIFY(v->center().x() >= v->width() / 2.0 / v->scale() - 1e-9);  // not past the left edge
+    v->zoomTo(1000.0);
+    QCOMPARE(v->scale(), 16.0);  // the limit
+
+    // The controls.
+    auto* zoom = page->findChild<QLabel*>("zoom");
+    auto* fitBtn = page->findChild<QToolButton*>("fit");
+    QVERIFY(zoom && fitBtn && fitBtn->isEnabled());
+    fitBtn->click();
+    QVERIFY(v->fitted() && !fitBtn->isEnabled());
+    page->findChild<QToolButton*>("zoomIn")->click();
+    QVERIFY(v->scale() > v->fitScale());
+    page->findChild<QToolButton*>("actualSize")->click();
+    QCOMPARE(zoom->text(), QString("100%"));
+    QCOMPARE(v->scale() * v->devicePixelRatioF(), 1.0);
+    // Double-click: back to fitted; a picture that fits doesn't pan.
+    QTest::mouseDClick(v, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
+    QVERIFY(v->fitted());
+    send(QEvent::MouseButtonPress, QPointF(200, 150), Qt::LeftButton);
+    send(QEvent::MouseMove, QPointF(100, 150), Qt::LeftButton);
+    send(QEvent::MouseButtonRelease, QPointF(100, 150), Qt::NoButton);
+    QVERIFY(v->fitted());
+    // Fitted, it follows the size.
+    page->resize(700, 500);
+    QTRY_COMPARE(v->scale(), v->fitScale());
+    delete page;
 }
 
 void TestAnnotations::geometryBooleans() {
