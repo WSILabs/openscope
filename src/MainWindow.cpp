@@ -1386,7 +1386,9 @@ void MainWindow::buildAnnotationUi() {
                            {T::Ellipse, true, QT_TR_NOOP("Ellipse (Subtract)"), "ellipse"}}},
         {Qt::Key_F, true, {{T::Freehand, false, QT_TR_NOOP("Freehand"), "pen"},
                            {T::Freehand, false, QT_TR_NOOP("Closed Freehand"), "freehand-closed", true},
-                           {T::Freehand, true, QT_TR_NOOP("Freehand (Subtract)"), "pen"}}},
+                           // Subtracting needs an area, so only the closed one has a
+                           // subtract version: as R and C, the subtract after the others.
+                           {T::Freehand, true, QT_TR_NOOP("Closed Freehand (Subtract)"), "freehand-closed", true}}},
         {Qt::Key_B, true, {{T::Brush, false, QT_TR_NOOP("Brush"), "paintbrush"},
                            {T::Eraser, false, QT_TR_NOOP("Eraser"), "eraser"},
                            {T::Nudge, false, QT_TR_NOOP("Nudge Border"), "hand"}}},

@@ -68,6 +68,7 @@
 
 #include <QCheckBox>
 #include <QTextBrowser>
+#include <QMenu>
 #include <QToolButton>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -198,6 +199,7 @@ private slots:
     void classListPerSlide();
     void layerEdits();
     void closedFreehand();
+    void freehandFlyout();
     void currentClassOnNewShapes();
     void locking();
     void autosaveRoundTrip();
@@ -2937,6 +2939,39 @@ void TestAnnotations::closedFreehand() {
     m.setSelected(0);
     stroke({{100, 100}, {150, 120}, {200, 180}});
     QCOMPARE(m.feature(m.selected())->geomType, QString("LineString"));
+
+    // Closed Freehand (Subtract): cuts from the selected shape; with Alt, a
+    // new shape, closed too however it ends.
+    tool.setClosedFreehand(true);
+    tool.setSubtract(true);
+    m.setSelected(a);
+    const double whole = areaOf(m, a);
+    stroke({{470, 300}, {500, 290}, {520, 320}, {495, 340}});
+    QCOMPARE(m.selection(), std::vector<FeatureId>{a});
+    QVERIFY(areaOf(m, a) < whole);
+    const size_t n = m.featureCount();
+    stroke({{100, 300}, {150, 250}, {220, 280}, {240, 360}}, Qt::AltModifier);
+    QCOMPARE(m.featureCount(), n + 1);
+    QCOMPARE(m.feature(m.selected())->geomType, QString("Polygon"));
+    tool.setSubtract(false);
+}
+
+// The F button's flyout, as R's and C's: the versions, then the subtract one.
+void TestAnnotations::freehandFlyout() {
+    QCoreApplication::setOrganizationName("WSILabsTest");
+    MainWindow w;
+    w.setAutosave(false);
+    QStringList items;
+    for (QToolButton* b : w.findChildren<QToolButton*>())
+        if (b->menu() && !b->menu()->actions().isEmpty() && b->menu()->actions().first()->text() == "Freehand")
+            for (QAction* act : b->menu()->actions()) items << act->text();
+    QCOMPARE(items, (QStringList{"Freehand", "Closed Freehand", "Closed Freehand (Subtract)"}));
+    for (QToolButton* b : w.findChildren<QToolButton*>())
+        if (b->menu() && !b->menu()->actions().isEmpty() && b->menu()->actions().first()->text() == "Rectangle") {
+            QStringList r;
+            for (QAction* act : b->menu()->actions()) r << act->text();
+            QCOMPARE(r, (QStringList{"Rectangle", "Square", "Rectangle (Subtract)", "Square (Subtract)"}));
+        }
 }
 
 void TestAnnotations::currentClassOnNewShapes() {

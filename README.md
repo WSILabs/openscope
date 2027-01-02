@@ -323,8 +323,8 @@ arrow keys nudge them, Delete removes them (a shape with every vertex
 picked goes), Esc lets go. In the select tool, Shift+click a vertex handle
 to add it.
 Rectangle and square share the R button, circle and ellipse the C button.
-Polygon, rectangle, square, ellipse, circle and freehand each have a
-subtract version. In
+Polygon, rectangle, square, ellipse, circle and closed freehand each have a
+subtract version (after the others in the button's flyout). In
 either, Shift adds the new shape to the selected one and Alt subtracts it
 (in the subtract version, Alt makes a new shape instead), so holes are a
 matter of picking the subtract version and drawing; with nothing selected,
