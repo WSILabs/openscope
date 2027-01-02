@@ -1357,6 +1357,7 @@ void MainWindow::buildAnnotationUi() {
         bool alt;  // box/lasso: vertices; area tools: subtract
         const char* label;
         const char* icon;
+        bool closed = false;  // freehand: always closes
     };
     struct ToolSlot {
         Qt::Key key;
@@ -1384,6 +1385,7 @@ void MainWindow::buildAnnotationUi() {
                            {T::Circle, true, QT_TR_NOOP("Circle (Subtract)"), "circle"},
                            {T::Ellipse, true, QT_TR_NOOP("Ellipse (Subtract)"), "ellipse"}}},
         {Qt::Key_F, true, {{T::Freehand, false, QT_TR_NOOP("Freehand"), "pen"},
+                           {T::Freehand, false, QT_TR_NOOP("Closed Freehand"), "freehand-closed", true},
                            {T::Freehand, true, QT_TR_NOOP("Freehand (Subtract)"), "pen"}}},
         {Qt::Key_B, true, {{T::Brush, false, QT_TR_NOOP("Brush"), "paintbrush"},
                            {T::Eraser, false, QT_TR_NOOP("Eraser"), "eraser"},
@@ -1408,9 +1410,11 @@ void MainWindow::buildAnnotationUi() {
             setTip(a, keyText.join(QStringLiteral(", ")));
             const T::Mode mode = v.mode;
             const bool alt = v.alt;
-            connect(a, &QAction::triggered, this, [this, mode, alt, select] {
+            const bool closed = v.closed;
+            connect(a, &QAction::triggered, this, [this, mode, alt, select, closed] {
                 m_tool->setVertexMode(select && alt);
                 m_tool->setSubtract(!select && alt);
+                m_tool->setClosedFreehand(closed);
                 m_tool->setMode(mode);
             });
             m_annActs << a;

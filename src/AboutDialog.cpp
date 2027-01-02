@@ -214,7 +214,7 @@ QuickReferenceDialog::QuickReferenceDialog(QWidget* parent) : QDialog(parent) {
         "Hold or right-click a tool for its versions; pressing its key again cycles them. Settings for the current tool are on the tool options bar.</p>"
         "<p><b>Polygon:</b> click vertices; double-click, Enter or click the first vertex to finish; Backspace removes the last vertex.</p>"
         "<p><b>Area tools</b> (polygon, rectangle, square, ellipse, circle, freehand): Shift adds to the selected shape, Alt subtracts "
-        "(or use the subtract version), Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch.</p>"
+        "(or use the subtract version), Ctrl+Shift clips to the selection. Freehand from a selected shape's border back to it redraws that stretch; Closed Freehand always closes the stroke.</p>"
         "<p><b>Brush</b> (B) paints into the selected shape, the eraser cuts, Nudge Border pushes the border; Alt+wheel sizes the brush.</p>"
         "<p><b>Magic wand</b> (W) picks the area around a click whose color is like it, at the level on screen.</p>"
         "<p><b>Smart outline</b> (in the wand's flyout) outlines the object under a click with MobileSAM: it reads the view once it stops moving, "

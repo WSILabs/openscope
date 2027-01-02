@@ -197,6 +197,7 @@ private slots:
     void classes();
     void classListPerSlide();
     void layerEdits();
+    void closedFreehand();
     void currentClassOnNewShapes();
     void locking();
     void autosaveRoundTrip();
@@ -2883,6 +2884,59 @@ void TestAnnotations::penRedraw() {
     QCOMPARE(m.featureCount(), size_t(1));
     QVERIFY(areaOf(m, a) < 40000 - 2000);
     QVERIFY(areaOf(m, a) > 30000);
+}
+
+// Closed Freehand: the stroke closes back to its start wherever it ends (an
+// open freehand stroke there would be a line), and doesn't redraw the
+// selected shape's border; Shift still adds it to the selected shape.
+void TestAnnotations::closedFreehand() {
+    auto view = makeView();
+    if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
+    AnnotationModel m;
+    AnnotationTool tool(view.get(), &m);
+    view->setTool(&tool);
+    tool.setMode(AnnotationTool::Freehand);
+    tool.setClosedFreehand(true);
+    const std::vector<QPoint> arc{{400, 300}, {450, 260}, {520, 270}, {560, 330}, {540, 400}};  // ends far from its start
+    auto stroke = [&](const std::vector<QPoint>& pts, Qt::KeyboardModifiers mods = {}) {
+        QTest::mousePress(view.get(), Qt::LeftButton, mods, pts[0]);
+        for (size_t i = 1; i < pts.size(); ++i) QTest::mouseMove(view.get(), pts[i]);
+        QTest::mouseRelease(view.get(), Qt::LeftButton, mods, pts.back());
+    };
+    stroke(arc);
+    QCOMPARE(m.featureCount(), size_t(1));
+    const FeatureId a = m.selected();
+    QCOMPARE(m.feature(a)->geomType, QString("Polygon"));
+    QCOMPARE(m.feature(a)->name(), QString("Freehand Polygon"));
+    QCOMPARE(m.feature(a)->parts[0][0].first(), m.feature(a)->parts[0][0].last());
+    // From its border back to it: a new shape, not a redrawn border.
+    const double before = areaOf(m, a);
+    stroke({{420, 300}, {425, 280}, {440, 265}, {460, 262}, {475, 280}, {480, 300}});
+    QCOMPARE(m.featureCount(), size_t(2));
+    QCOMPARE(areaOf(m, a), before);
+    // Shift: added to the selected shape.
+    m.setSelected(a);
+    stroke({{530, 330}, {600, 320}, {620, 380}, {560, 390}}, Qt::ShiftModifier);
+    QCOMPARE(m.featureCount(), size_t(2));
+    QVERIFY(areaOf(m, a) > before);
+    // The options bar: no pen (it never redraws here), and its name.
+    {
+        ToolOptionsBar bar(&tool, view.get());
+        bar.show();
+        tool.setMode(AnnotationTool::Freehand);
+        QCheckBox* pen = nullptr;
+        for (QCheckBox* c : bar.findChildren<QCheckBox*>())
+            if (c->text() == "Pen redraws border") pen = c;
+        QVERIFY(pen && pen->isHidden());  // hidden itself (the bar may put its page out of view)
+        tool.setClosedFreehand(false);
+        tool.setMode(AnnotationTool::Freehand);
+        QVERIFY(!pen->isHidden());
+    }
+    // The plain version still makes a line.
+    tool.setClosedFreehand(false);
+    m.setSelected(0);
+    stroke({{100, 100}, {150, 120}, {200, 180}});
+    QCOMPARE(m.feature(m.selected())->geomType, QString("LineString"));
 }
 
 void TestAnnotations::currentClassOnNewShapes() {

@@ -125,8 +125,8 @@ ToolOptionsBar::ToolOptionsBar(AnnotationTool* tool, SlideView* view, QWidget* p
     m_penRedraw->setToolTip(tr("A stroke from the selected shape's border back to it redraws that stretch of border"));
     m_penSnap = pxSpin(2, 40);
     m_penSnap->setToolTip(tr("How close to the border the pen stroke must start and end"));
-    m_pages[FreehandPage] =
-        addWidget(page(this, {new QLabel(tr("Smoothing:")), m_tolerance, m_penRedraw, new QLabel(tr("within")), m_penSnap}));
+    m_penWithin = new QLabel(tr("within"));
+    m_pages[FreehandPage] = addWidget(page(this, {new QLabel(tr("Smoothing:")), m_tolerance, m_penRedraw, m_penWithin, m_penSnap}));
 
     // Rectangle, square, ellipse, circle: a fixed size.
     const QString what[] = {tr("a rectangle"), tr("a square"), tr("an ellipse"), tr("a circle")};
@@ -311,7 +311,7 @@ void ToolOptionsBar::showPage() {
     case T::Nudge: title = tr("Nudge Border"); break;
     case T::Point: title = tr("Point"); break;
     case T::Arrow: title = tr("Arrow"); break;
-    case T::Freehand: title = tr("Freehand"); break;
+    case T::Freehand: title = m_tool->closedFreehand() ? tr("Closed Freehand") : tr("Freehand"); break;
     case T::Rectangle: title = tr("Rectangle"); break;
     case T::Square: title = tr("Square"); break;
     case T::Ellipse: title = tr("Ellipse"); break;
@@ -321,6 +321,10 @@ void ToolOptionsBar::showPage() {
     default: break;
     }
     m_title->setText(title);
+    // The pen redraws only with plain Freehand: the closed and subtract
+    // versions always make an area.
+    const bool pen = m_tool->mode() == T::Freehand && !m_tool->closedFreehand() && !m_tool->subtract();
+    for (QWidget* w : std::initializer_list<QWidget*>{m_penRedraw, m_penWithin, m_penSnap}) w->setVisible(pen);
     refresh();
 }
 

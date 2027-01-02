@@ -331,7 +331,10 @@ matter of picking the subtract version and drawing; with nothing selected,
 subtracting cuts the unlocked shapes of the current layer under it.
 Ctrl+Shift clips the new shape to the selection. The preview turns red when
 subtracting, green when adding to a shape. A freehand stroke from a selected
-shape's border back to it redraws that stretch of border.
+shape's border back to it redraws that stretch of border. Closed Freehand
+(in the F button's flyout) always closes the stroke back to its start,
+wherever you let go (a dashed line shows the closing edge); plain Freehand
+closes only when you end near the start, else it's a line.
 Measure (I) draws a line with a tick across each end and its length (µm
 or mm, px if the slide's resolution is unknown) along it; it's a line
 annotation like any other (moved, edited and saved), and the label shows

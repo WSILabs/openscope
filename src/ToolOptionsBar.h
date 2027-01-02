@@ -52,6 +52,7 @@ private:
     QSpinBox* m_arrowSize;
     QDoubleSpinBox* m_tolerance;
     QCheckBox* m_penRedraw;
+    QLabel* m_penWithin = nullptr;  // "within", before m_penSnap
     QSpinBox* m_penSnap;
     QDoubleSpinBox* m_wandTolerance;
     QComboBox* m_wandSample;
