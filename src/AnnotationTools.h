@@ -1,8 +1,9 @@
 // Annotation rendering (QPainter) and the interactive tools, which follow
 // wsi-viewer's: point, line, arrow, polygon, rectangle, circle, freehand
 // (and square and ellipse),
-// plus select (click a feature, Ctrl+click to add or remove one, Shift+drag
-// for a rubber band; Delete removes the selection) and box and lasso select
+// plus select (click a feature, Shift+click or Ctrl+click to add or remove
+// one, Shift+drag for a box that adds, Alt+Shift+drag takes away; Delete
+// removes the selection) and box and lasso select
 // (whole shapes, or vertices in vertex mode; Shift adds, Alt takes away).
 // The area tools (polygon, rectangle, square, ellipse, circle, freehand) each have a
 // subtract version; Shift adds to the selected shape, Alt subtracts (the

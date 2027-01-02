@@ -2444,6 +2444,8 @@ void TestAnnotations::selectAndDelete() {
     QCOMPARE(m.featureCount(), size_t(1));
 }
 
+static void drag(SlideView* v, QPoint from, QPoint to, Qt::KeyboardModifiers mods = {});
+
 void TestAnnotations::multiSelectTool() {
     auto view = makeView();
     if (!view) QSKIP("set OPENSCOPE_TEST_SLIDE to run tool tests");
@@ -2463,14 +2465,26 @@ void TestAnnotations::multiSelectTool() {
     QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b}));
     QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ControlModifier, QPoint(425, 325));
     QCOMPARE(m.selection(), std::vector<FeatureId>{b});
-    // Shift+drag: features entirely inside the box; the view doesn't pan.
+    // Shift+click does the same, as in Photoshop (on a selected shape's edge too).
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(425, 325));
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{b, a}));
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(425, 300));
+    QCOMPARE(m.selection(), std::vector<FeatureId>{b});
+    QTest::mouseClick(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(700, 500));  // nothing there
+    QCOMPARE(m.selection(), std::vector<FeatureId>{b});
+    // Shift+drag: adds the features entirely inside the box; the view doesn't pan.
     const Viewport before = view->viewport();
     QTest::mousePress(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(390, 290));
     QTest::mouseMove(view.get(), QPoint(500, 340));
     QTest::mouseMove(view.get(), QPoint(660, 360));
     QTest::mouseRelease(view.get(), Qt::LeftButton, Qt::ShiftModifier, QPoint(660, 360));
     QCOMPARE(view->viewport().cx, before.cx);
-    QCOMPARE(m.selection(), (std::vector<FeatureId>{a, b, c}));
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{b, a, c}));
+    // Alt+Shift+drag takes them out.
+    drag(view.get(), {390, 290}, {560, 360}, Qt::ShiftModifier | Qt::AltModifier);
+    QCOMPARE(m.selection(), std::vector<FeatureId>{c});
+    drag(view.get(), {390, 290}, {660, 360}, Qt::ShiftModifier);
+    QCOMPARE(m.selection(), (std::vector<FeatureId>{c, a, b}));
     // Delete leaves the locked one, still selected.
     QTest::keyClick(view.get(), Qt::Key_Delete);
     QCOMPARE(m.featureCount(), size_t(1));
@@ -2496,7 +2510,7 @@ static Feature triangle() {  // window (400,300) (500,300) (450,380)
     return f;
 }
 
-static void drag(SlideView* v, QPoint from, QPoint to, Qt::KeyboardModifiers mods = {}) {
+static void drag(SlideView* v, QPoint from, QPoint to, Qt::KeyboardModifiers mods) {
     QTest::mousePress(v, Qt::LeftButton, mods, from);
     for (int i = 1; i <= 4; ++i) QTest::mouseMove(v, from + (to - from) * i / 4);
     QTest::mouseRelease(v, Qt::LeftButton, mods, to);
@@ -2527,11 +2541,17 @@ void TestAnnotations::vertexHandles() {
     m.undoStack()->undo();
     QCOMPARE(m.feature(id)->parts[0][0][1], lv({500, 300}));
 
-    // Shift+drag from an edge inserts a vertex there and drags it.
+    // Shift+drag from an edge no longer inserts a vertex (Shift adds to
+    // the selection, as in Photoshop); a double-click does, then drag it.
     drag(view.get(), {450, 300}, {450, 280}, Qt::ShiftModifier);
+    QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 3);
+    QCOMPARE(m.undoStack()->index(), n0);  // (the undone drag still counts)
+    m.setSelected(id);
+    QTest::mouseDClick(view.get(), Qt::LeftButton, {}, QPoint(450, 300));
     QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 4);
+    drag(view.get(), {450, 300}, {450, 280});
     QCOMPARE(m.feature(id)->parts[0][0][1], lv({450, 280}));
-    QCOMPARE(m.undoStack()->count(), n0 + 1);
+    QCOMPARE(m.undoStack()->count(), n0 + 2);
     // Alt+click removes it again.
     QTest::mouseClick(view.get(), Qt::LeftButton, Qt::AltModifier, QPoint(450, 280));
     QCOMPARE(geom::distinctCount(m.feature(id)->parts[0][0]), 3);

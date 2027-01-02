@@ -2,7 +2,7 @@
 //  - vertex handles on a single selected shape (every ring, holes too),
 //    shown once the zoom puts them far enough apart: drag a handle to move
 //    the vertex, Alt+click (or hover + Delete) to remove it, double-click an
-//    edge or Shift+drag from it to insert one. Rectangles, squares,
+//    edge to insert one. Rectangles, squares,
 //    ellipses and circles keep their kind: their handles resize them,
 //    Ctrl+drag edits a vertex freely (turning them into polygons).
 //  - drag inside the selection to move it; arrow keys nudge it 1 screen px
